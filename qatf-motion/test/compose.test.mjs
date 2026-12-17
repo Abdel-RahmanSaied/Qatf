@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { bedEvents, composeBed } from "../music/compose.mjs";
+import { bigLineWindows, endStart, expandAt, totalSeconds } from "../src/schedule.mjs";
+
+const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
+
+describe("music bed", () => {
+  it("places events on the clip's own moments", () => {
+    const ev = bedEvents(sample);
+    expect(ev.find((e) => e.kind === "swell")?.at).toBeLessThan(expandAt(sample.pauses, 24.4));
+    expect(ev.filter((e) => e.kind === "hit").map((e) => e.at)).toEqual(
+      expect.arrayContaining([
+        expandAt(sample.pauses, 24.4),
+        ...bigLineWindows(sample.emphasis, sample.words, sample.pauses).map((w) => w.start),
+      ]),
+    );
+    const plucks = ev.filter((e) => e.kind === "pluck").map((e) => e.at);
+    expect(plucks.length).toBeGreaterThan(0);
+    expect(plucks.every((t, i) => i === 0 || t - plucks[i - 1] >= 1.2)).toBe(true);
+    expect(ev.find((e) => e.kind === "close")?.at).toBe(endStart(sample));
+    expect(bedEvents({ ...sample, end_card: undefined }).some((e) => e.kind === "close")).toBe(false);
+  });
+  it("composes a deterministic, peak-normalised stereo bed", () => {
+    const bed = composeBed(sample);
+    expect(bed.left.length).toBe(Math.round(totalSeconds(sample) * 48000));
+    expect(bed.right.length).toBe(bed.left.length);
+    const peak = (/** @type {Float32Array} */ a) => a.reduce((/** @type {number} */ m, /** @type {number} */ v) => Math.max(m, Math.abs(v)), 0); // no spread: 1.3M samples
+    expect(Math.max(peak(bed.left), peak(bed.right))).toBeCloseTo(0.8, 2);
+    const again = composeBed(sample);
+    expect(Buffer.from(again.left.buffer).equals(Buffer.from(bed.left.buffer))).toBe(true);
+  });
+});
