@@ -9,7 +9,7 @@ NOT one of the dependency-free suites. `smoke_pipeline.py`, `smoke_llm.py` and
 a filtergraph must be verified by rendering a clip and looking at a frame — this
 automates the looking, so the check survives into the next refactor.
 
-Three fixtures, deliberately different in what they can prove:
+Four fixtures, deliberately different in what they can prove:
 
   A. synthetic   a red bar on a known path, detections hand-built.
                  Exercises framing + sendcmd + the filtergraph with NO detector,
@@ -22,6 +22,8 @@ Three fixtures, deliberately different in what they can prove:
                  than trusting the `.ass` file — the same discipline as the
                  RTL sweep measurement below, applied to the newer feature
                  that can fail the exact same invisible way.
+  D. punctuation  a full stop at the end of an Arabic line. Measures which side
+                 of the text it was drawn on; needs no fontconfig or uharfbuzz.
 
 Fixtures A and B both render `crop` alongside `track` as a control, and both
 ASSERT THE CONTROL FAILS to hold the subject. That is not decoration: the first
@@ -31,6 +33,8 @@ silently yields NaN). Track and crop both reported "subject absent" and it read
 exactly like a broken feature. A control that cannot fail is measuring nothing.
 Fixture C's control is the `pop` style, which draws no capsule at all — if
 `pill_centre` finds one there, it is matching something else.
+Fixture D's control is the same caption file with its direction marks removed,
+which must put the full stop back on the wrong side.
 
 Measure position, never pixel equality — see the RTL section in CLAUDE.md for
 what byte-for-byte frame diffs did to a caption test.
@@ -572,6 +576,80 @@ else:
     check("CONTROL — the pop style has no pill at all, proving the "
           "measurement is finding the capsule and not some other artefact",
           all(c is None for c in pop_centres), str(pop_centres))
+
+# ---------------------------------------------------------------- fixture D
+section("fixture D — punctuation lands on the correct side of an Arabic line")
+
+
+class _FlatMeasurer:
+    """Fixed advances. Only WHICH SIDE the full stop falls on is measured here,
+    so this fixture runs on a host with no fontconfig and no uharfbuzz."""
+
+    line_height, ascender = 118.0, 86.0
+
+    def advance(self, text: str) -> float:
+        return 45.0 * len(text)
+
+    def ink_extents(self, text: str) -> tuple[float, float]:
+        return 80.0, -20.0
+
+
+def stop_side(video: Path, t: float) -> str | None:
+    """Where the full stop is: "left", "right", "middle" or None if not found.
+
+    The fixture's words are all tall letters, so the full stop is the one short
+    stretch of ink. Caption text is white or yellow — bright red AND green —
+    which the grey background and the dark line box are not."""
+    raw = raw_frame(video, t)
+    if raw is None:
+        return None
+    ink: dict[int, list[int]] = {}
+    for y in range(OUT_H // 2, OUT_H):
+        row = y * OUT_W * 3
+        for x in range(OUT_W):
+            i = row + x * 3
+            if raw[i + 2] > 190 and raw[i + 1] > 170:
+                ink.setdefault(x, []).append(y)
+    runs: list[list[int]] = []                    # unbroken stretches of columns
+    for x in sorted(ink):
+        if runs and x - runs[-1][-1] == 1:
+            runs[-1].append(x)
+        else:
+            runs.append([x])
+    if len(runs) < 2:
+        return None
+    heights = []
+    for run in runs:
+        ys = [y for x in run for y in ink[x]]
+        heights.append(max(ys) - min(ys) + 1)
+    short = [h < 0.45 * max(heights) for h in heights]
+    if sum(short) != 1:
+        return None
+    return "left" if short[0] else "right" if short[-1] else "middle"
+
+
+d_bg = WORK / "d-bg.mp4"
+ff("-f", "lavfi", "-i", f"color=c=0x4a4a4a:s={OUT_W}x{OUT_H}:d=2:r=25",
+   "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(d_bg))
+clip_d = Clip(0.0, 2.0, "stop")
+for d_style in ("box", "pop"):
+    for d_label, d_tokens in (("arabic word", ("اااا.",)),
+                              ("latin word ending an arabic line", ("ااا", "HHH."))):
+        stem = f"d-{d_style}-{len(d_tokens)}"
+        d_words = [Word(tok, 0.1 + 0.6 * i, 0.7 + 0.6 * i)
+                   for i, tok in enumerate(d_tokens)]
+        d_ass = captions.build_ass(clip_d, d_words, WORK / f"{stem}.ass",
+                                   style=d_style, measurer=_FlatMeasurer())
+        plain = WORK / f"{stem}-control.ass"
+        plain.write_text(d_ass.read_text(encoding="utf-8").translate(
+            dict.fromkeys((0x202A, 0x202B, 0x202C))), encoding="utf-8")
+        sides = [stop_side(encode.render(d_bg, clip_d, a, WORK / f"{a.stem}.mp4", "crop",
+                                         codec="h264", preset="veryfast"), 0.5)
+                 for a in (d_ass, plain)]
+        check(f"{d_style}: {d_label} — the full stop is on the LEFT",
+              sides[0] == "left", str(sides[0]))
+        check(f"{d_style}: {d_label} — CONTROL without direction marks draws it "
+              "to the right of its word", sides[1] in ("right", "middle"), str(sides[1]))
 
 print(f"\nartifacts left in {WORK} — open the two .mp4 pairs to look at them")
 sys.exit(report())

@@ -1249,6 +1249,67 @@ check("highlight=True forces per-word on RTL (to re-measure the bug)",
 for tmp in (ar, en, forced):
     tmp.unlink(missing_ok=True)
 
+section("RTL captions — the line's direction reaches libass")
+# libass lays every event out as a LEFT-to-right paragraph, and punctuation has
+# no direction of its own, so a full stop after an Arabic word was drawn on the
+# word's right. Seen on a real 4K clip; `verify_render.py` fixture D renders it.
+_RLE, _LRE, _PDF = "\u202b", "\u202a", "\u202c"
+
+
+def _event_texts(words_, style):
+    """The text of every non-drawing event, override tags removed."""
+    p = captions.build_ass(Clip(0.0, 9.0, "t"),
+                           [Word(t, i * 0.5, i * 0.5 + 0.4) for i, t in enumerate(words_)],
+                           Path("_tmp_dir.ass"), style=style, measurer=_M)
+    body_ = p.read_text(encoding="utf-8").split("[Events]")[1]
+    p.unlink(missing_ok=True)
+    return [re.sub(r"\{[^}]*\}", "", ln.split(",", 9)[9]) for ln in body_.splitlines()
+            if ln.startswith("Dialogue") and "\\p1" not in ln]
+
+
+_dir_box = _event_texts(["وربنا", "يكرمك.", "Python.", "C++", "الـAPI"], "box")
+check("an arabic word and its full stop are one right-to-left run",
+      f"{_RLE}يكرمك.{_PDF}" in _dir_box, ascii(_dir_box))
+check("the highlighted copy carries the same direction as the word under it",
+      _dir_box.count(f"{_RLE}يكرمك.{_PDF}") == 2, ascii(_dir_box))
+check("a latin word ending an arabic sentence hands its full stop to the line",
+      f"{_RLE}{_LRE}Python{_PDF}.{_PDF}" in _dir_box, ascii(_dir_box))
+check("symbols that belong to a latin name stay with it (C++, not ++C)",
+      f"{_RLE}{_LRE}C++{_PDF}{_PDF}" in _dir_box, ascii(_dir_box))
+check("a word joining arabic to latin is right-to-left as a whole",
+      f"{_RLE}الـ{_LRE}API{_PDF}{_PDF}" in _dir_box, ascii(_dir_box))
+
+_dir_pop = _event_texts(["بنكتب", "Visual", "Studio", "كويس."], "pop")
+check("pop: the whole arabic line is one right-to-left run, latin phrase intact",
+      _dir_pop == [f"{_RLE}بنكتب {_LRE}Visual Studio{_PDF} كويس.{_PDF}"], ascii(_dir_pop))
+check("a lone dash between arabic words is not mistaken for a latin run",
+      _event_texts(["كده", "-", "يعني"], "pop") == [f"{_RLE}كده - يعني{_PDF}"])
+for _style in ("box", "pop"):
+    check(f"{_style}: an english line carries no direction marks at all",
+          not any(ch in t for t in _event_texts(["that", "is", "it."], _style)
+                  for ch in (_RLE, _LRE, _PDF)))
+
+
+class _Recorder:
+    """_M, remembering every string it was asked to measure."""
+    line_height, ascender = _M.line_height, _M.ascender
+    seen: list[str] = []
+
+    def advance(self, text):
+        self.seen.append(text)
+        return _M.advance(text)
+
+    def ink_extents(self, text):
+        self.seen.append(text)
+        return _M.ink_extents(text)
+
+
+captions.build_ass(Clip(0.0, 2.0, "t"), [Word("يكرمك.", 0.0, 0.5)], Path("_tmp_dir.ass"),
+                   style="box", measurer=_Recorder()).unlink(missing_ok=True)
+check("direction marks are never measured as if they were glyphs",
+      _Recorder.seen and not any(_RLE in t or _PDF in t for t in _Recorder.seen),
+      ascii(_Recorder.seen))
+
 section("filtergraph")
 crop = pipeline.filtergraph("crop", None)
 blur = pipeline.filtergraph("blur", None)

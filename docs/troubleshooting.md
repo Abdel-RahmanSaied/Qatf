@@ -107,6 +107,29 @@ transcript — not yet through a real end-to-end job).
 
 ---
 
+## A full stop or comma sits on the wrong side of an Arabic word
+
+Fixed on 2026-12-18, in every caption style. **Clips rendered before that keep
+the old captions** — the text is burned into the picture, so render them again.
+
+**Symptom.** The full stop or comma is drawn to the right of its word instead of
+the left. A word that joins both scripts, such as الـAPI, has its halves swapped.
+Question marks look correct, because Unicode treats `؟` as an Arabic letter.
+
+**Mechanism.** libass lays every subtitle event out as a left-to-right paragraph,
+and punctuation takes the paragraph's direction. This is a separate bug from the
+word-order one above: no override tag is involved.
+
+**The fix.** `textlayout.embed_rtl` wraps text on an Arabic line in Unicode
+right-to-left marks, and wraps Latin words inside it back as left-to-right so
+`C++` is not drawn as `++C`. `tests/verify_render.py` renders it and checks which
+side the full stop is on.
+
+If you still see it, open the clip's `.ass` file in the job's `.work` folder: an Arabic line
+should contain the invisible character U+202B.
+
+---
+
 ## Captions render as one line at a time even though I asked for the pill
 
 **Symptom.** `caption_style` (or `--caption-style`) was set to a word-placed

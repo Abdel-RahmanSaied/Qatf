@@ -1101,8 +1101,8 @@ Be honest about this in any session. It is the difference between a demo and a t
   with a seeded transcript cache standing in for stage 2 and `--plan` for stage
   3). Output is 1080x1920, 30fps, yuv420p, audio intact, captions burned in.
 - Both filtergraphs (`crop`, `blur`) produce 1080x1920 output with correct duration
-- `tests/verify_render.py` (11 checks with neither optional dependency, 19 with
-  OpenCV, 14 with fontconfig+uharfbuzz but no OpenCV, 22 with both): the `track`
+- `tests/verify_render.py` (19 checks with neither optional dependency, 27 with
+  OpenCV, 22 with fontconfig+uharfbuzz but no OpenCV, 30 with both): the `track`
   path rendered through real ffmpeg and measured — the tracked render holds the
   subject in every probed frame and the `crop` control provably loses it. Plus
   stage 4b's decoder, which needs ffmpeg but **not** OpenCV and so runs where
@@ -1117,7 +1117,10 @@ Be honest about this in any session. It is the difference between a demo and a t
   rendered as its own control — shows no pill movement at all. Run **in a
   container** (ffmpeg 7.1.5 + fontconfig + Noto + uharfbuzz 0.56.1) against a
   synthetic transcript, not a real recording — see "YouTube-style pill
-  captions" above and open risk #1.
+  captions" above and open risk #1. **Fixture D** (8 checks, needs neither)
+  finds the full stop on a rendered Arabic line and asserts it is at the LEFT
+  end, for `box` and `pop`, after an Arabic word and after a Latin one. Its
+  control is the same file with the direction marks stripped, and must fail.
 - Captions burn in and render inside frame — confirmed by extracting PNGs and
   looking at them, in English **and** Arabic
 - RTL word order, after the fix — Arabic reads correctly right-to-left with
@@ -1135,7 +1138,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   gets its own connection object while the same thread reuses one, a failed
   transaction leaves nothing behind, and a corrupt file raises rather than
   quietly returning an empty database.
-- `tests/smoke_pipeline.py` (509 checks): timestamp formatting and carry, slugify,
+- `tests/smoke_pipeline.py` (607 checks): timestamp formatting and carry, slugify,
   caption grouping under both budgets, ASS escaping, RTL detection and the
   no-per-word-tags rule, filtergraph escaping and mode rejection, encoder flags
   (no forced `-r`, crf forwarded), device resolution and the CUDA-to-CPU
@@ -1491,8 +1494,36 @@ transcript, not yet against a real end-to-end render).
 
 **`pop` still carries the cost as documented, unchanged:** Arabic captions
 appear and clear per line rather than tracking the spoken word, and every
-measured number elsewhere in this file that depends on `pop` still holds
-exactly because nothing about that style moved.
+measured number elsewhere in this file that depends on `pop` still holds: its
+size, outline, face and timing never moved. Only the direction marks below were
+added to its Arabic lines, and they draw nothing.
+
+### The second RTL bug: punctuation on the wrong side (fixed 2026-12-18)
+
+A different cause, and it hit **every** style. libass lays each event out as a
+LEFT-to-right paragraph. Punctuation has no direction of its own and takes the
+paragraph's, so the full stop or comma after an Arabic word was drawn on its
+right. Joined words had it worse: `الـAPI` came out with its halves swapped, and
+so did any mixed Arabic/Latin line on `pop`. `؟` always looked right, because
+Unicode classes it as an Arabic letter — which is how this stayed hidden.
+
+`textlayout.embed_rtl` states the direction when the text is written. What each
+treatment drew, rendered through libass:
+
+```text
+                              nothing    \fe-1 (guess)   RLE only   embed_rtl
+Arabic word + full stop       wrong      right           right      right
+الـAPI                         wrong      right           right      right
+Python. on an Arabic line     wrong      wrong           right      right
+C++                           right      right           ++C        right
+```
+
+- **The direction is the LINE's, so only the line can supply it.** `\fe-1` asks
+  libass to guess per event, and an event holding `Python.` guesses Latin.
+- **Latin runs are embedded back as left-to-right** or their symbols move too.
+- **Marks are for drawing, never for measuring**, and go on after `escape`.
+- This does not contradict "bidi controls do not fix it" above. They cannot stop
+  an override tag from splitting a line; here there is nothing to split.
 
 ---
 

@@ -22,6 +22,12 @@ gets its own absolutely-positioned `Dialogue` event (`build_ass_youtube`), so
 there is no multi-word run left for an override tag to split, on Arabic or
 Latin alike. See `textlayout.py`'s module docstring for why that also means
 libass stops laying out the line for us.
+
+A SECOND RTL BUG, separate from the first: libass lays every event out as a
+left-to-right paragraph, so the full stop after an Arabic word was drawn on its
+right, on every style. Text on an Arabic line is therefore written through
+`textlayout.embed_rtl`, which states the line's direction. Apply it last — after
+`escape`, and never to text that is about to be measured.
 """
 
 from __future__ import annotations
@@ -467,10 +473,11 @@ def build_ass_look(clip: Clip, words: list[Word], path: Path, measurer,
         # word — the order the original pill renderer wrote them in.
         for bi, box in enumerate(line.boxes):
             cx = centres[bi]
+            drawn = tl.embed_rtl(box.text) if base_rtl else box.text
             lines.append(
                 f"Dialogue: {base},{ts_ass(l_start)},{ts_ass(l_end)},Pop,,0,0,0,,"
                 f"{{\\pos({cx:.0f},{baseline_y:.0f})\\an5{dim}{blur}{enter}}}"
-                f"{box.text}")
+                f"{drawn}")
             if bi not in wins:
                 continue
             a_start, a_end = wins[bi]
@@ -496,7 +503,7 @@ def build_ass_look(clip: Clip, words: list[Word], path: Path, measurer,
             lines.append(
                 f"Dialogue: {base + 2},{ts_ass(a_start)},{ts_ass(a_end)},Pop,,0,0,0,,"
                 f"{{\\pos({cx:.0f},{baseline_y:.0f})\\an5{hi_color}{hi_border}{hi_blur}"
-                f"{arrive}{hi_pop}}}{box.text}")
+                f"{arrive}{hi_pop}}}{drawn}")
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -599,8 +606,9 @@ def build_ass(clip: Clip, words: list[Word], path: Path,
             start = chunk[0].start - clip.start
             end = _clamp(start, chunk[-1].end - clip.start + LAST_WORD_HOLD,
                          next_start)
+            text = " ".join(tokens)
             lines.append(f"Dialogue: 0,{ts_ass(start)},{ts_ass(end)},Pop,,0,0,0,,"
-                         + " ".join(tokens))
+                         + (textlayout.embed_rtl(text) if is_rtl(text) else text))
             continue
 
         for idx, active in enumerate(chunk):

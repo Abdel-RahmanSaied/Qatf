@@ -13,6 +13,7 @@ that libass stops laying out the line for us.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import threading
 import time
@@ -45,6 +46,45 @@ def is_rtl(text: str) -> bool:
     One RTL character is enough: a mixed line still gets bidi-reordered, so it
     hits the same layout question as a fully RTL one."""
     return any(any(lo <= ord(ch) <= hi for lo, hi in _RTL_RANGES) for ch in text)
+
+
+#: Unicode embedding marks: open right-to-left, open left-to-right, close.
+#: libass skips all three when it draws, so they take no width.
+_RLE, _LRE, _PDF = "\u202b", "\u202a", "\u202c"
+
+_NOT_RTL = "[^\\s" + "".join(f"{chr(lo)}-{chr(hi)}" for lo, hi in _RTL_RANGES) + "]+"
+#: a stretch of non-RTL text, spaces inside it included ("Visual Studio Code")
+_LTR_RUN = re.compile(rf"{_NOT_RTL}(?:\s+{_NOT_RTL})*")
+#: marks that close a sentence, so they belong to the line and not to the word
+_SENTENCE_MARKS = ".,:;!?\u2026"
+
+
+def embed_rtl(text: str) -> str:
+    """`text` marked as part of a right-to-left line, for libass to draw.
+
+    **libass lays every event out as a LEFT-to-right paragraph.** Punctuation
+    has no direction of its own and takes the paragraph's, so a full stop after
+    an Arabic word was drawn on the word's right (`؟` hid the bug: Unicode
+    classes it as an Arabic letter). Joined words had it worse — الـAPI came out
+    with its halves swapped, and so did a whole mixed line on the `pop` style.
+
+    Only the caller knows the line's direction: "Python." closing an Arabic
+    sentence looks left-to-right on its own, which is why asking libass to guess
+    per event (`\\fe-1`) does not fix it.
+
+    Latin runs are embedded back as left-to-right, because the plain right-to-
+    left rule moves their symbols too and draws C++ as ++C. Their closing
+    punctuation stays outside, with the line.
+
+    For DRAWING only. Measure the bare text; these marks are not glyphs."""
+    def keep_ltr(run: re.Match[str]) -> str:
+        whole = run.group()
+        core = whole.rstrip(_SENTENCE_MARKS)
+        if not any(ch.isalnum() for ch in core):
+            return whole                       # a lone dash, say: the line's own
+        return _LRE + core + _PDF + whole[len(core):]
+
+    return _RLE + _LTR_RUN.sub(keep_ltr, text) + _PDF
 
 
 def visual_order(words: list[str], base_rtl: bool) -> list[int]:
