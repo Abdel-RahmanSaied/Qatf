@@ -50,8 +50,8 @@ def load_words(source: str | Path) -> list[Word]:
     words-*.json path, exactly as before. Both forms have to keep working: the
     stage-2 sweep recorded in docs/quality.md compares runs SIDE BY SIDE as
     files, and a measurement tool that can only read the live database could
-    never compare today's run against a `sweep-*.json` taken last week — several
-    of which sit in the repo root from a real measurement session.
+    never compare today's run against one `sweep_asr.py` wrote last week (they
+    land in `qatf-data/sweep/`).
 
     The `db:` branch goes through `asr.read_cache` rather than querying
     `transcripts` directly — a hand-rolled `SELECT` was tried first and

@@ -1,20 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  describeBatch, describeFetch, describeRender, formatAge, formatBytes, formatSeconds, summariseRange,
+  describeBatch, describeFetch, describeRender, formatBytes, formatSeconds,
   STAGES, stageIndex,
 } from "./format";
-
-describe("formatAge", () => {
-  const now = new Date("2026-08-18T12:00:00Z");
-  it("says just now under a minute", () => {
-    expect(formatAge("2026-08-18T11:59:40Z", now)).toBe("just now");
-  });
-  it("uses minutes, hours, days", () => {
-    expect(formatAge("2026-08-18T11:45:00Z", now)).toBe("15m ago");
-    expect(formatAge("2026-08-18T09:00:00Z", now)).toBe("3h ago");
-    expect(formatAge("2026-08-15T12:00:00Z", now)).toBe("3d ago");
-  });
-});
 
 describe("formatBytes", () => {
   it("scales units", () => {
@@ -46,34 +34,6 @@ describe("stageIndex", () => {
   });
   it("covers every stage exactly once", () => {
     expect(new Set(STAGES).size).toBe(STAGES.length);
-  });
-});
-
-describe("summariseRange", () => {
-  const clip = (out: "short" | "long" | null) => ({ out_of_range: out });
-
-  it("counts nothing when the whole plan is in range", () => {
-    expect(summariseRange([clip(null), clip(null)])).toEqual({ short: 0, long: 0 });
-  });
-
-  // The measured case: qwen3-235b returned eight clips, six of them two
-  // transcript blocks long (~24s) against a min_len of 30. All eight are in the
-  // plan; six carry the label.
-  it("counts the 24s case as six short, none long", () => {
-    const plan = [clip(null), clip(null), ...Array(6).fill(clip("short"))];
-    expect(summariseRange(plan)).toEqual({ short: 6, long: 0 });
-  });
-
-  it("separates the two ends", () => {
-    expect(summariseRange([clip("short"), clip("long"), clip(null), clip("long")]))
-      .toEqual({ short: 1, long: 2 });
-  });
-
-  // It counts the SERVER'S label. Re-deriving from duration here would apply no
-  // DURATION_SLACK and flag clips the server considers fine.
-  it("ignores duration entirely and trusts the label", () => {
-    const plan = [{ out_of_range: null, duration: 3 } as never];
-    expect(summariseRange(plan)).toEqual({ short: 0, long: 0 });
   });
 });
 

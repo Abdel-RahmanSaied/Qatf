@@ -1,13 +1,5 @@
 import type { FetchProgressModel, JobState } from "../api/types";
 
-export function formatAge(iso: string, now: Date = new Date()): string {
-  const seconds = Math.floor((now.getTime() - new Date(iso).getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
-}
-
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
@@ -70,25 +62,6 @@ export function stageIndex(state: JobState): number {
   if (state === "done") return STAGES.length;
   if (state === "failed" || state === "cancelled") return -1;
   return STAGES.indexOf(state);
-}
-
-/** Count how a plan sits against the range that was asked for.
- *
- * Counts the SERVER'S labels rather than re-deriving them from durations. The
- * server applies DURATION_SLACK before flagging, so a client-side
- * `duration < min_len` would mark a 29.5s clip that the server considers fine —
- * a mirror that is stricter than the server, which is the one direction a
- * mirror must never be wrong in. */
-export function summariseRange(
-  clips: readonly { out_of_range?: "short" | "long" | null }[],
-): { short: number; long: number } {
-  let short = 0;
-  let long = 0;
-  for (const c of clips) {
-    if (c.out_of_range === "short") short += 1;
-    else if (c.out_of_range === "long") long += 1;
-  }
-  return { short, long };
 }
 
 /** Overall progress of downloading several clips one after another.

@@ -1396,9 +1396,10 @@ enc.render(Path("in.mov"), Clip(0, 5, "t"), None, Path("o.mp4"), "crop",
 check("a listener that raises cannot fail the encode", len(_prog_cmds) == 2)
 
 _batch = []
-enc.render_all(Path("in.mov"), [Clip(0, 5, "a"), Clip(10, 13, "b")], [], Path("_tmp_out"),
-               Path("_tmp_work"), captions=False,
-               on_progress=lambda i, n, s: _batch.append((i, n, s)))
+with tempfile.TemporaryDirectory(prefix="qatf-render-") as _rw:
+    enc.render_all(Path("in.mov"), [Clip(0, 5, "a"), Clip(10, 13, "b")], [], Path(_rw) / "out",
+                   Path(_rw) / "work", captions=False,
+                   on_progress=lambda i, n, s: _batch.append((i, n, s)))
 check("render_all numbers each clip 1-based against the total",
       [(i, n) for i, n, _ in _batch] == [(1, 2), (1, 2), (2, 2), (2, 2)], str(_batch))
 check("...and each clip clamps to its OWN length",

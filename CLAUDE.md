@@ -1193,7 +1193,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   key the response model silently drops. It fakes
   `pipeline.audio.run`, `pipeline.encode.run`, `pipeline.asr.transcribe` and
   `pipeline.select.pick_clips`, so it proves nothing about those four.
-- `qatf-frontend`'s `npm test` (47 checks, vitest): the client-side rule
+- `qatf-frontend`'s `npm test` (54 checks, vitest): the client-side rule
   mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic,
   and the API client. Type-checked separately by `npm run build` (`tsc --noEmit`
   then `vite build`), which is what catches a wire-contract mirror — like
