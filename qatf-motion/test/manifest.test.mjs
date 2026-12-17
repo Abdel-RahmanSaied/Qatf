@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { ManifestError, validateManifest } from "../src/manifest.mjs";
+
+const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
+
+describe("validateManifest", () => {
+  it("accepts the sample", () => {
+    expect(validateManifest(sample).words.length).toBe(56);
+  });
+  it("names the bad field", () => {
+    expect(() => validateManifest({ ...sample, version: 2 })).toThrow(/version/);
+    expect(() => validateManifest({ ...sample, video: "../x.mp4" })).toThrow(/video/);
+    expect(() => validateManifest({ ...sample, fps: 0 })).toThrow(/fps/);
+    expect(() => validateManifest({ ...sample, template: "nope" })).toThrow(/template/);
+    expect(() => validateManifest({ ...sample, audio: "/etc/passwd" })).toThrow(/audio/);
+    expect(() => validateManifest({ ...sample, audio: "C:\\x.wav" })).toThrow(/audio/);
+    expect(() => validateManifest({ ...sample, scale: 3 })).toThrow(/scale/);
+    expect(() => validateManifest({ ...sample, codec: "av1" })).toThrow(/codec/);
+    expect(() => validateManifest({ ...sample, crf: 52 })).toThrow(/crf/);
+    expect(() => validateManifest({ ...sample, duration: Infinity })).toThrow(/duration/);
+  });
+  it("never puts a value in the message", () => {
+    try {
+      validateManifest({ ...sample, video: "../secret-name.mp4" });
+    } catch (e) {
+      expect(e).toBeInstanceOf(ManifestError);
+      expect(/** @type {ManifestError} */ (e).field).toBe("video");
+      expect(/** @type {Error} */ (e).message).not.toContain("secret-name");
+    }
+  });
+  it("refuses a word whose emphasis index is out of range", () => {
+    expect(() => validateManifest({ ...sample, emphasis: [{ from: 0, to: 999 }] })).toThrow(/emphasis/);
+  });
+});

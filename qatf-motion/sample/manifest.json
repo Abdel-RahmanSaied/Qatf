@@ -1,0 +1,416 @@
+{
+  "version": 1,
+  "template": "saffron",
+  "fps": 29.97002997002997,
+  "video": "sample/prep.mp4",
+  "audio": "sample/voice.wav",
+  "output": "sample/motion.mp4",
+  "duration": 24.4,
+  "words": [
+    {
+      "text": "هل",
+      "start": 0.04,
+      "end": 0.32,
+      "caption": true
+    },
+    {
+      "text": "سعي",
+      "start": 0.32,
+      "end": 0.6,
+      "caption": true
+    },
+    {
+      "text": "لوحده",
+      "start": 0.6,
+      "end": 0.88,
+      "caption": true
+    },
+    {
+      "text": "كفاية؟",
+      "start": 0.88,
+      "end": 1.28,
+      "caption": true
+    },
+    {
+      "text": "في",
+      "start": 1.28,
+      "end": 1.44,
+      "caption": true
+    },
+    {
+      "text": "جملة",
+      "start": 1.44,
+      "end": 1.76,
+      "caption": true
+    },
+    {
+      "text": "كده",
+      "start": 1.76,
+      "end": 2,
+      "caption": true
+    },
+    {
+      "text": "دايمًا",
+      "start": 2,
+      "end": 2.32,
+      "caption": true
+    },
+    {
+      "text": "بنسمعها",
+      "start": 2.32,
+      "end": 2.84,
+      "caption": true
+    },
+    {
+      "text": "من",
+      "start": 2.84,
+      "end": 3,
+      "caption": true
+    },
+    {
+      "text": "زمان",
+      "start": 3,
+      "end": 3.88,
+      "caption": true
+    },
+    {
+      "text": "اسعى",
+      "start": 3.88,
+      "end": 4.16,
+      "caption": true
+    },
+    {
+      "text": "وربنا",
+      "start": 4.16,
+      "end": 4.52,
+      "caption": true
+    },
+    {
+      "text": "يكرمك.",
+      "start": 4.52,
+      "end": 5.64,
+      "caption": true
+    },
+    {
+      "text": "الجملة",
+      "start": 5.64,
+      "end": 6.04,
+      "caption": true
+    },
+    {
+      "text": "دي",
+      "start": 6.04,
+      "end": 7.04,
+      "caption": true
+    },
+    {
+      "text": "جميلة",
+      "start": 7.04,
+      "end": 7.48,
+      "caption": true
+    },
+    {
+      "text": "جميلة",
+      "start": 7.48,
+      "end": 7.84,
+      "caption": true
+    },
+    {
+      "text": "جدًا",
+      "start": 7.84,
+      "end": 8.52,
+      "caption": true
+    },
+    {
+      "text": "وفيها",
+      "start": 8.52,
+      "end": 8.96,
+      "caption": true
+    },
+    {
+      "text": "جزء",
+      "start": 8.96,
+      "end": 9.2,
+      "caption": true
+    },
+    {
+      "text": "كبير",
+      "start": 9.2,
+      "end": 9.44,
+      "caption": true
+    },
+    {
+      "text": "قوي",
+      "start": 9.44,
+      "end": 9.64,
+      "caption": true
+    },
+    {
+      "text": "فعلًا",
+      "start": 9.64,
+      "end": 9.88,
+      "caption": true
+    },
+    {
+      "text": "من",
+      "start": 9.88,
+      "end": 10.04,
+      "caption": true
+    },
+    {
+      "text": "الحقيقة",
+      "start": 10.04,
+      "end": 11.32,
+      "caption": true
+    },
+    {
+      "text": "لكن",
+      "start": 11.32,
+      "end": 11.72,
+      "caption": true
+    },
+    {
+      "text": "المشكلة",
+      "start": 11.72,
+      "end": 12.16,
+      "caption": true
+    },
+    {
+      "text": "إن",
+      "start": 12.16,
+      "end": 12.36,
+      "caption": true
+    },
+    {
+      "text": "ماحدش",
+      "start": 12.36,
+      "end": 12.8,
+      "caption": true
+    },
+    {
+      "text": "بيقول",
+      "start": 12.8,
+      "end": 13.12,
+      "caption": true
+    },
+    {
+      "text": "لك",
+      "start": 13.12,
+      "end": 13.6,
+      "caption": true
+    },
+    {
+      "text": "إنك",
+      "start": 13.6,
+      "end": 13.88,
+      "caption": true
+    },
+    {
+      "text": "ممكن",
+      "start": 13.88,
+      "end": 14.24,
+      "caption": true
+    },
+    {
+      "text": "تسعى",
+      "start": 14.24,
+      "end": 15.52,
+      "caption": true
+    },
+    {
+      "text": "وتتعب",
+      "start": 15.52,
+      "end": 16.96,
+      "caption": true
+    },
+    {
+      "text": "وتعمل",
+      "start": 16.96,
+      "end": 17.56,
+      "caption": true
+    },
+    {
+      "text": "أقصى",
+      "start": 17.56,
+      "end": 17.88,
+      "caption": true
+    },
+    {
+      "text": "ما",
+      "start": 17.88,
+      "end": 18,
+      "caption": true
+    },
+    {
+      "text": "بجهدك",
+      "start": 18,
+      "end": 19.04,
+      "caption": true
+    },
+    {
+      "text": "وتعمل",
+      "start": 19.04,
+      "end": 19.52,
+      "caption": true
+    },
+    {
+      "text": "كل",
+      "start": 19.52,
+      "end": 19.72,
+      "caption": true
+    },
+    {
+      "text": "اللي",
+      "start": 19.72,
+      "end": 19.92,
+      "caption": true
+    },
+    {
+      "text": "عليك",
+      "start": 19.92,
+      "end": 20.28,
+      "caption": true
+    },
+    {
+      "text": "والنتيجة",
+      "start": 20.28,
+      "end": 20.72,
+      "caption": true
+    },
+    {
+      "text": "في",
+      "start": 20.72,
+      "end": 20.84,
+      "caption": true
+    },
+    {
+      "text": "الآخر",
+      "start": 20.84,
+      "end": 21.04,
+      "caption": true
+    },
+    {
+      "text": "تتأخر",
+      "start": 21.04,
+      "end": 21.52,
+      "caption": true
+    },
+    {
+      "text": "برضه",
+      "start": 21.52,
+      "end": 22.28,
+      "caption": true
+    },
+    {
+      "text": "أو",
+      "start": 22.28,
+      "end": 22.6,
+      "caption": true
+    },
+    {
+      "text": "تيجي",
+      "start": 22.6,
+      "end": 22.96,
+      "caption": true
+    },
+    {
+      "text": "بشكل",
+      "start": 22.96,
+      "end": 23.28,
+      "caption": true
+    },
+    {
+      "text": "غير",
+      "start": 23.28,
+      "end": 23.48,
+      "caption": true
+    },
+    {
+      "text": "اللي",
+      "start": 23.48,
+      "end": 23.64,
+      "caption": true
+    },
+    {
+      "text": "إنت",
+      "start": 23.64,
+      "end": 23.76,
+      "caption": true
+    },
+    {
+      "text": "متوقعه",
+      "start": 23.76,
+      "end": 24.4,
+      "caption": true
+    }
+  ],
+  "timing_source": "captions",
+  "direction": "rtl",
+  "pauses": [
+    [
+      1.11,
+      1.34
+    ],
+    [
+      3.31,
+      3.86
+    ],
+    [
+      4.99,
+      5.55
+    ],
+    [
+      8.15,
+      8.37
+    ],
+    [
+      10.37,
+      11.38
+    ],
+    [
+      13.34,
+      13.58
+    ],
+    [
+      18.53,
+      18.99
+    ],
+    [
+      21.68,
+      22.27
+    ],
+    [
+      24.28,
+      24.6
+    ]
+  ],
+  "face": {
+    "x": 0.539,
+    "y": 0.335,
+    "source": "detected"
+  },
+  "title": "هل السعي وحده كافي لتحقيق النجاح؟",
+  "title_accent": "وحده كافي",
+  "emphasis": [
+    {
+      "from": 11,
+      "to": 13
+    },
+    {
+      "from": 44,
+      "to": 47
+    }
+  ],
+  "end_card": {
+    "label": "الفيديو كامل على القناة",
+    "title": "ليه ساعات بنسعى ومبنوصلش؟",
+    "handle": "@Abdel-RahmanSaied"
+  },
+  "scale": 1,
+  "codec": "h264",
+  "crf": 20,
+  "preset": "medium",
+  "music": true,
+  "last_frame": "sample/last.jpg",
+  "bed": "sample/bed.wav"
+}
