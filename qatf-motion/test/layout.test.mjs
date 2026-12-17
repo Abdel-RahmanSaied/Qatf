@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { breakCaptionLines, titleLines } from "../src/layout.mjs";
+import { balanceLines, breakCaptionLines, titleLines } from "../src/layout.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 /** @type {(s: string) => number} */
@@ -27,5 +27,12 @@ describe("layout", () => {
       const w = l.reduce((/** @type {number} */ s, /** @type {number} */ i) => s + m(sample.words[i].text), 0) + 32 * (l.length - 1);
       expect(w <= 840 || l.length === 1).toBe(true);
     }
+  });
+  it("balances a title so its widest line is as narrow as it can be", () => {
+    expect(balanceLines("aaaaaaaa bb cc dddd", m, 2)).toEqual(["aaaaaaaa", "bb cc dddd"]);
+    expect(balanceLines("aa bb cc dd", m, 2)).toEqual(["aa bb", "cc dd"]);
+    expect(balanceLines("aa bb cc", m, 3)).toEqual(["aa", "bb", "cc"]);
+    expect(balanceLines("one", m, 3)).toEqual(["one"]);
+    expect(balanceLines("  ", m, 2)).toEqual([]);
   });
 });

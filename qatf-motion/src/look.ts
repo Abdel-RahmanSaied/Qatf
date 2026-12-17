@@ -27,14 +27,19 @@ export const widthOf = (text: string, size: number, weight: number) => {
 
 /** Measuring before the font is in would measure some other font. */
 export const useFontReady = () => {
-  const { delayRender, continueRender } = useDelayRender();
+  const { delayRender, continueRender, cancelRender } = useDelayRender();
   const [ready, setReady] = useState(false);
   const [handle] = useState(() => delayRender("font"));
   useEffect(() => {
-    waitUntilDone().then(() => {
-      setReady(true);
-      continueRender(handle);
-    });
-  }, [handle, continueRender]);
+    // A face that fails to load fails the render: drawing in a fallback face is
+    // the silent-and-wrong outcome, and every width measured would be wrong too.
+    waitUntilDone().then(
+      () => {
+        setReady(true);
+        continueRender(handle);
+      },
+      (err) => cancelRender(err),
+    );
+  }, [handle, continueRender, cancelRender]);
   return ready;
 };

@@ -98,3 +98,40 @@ export const titleLines = (title, accent, measure, maxWidth) => {
   }
   return segs.flatMap((s, n) => split[n].map((row) => ({ text: row.join(" "), accent: s.accent })));
 };
+
+/**
+ * `text` in at most `lines` lines, broken where the widest line is narrowest:
+ * the break a designer picks by eye when the widest line decides the type size.
+ * @param {string} text
+ * @param {(text: string) => number} measure
+ * @param {number} lines
+ * @returns {string[]}
+ */
+export const balanceLines = (text, measure, lines) => {
+  const words = text.split(/\s+/).filter(Boolean);
+  const n = words.length;
+  const k = Math.min(lines, n);
+  if (k <= 1) return n ? [words.join(" ")] : [];
+  const cost = (/** @type {number} */ a, /** @type {number} */ b) => measure(words.slice(a, b).join(" "));
+  // best[j][i]: the narrowest widest line for the first i words in j lines; cut[j][i]: where its last line starts.
+  const best = Array.from({ length: k + 1 }, () => Array(n + 1).fill(Infinity));
+  const cut = Array.from({ length: k + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 1; i <= n; i++) best[1][i] = cost(0, i);
+  for (let j = 2; j <= k; j++)
+    for (let i = j; i <= n; i++)
+      for (let p = j - 1; p < i; p++) {
+        const wide = Math.max(best[j - 1][p], cost(p, i));
+        if (wide < best[j][i]) {
+          best[j][i] = wide;
+          cut[j][i] = p;
+        }
+      }
+  /** @type {string[]} */
+  const out = [];
+  for (let j = k, i = n; j >= 1; j--) {
+    const p = j === 1 ? 0 : cut[j][i];
+    out.unshift(words.slice(p, i).join(" "));
+    i = p;
+  }
+  return out;
+};
