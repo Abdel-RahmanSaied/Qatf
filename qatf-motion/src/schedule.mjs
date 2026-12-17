@@ -36,8 +36,11 @@ export const shots = (pauses, duration) => {
 };
 
 /**
- * When each big line leaves. A caption track gives word STARTS only (an end is the
- * next start), so the end of a phrase is the pause that follows its last word.
+ * When each big line leaves: at the end of the first pause that starts after its
+ * last word starts, or when the next word starts, whichever comes first. Speech
+ * resuming takes the screen back, so captions never wait behind a big line.
+ * With neither, 0.8s after the last word starts. A caption track gives word
+ * STARTS only (an end is the next start), so word ends are not used here.
  * @param {{ from: number, to: number }[]} emphasis
  * @param {{ start: number }[]} words
  * @param {Pause[]} pauses
@@ -46,7 +49,9 @@ export const bigLineWindows = (emphasis, words, pauses) =>
   emphasis.map(({ from, to }) => {
     const last = words[to].start;
     const pause = pauses.find(([a]) => a > last);
-    return { from, to, start: words[from].start, until: pause ? pause[1] : last + BIG_TAIL };
+    const next = words[to + 1];
+    const ends = [pause?.[1], next?.start].filter((x) => x !== undefined);
+    return { from, to, start: words[from].start, until: ends.length ? Math.min(...ends) : last + BIG_TAIL };
   });
 
 /** @param {Timed} m */

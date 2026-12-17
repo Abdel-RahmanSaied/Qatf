@@ -3,7 +3,7 @@ import { interpolate, useCurrentFrame } from "remotion";
 import { breakCaptionLines } from "./layout.mjs";
 import { clamp, fontFamily, INK, OUT, SAFFRON, WHITE, widthOf } from "./look";
 import type { Manifest } from "./manifest.mjs";
-import { OPEN_FRAMES, type Timeline } from "./timeline";
+import { bigAt, OPEN_FRAMES, type Timeline } from "./timeline";
 
 const SIZE = 80, GAP = 32, PAD = 40, MAX = 840, HEIGHT = 160, PILL = 118;
 type Item = { text: string; start: number; x: number; w: number };
@@ -47,6 +47,9 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const { fps } = t;
   const rtl = m.direction === "rtl";
   const sec = frame / fps;
+  // Captions step aside while a big line holds the screen. Its 4-frame fade-out
+  // is left as the crossfade into the next caption, as in the approved clip.
+  if (bigAt(t, frame, 2, 0)) return null;
   const i = lines.findIndex((l) => sec >= l.start - 0.04 && sec < l.end);
   if (i < 0) return null;
   const line = lines[i];
