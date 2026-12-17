@@ -29,6 +29,13 @@ describe("validateManifest", () => {
       expect(/** @type {Error} */ (e).message).not.toContain("secret-name");
     }
   });
+  it("bounds fps and duration, so one request cannot ask for an endless render", () => {
+    expect(validateManifest({ ...sample, fps: 120 }).fps).toBe(120);
+    expect(() => validateManifest({ ...sample, fps: 120.01 })).toThrow(/fps/);
+    expect(validateManifest({ ...sample, duration: 600 }).duration).toBe(600);
+    expect(() => validateManifest({ ...sample, duration: 600.5 })).toThrow(/duration/);
+    expect(() => validateManifest({ ...sample, duration: 0 })).toThrow(/duration/);
+  });
   it("refuses a word whose emphasis index is out of range", () => {
     expect(() => validateManifest({ ...sample, emphasis: [{ from: 0, to: 999 }] })).toThrow(/emphasis/);
   });

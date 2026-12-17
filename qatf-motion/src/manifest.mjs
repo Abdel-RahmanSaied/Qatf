@@ -25,6 +25,9 @@ export class ManifestError extends Error {
  */
 
 const TEMPLATES = ["saffron"];
+const MAX_FPS = 120;
+/** Seconds. Clips are under a minute; ten covers any end card with room to spare. */
+const MAX_DURATION = 600;
 const isObj = (/** @type {unknown} */ x) => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (/** @type {unknown} */ x) => typeof x === "number" && Number.isFinite(x);
 const str = (/** @type {unknown} */ x) => typeof x === "string";
@@ -51,8 +54,9 @@ export const validateManifest = (x) => {
   need(m.version === 1, "version");
   need(TEMPLATES.includes(m.template), "template");
   for (const f of ["video", "audio", "output", "last_frame", "bed"]) need(safePath(m[f]), f);
-  need(num(m.fps) && m.fps > 0, "fps");
-  need(num(m.duration) && m.duration > 0, "duration");
+  // Upper bounds keep one request from asking for an endless render.
+  need(num(m.fps) && m.fps > 0 && m.fps <= MAX_FPS, "fps");
+  need(num(m.duration) && m.duration > 0 && m.duration <= MAX_DURATION, "duration");
   need(num(m.scale) && m.scale >= 1 && m.scale <= 2, "scale");
   need(m.codec === "h264" || m.codec === "h265", "codec");
   need(num(m.crf) && m.crf >= 0 && m.crf <= 51, "crf");

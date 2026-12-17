@@ -10,14 +10,12 @@ import { ensureBrowser, makeCancelSignal, renderMedia, selectComposition } from 
 import { VERSION } from "remotion/version";
 import { composeBed, writeWav } from "./music/compose.mjs";
 import { handle as serveMedia, register, release } from "./server/media.mjs";
-import { PathError, resolveInRoot } from "./server/paths.mjs";
-import { ManifestError, validateManifest } from "./src/manifest.mjs";
+import { discard, guard, prepare, Refusal, scrub, snapshot } from "./server/request.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLE = path.join(HERE, "build");
 const MAX_BODY = 4 * 1024 * 1024;
 const PROGRESS_EVERY_MS = 250;
-const X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"];
 
 if (!process.env.MOTION_ROOT) {
   console.error("qatf-motion: MOTION_ROOT is not set; it must name the data root this service may read and write");
@@ -69,8 +67,8 @@ const json = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
-/** @param {http.ServerResponse} res @param {string} field */
-const refuse = (res, field) => json(res, 422, { error: "invalid manifest", field });
+/** @param {http.ServerResponse} res @param {Refusal} r */
+const refuse = (res, r) => json(res, r.status, r.body);
 
 /**
  * @param {http.IncomingMessage} req
@@ -92,71 +90,7 @@ const readBody = (req) =>
   });
 
 /**
- * Copy only the fields the template reads, from a manifest that has already
- * passed validation. Anything else the request carried, `media` included, is
- * dropped here and never reaches Chrome.
- * @param {import("./src/manifest.mjs").Manifest} m
- * @returns {import("./src/manifest.mjs").Manifest}
- */
-const pick = (m) => ({
-  version: m.version,
-  template: m.template,
-  fps: m.fps,
-  video: m.video,
-  audio: m.audio,
-  output: m.output,
-  last_frame: m.last_frame,
-  bed: m.bed,
-  duration: m.duration,
-  words: m.words.map((w) => ({ text: w.text, start: w.start, end: w.end, caption: w.caption })),
-  timing_source: m.timing_source,
-  direction: m.direction,
-  pauses: m.pauses.map(([a, b]) => /** @type {[number, number]} */ ([a, b])),
-  face: { x: m.face.x, y: m.face.y, source: String(m.face.source ?? "") },
-  title: m.title,
-  title_accent: m.title_accent,
-  emphasis: m.emphasis.map((e) => ({ from: e.from, to: e.to })),
-  ...(m.end_card ? { end_card: { label: m.end_card.label, title: m.end_card.title, handle: m.end_card.handle } } : {}),
-  scale: m.scale,
-  codec: m.codec,
-  crf: m.crf,
-  preset: m.preset,
-  music: m.music,
-});
-
-/** Escape a string for use inside a RegExp. @param {string} s */
-const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/**
- * Remotion's message, minus anything the caller wrote: each resolved and
- * relative path and each served URL becomes its field name, the root becomes <root>, and the
- * free-text fields become their names. First line only, bounded.
- * @param {unknown} err
- * @param {Record<string, string>} paths field -> resolved absolute path
- * @param {import("./src/manifest.mjs").Manifest} m
- * @param {Record<string, string>} media field -> the served URL that stands for it
- */
-const scrub = (err, paths, m, media) => {
-  let msg = (err instanceof Error ? err.message : String(err)).split("\n")[0];
-  /** @type {[string, string][]} */
-  const swaps = [];
-  for (const [field, abs] of Object.entries(paths)) {
-    swaps.push([abs, `<${field}>`], [abs.replaceAll("\\", "/"), `<${field}>`]);
-    const rel = /** @type {Record<string, unknown>} */ (m)[field];
-    if (typeof rel === "string") swaps.push([rel, `<${field}>`], [rel.replaceAll("\\", "/"), `<${field}>`]);
-  }
-  for (const [field, url] of Object.entries(media)) swaps.push([url, `<${field}>`]);
-  swaps.push([ROOT, "<root>"], [ROOT.replaceAll("\\", "/"), "<root>"]);
-  swaps.push([m.title, "<title>"], [m.title_accent, "<title_accent>"]);
-  if (m.end_card) for (const k of /** @type {const} */ (["label", "title", "handle"])) swaps.push([m.end_card[k], `<end_card.${k}>`]);
-  for (const w of m.words) if (w.text.trim().length >= 3) swaps.push([w.text, "<word>"]);
-  // Longest first, so a path is replaced whole before any piece of it.
-  swaps.sort((a, b) => b[0].length - a[0].length);
-  for (const [from, to] of swaps) if (from) msg = msg.replace(new RegExp(literal(from), "gi"), to);
-  return msg.length > 500 ? msg.slice(0, 500) + "..." : msg;
-};
-
-/**
+ * One render, start to finish. The caller holds the busy flag around this.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
  */
@@ -168,48 +102,25 @@ const render = async (req, res) => {
   try {
     raw = JSON.parse(body);
   } catch {
-    return refuse(res, "manifest");
+    return refuse(res, new Refusal(422, { error: "invalid manifest", field: "manifest" }));
   }
 
-  // 1. validate, then copy what is needed: the request object is not used again.
-  /** @type {import("./src/manifest.mjs").Manifest} */
-  let m;
+  // 1-2. validate, copy, allowlist, resolve every path: see server/request.mjs.
+  /** @type {ReturnType<typeof prepare>} */
+  let prepared;
   try {
-    m = pick(validateManifest(raw));
+    prepared = prepare(raw, ROOT);
   } catch (e) {
-    if (e instanceof ManifestError) return refuse(res, e.field);
+    if (e instanceof Refusal) return refuse(res, e);
     throw e;
   }
-  if (!X264_PRESETS.includes(m.preset)) return refuse(res, "preset");
-
-  // 2. resolve every path, then check it sits inside the root.
-  /** @type {Record<string, string>} */
-  const paths = {};
-  for (const [field, mustExist] of /** @type {const} */ ([
-    ["video", true],
-    ["last_frame", true],
-    ["audio", false],
-    ["output", false],
-    ["bed", false],
-  ])) {
-    try {
-      paths[field] = resolveInRoot(ROOT, m[field], { mustExist });
-    } catch (e) {
-      if (e instanceof PathError) return refuse(res, field);
-      throw e;
-    }
-  }
-  // A file this render writes may not be one it reads, nor the other file it writes.
-  const same = (/** @type {string} */ a, /** @type {string} */ b) => path.relative(a, b) === "";
-  for (const field of ["output", "bed"]) {
-    const others = ["video", "last_frame", "audio", "output"].filter((f) => f !== field);
-    if (others.some((f) => same(paths[field], paths[f]))) return refuse(res, field);
-  }
+  const { m, paths } = prepared;
 
   // 3. register what Chrome reads; `media` is always ours, never the request's.
   const tokens = [register(paths.video), register(paths.last_frame)];
   const base = `http://127.0.0.1:${PORT}/media/`;
-  const manifest = { ...m, media: { video: base + tokens[0], last_frame: base + tokens[1] } };
+  const media = { video: base + tokens[0], last_frame: base + tokens[1] };
+  const manifest = { ...m, media };
 
   const { cancelSignal, cancel } = makeCancelSignal();
   let finished = false;
@@ -224,6 +135,7 @@ const render = async (req, res) => {
     if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(line) + "\n");
   };
 
+  const written = snapshot([paths.output, paths.bed]);
   const started = Date.now();
   try {
     const inputProps = { manifest };
@@ -270,7 +182,9 @@ const render = async (req, res) => {
     console.log(`render done in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } catch (e) {
     finished = true;
-    const message = scrub(e, paths, m, manifest.media);
+    // Never leave half a clip where a later step could ship it.
+    discard(written);
+    const message = scrub(e, { root: ROOT, paths, m, media });
     if (res.destroyed || !res.writable) console.log(`render cancelled: ${message}`);
     else {
       console.error(`render failed: ${message}`);
@@ -282,6 +196,9 @@ const render = async (req, res) => {
   }
 };
 
+/** One render at a time: the backend runs one worker, and Chrome takes every core. */
+let busy = false;
+
 const server = http.createServer((req, res) => {
   const url = (req.url ?? "").split("?")[0];
   if (url.startsWith("/media/")) return serveMedia(req, res);
@@ -289,11 +206,19 @@ const server = http.createServer((req, res) => {
     return health.ready ? json(res, 200, { ready: true, version: VERSION }) : json(res, 503, health);
   }
   if (url === "/render" && req.method === "POST") {
-    render(req, res).catch(() => {
-      // Never a value in the answer: something unplanned went wrong before streaming.
-      if (!res.headersSent) json(res, 500, { error: "internal error" });
-      else res.end();
-    });
+    const refused = guard(req.headers);
+    if (refused) return refuse(res, refused);
+    if (busy) return json(res, 409, { error: "busy" });
+    busy = true;
+    render(req, res)
+      .catch(() => {
+        // Never a value in the answer: something unplanned went wrong.
+        if (!res.headersSent) json(res, 500, { error: "internal error" });
+        else res.end();
+      })
+      .finally(() => {
+        busy = false;
+      });
     return;
   }
   json(res, 404, { error: "not found" });

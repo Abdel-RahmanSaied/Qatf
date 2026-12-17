@@ -26,6 +26,17 @@ const CORS = {
 };
 
 /**
+ * A page may read media only if it is served from this machine's loopback:
+ * that is Remotion's own bundle server. Any other page is a browser on the host
+ * being steered here (a hostile site, or DNS rebinding), and is refused.
+ * @param {string | undefined} origin
+ */
+export const loopbackOrigin = (origin) => {
+  if (origin === undefined) return true;
+  return /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
+};
+
+/**
  * @param {string} absPath an already-resolved path; the caller owns the root check
  * @returns {string}
  */
@@ -79,6 +90,7 @@ const parseRange = (header, size) => {
 export const handle = (req, res) => {
   const name = (req.url ?? "").split("?")[0].slice("/media/".length);
   const file = files.get(name);
+  if (!loopbackOrigin(req.headers.origin)) return end(res, 403);
   if (!file) return end(res, 404);
   if (req.method === "OPTIONS") return end(res, 204, { "Access-Control-Max-Age": 600 });
   if (req.method !== "GET" && req.method !== "HEAD") return end(res, 405, { Allow: "GET, HEAD, OPTIONS" });

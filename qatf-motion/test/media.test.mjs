@@ -72,6 +72,17 @@ describe("media route", () => {
     expect((await get(`/media/${t}`, {}, "DELETE")).status).toBe(405);
     release(t);
   });
+  it("refuses a page from anywhere but this machine's loopback", async () => {
+    const t = register(file);
+    expect((await get(`/media/${t}`, { Origin: "https://evil.example" })).status).toBe(403);
+    expect((await get(`/media/${t}`, { Origin: "http://evil.example:3001" })).status).toBe(403);
+    expect((await get(`/media/${t}`, { Origin: "null" })).status).toBe(403);
+    expect((await get(`/media/${t}`, { Origin: "http://localhost.evil.example" })).status).toBe(403);
+    // Remotion's own bundle server: the page Chrome renders is served from loopback.
+    expect((await get(`/media/${t}`, { Origin: "http://localhost:3002" })).status).toBe(200);
+    expect((await get(`/media/${t}`, { Origin: "http://127.0.0.1:3002" })).status).toBe(200);
+    release(t);
+  });
   it("issues a fresh, unguessable token per registration", () => {
     const a = register(file);
     const b = register(file);
