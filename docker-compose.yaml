@@ -33,6 +33,10 @@ services:
       # measured ~21s on an RTX 5070 against 0.1s warm. The default cache sits
       # in the container's home and dies with it; keep it on the data volume.
       CUDA_CACHE_PATH: /data/.nv-cache
+      # Finished clips: the Remotion render service below. Environment only,
+      # never an editable setting.
+      QATF_MOTION_URL: http://motion:3001
+      QATF_MOTION_ROOT: /data
     volumes:
       - ./qatf-data:/data
       - ./media:/media:ro
@@ -43,6 +47,17 @@ services:
       resources:
         reservations:
           devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
+
+  # ---- Remotion render service -----------------------------------------
+  # No `ports:` on purpose: the server has no authentication, so only the
+  # compose network (the qatf service) may reach it. Shares the data volume so
+  # a render request can name files by path.
+  motion:
+    build: ./qatf-motion
+    volumes:
+      - ./qatf-data:/data
+    environment:
+      REMOTION_LICENSE_KEY: "${REMOTION_LICENSE_KEY:-}"
 
   # ---- web UI ---------------------------------------------------------
   # Serves the SPA on :3000 and proxies /api/* to the qatf service, so the
