@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import { interpolate, useCurrentFrame } from "remotion";
-import { balanceLines, titleLines } from "./layout.mjs";
-import { clamp, fontFamily, INK, OUT, reads, SAFFRON, widthOf } from "./look";
+import { balanceLines, BAR_MARGIN, TITLE_LEADING, titleLines, titleStack } from "./layout.mjs";
+import { clamp, fontFamily, INK, inkOf, OUT, reads, SAFFRON, widthOf } from "./look";
 import type { Manifest } from "./manifest.mjs";
 import type { Timeline } from "./timeline";
 
-const TITLE_WIDTH = 920, TITLE_MAX = 172;
+/** The title stands between its top and the speaker's window at 850, with room to spare. */
+const TITLE_WIDTH = 920, TITLE_MAX = 172, TITLE_TOP = 100, TITLE_HEIGHT = 726;
 const END_WIDTH = 920, END_MAX = 124, END_MIN = 96, END_LINES = 3;
 /** Width of `text` at size 100: every size here scales from it. */
 const at100 = (text: string) => widthOf(text, 100, 800);
@@ -18,18 +19,22 @@ export const Title = ({ m, t }: { m: Manifest; t: Timeline }) => {
   // Lines are broken for the largest size; a line still too wide (the accent is
   // never wrapped, and a fourth line is folded back) shrinks the whole title.
   const { lines, size } = useMemo(() => {
-    const lines = titleLines(m.title, m.title_accent, (s) => (at100(s) * TITLE_MAX) / 100, TITLE_WIDTH);
-    return { lines, size: fitSize(lines.map((l) => l.text), TITLE_WIDTH, TITLE_MAX) };
+    const split = titleLines(m.title, m.title_accent, (s) => (at100(s) * TITLE_MAX) / 100, TITLE_WIDTH);
+    const inks = split.map((l) => ({ ...inkOf(l.text), accent: l.accent }));
+    const { rows, bottom } = titleStack(inks, inkOf("").font);
+    const size = Math.min(fitSize(split.map((l) => l.text), TITLE_WIDTH, TITLE_MAX), TITLE_HEIGHT / bottom);
+    return { size, lines: split.map((l, i) => ({ ...l, ink: inks[i], ...rows[i] })) };
   }, [m.title, m.title_accent]);
   if (frame > t.openAt + 12) return null;
   // Fully readable on the first frame: that frame is the clip's thumbnail.
+  const rtl = m.title_direction === "rtl";
   const swipe = interpolate(frame, [9, 22], [0, 1], { ...clamp, easing: OUT });
   return (
     <div
       {...reads(m.title_direction)}
       style={{
-        position: "absolute", left: 80, width: TITLE_WIDTH, top: 100, fontFamily, fontWeight: 800, fontSize: size,
-        lineHeight: 1.46, color: INK, whiteSpace: "nowrap",
+        position: "absolute", left: 80, width: TITLE_WIDTH, top: TITLE_TOP, fontFamily, fontWeight: 800, fontSize: size,
+        lineHeight: TITLE_LEADING, color: INK, whiteSpace: "nowrap",
         translate: interpolate(frame, [t.openAt - 2, t.openAt + 12], ["0px 0px", "0px -900px"], {
           ...clamp,
           easing: (x) => x * x * x,
@@ -37,20 +42,25 @@ export const Title = ({ m, t }: { m: Manifest; t: Timeline }) => {
       }}
     >
       {lines.map((line, i) => {
-        const w = (at100(line.text) * size) / 100;
+        // The line's box, and the bar round its ink, from the baseline worked out for it.
+        const top = (line.baseline - lines[0].baseline) * size;
+        const boxLeft = rtl ? TITLE_WIDTH - (at100(line.text) * size) / 100 : 0;
+        const barLeft = boxLeft + (line.ink.left - BAR_MARGIN) * size;
+        const barWidth = (line.ink.right - line.ink.left + BAR_MARGIN * 2) * size;
         return (
           <div
             key={i}
             style={{
-              position: "relative",
+              position: "absolute", top, left: 0, width: TITLE_WIDTH,
               translate: interpolate(frame, [i * 2, 12 + i * 2], [`0px ${18 + i * 10}px`, "0px 0px"], { ...clamp, easing: OUT }),
             }}
           >
-            {line.accent ? (
+            {line.bar ? (
               <div
                 style={{
-                  position: "absolute", insetInlineStart: -26, top: "15%", height: "84%", width: (w + 52) * swipe,
-                  background: INK, borderRadius: 30,
+                  position: "absolute", left: barLeft + (rtl ? barWidth * (1 - swipe) : 0), width: barWidth * swipe,
+                  top: line.bar.top * size - top, height: (line.bar.bottom - line.bar.top) * size,
+                  background: INK, borderRadius: size * 0.2,
                 }}
               />
             ) : null}

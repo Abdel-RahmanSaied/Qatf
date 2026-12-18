@@ -28,6 +28,22 @@ export const widthOf = (text: string, size: number, weight: number) => {
   return ctx.measureText(text).width;
 };
 
+/**
+ * What `text` really covers at weight 800, in ems: above and below the baseline,
+ * and from the left of where it is set. Letters reach well past a line's own box
+ * in Arabic, and a round number for it was wrong by a fifth of the type size.
+ */
+export const inkOf = (text: string) => {
+  widthOf(text, 100, 800);
+  ctx!.textAlign = "left";
+  const b = ctx!.measureText(text);
+  return {
+    ascent: b.actualBoundingBoxAscent / 100, descent: b.actualBoundingBoxDescent / 100,
+    left: -b.actualBoundingBoxLeft / 100, right: b.actualBoundingBoxRight / 100,
+    font: { ascent: b.fontBoundingBoxAscent / 100, descent: b.fontBoundingBoxDescent / 100 },
+  };
+};
+
 /** Measuring before the font is in would measure some other font. */
 export const useFontReady = () => {
   const { delayRender, continueRender, cancelRender } = useDelayRender();

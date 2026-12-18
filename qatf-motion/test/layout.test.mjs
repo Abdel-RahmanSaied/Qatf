@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { balanceLines, breakCaptionLines, coverOffset, titleLines } from "../src/layout.mjs";
+import { balanceLines, breakCaptionLines, coverOffset, titleLines, titleStack } from "../src/layout.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 /** @type {(s: string) => number} */
@@ -38,6 +38,35 @@ describe("layout", () => {
       expect(x).toBeLessThanOrEqual(0);
       expect(x + size).toBeGreaterThanOrEqual(920 - 1e-9);
     }
+  });
+  it("covers the accent line's whole ink, evenly, and touches no line beside it", () => {
+    // Real ink of Alexandria at weight 800, per em: above and below the baseline.
+    const ink = {
+      yeh: { ascent: 0.92, descent: 0.593 }, kaf: { ascent: 0.928, descent: 0.302 },
+      latin: { ascent: 0.803, descent: 0.012 }, tall: { ascent: 1.098, descent: 0.55 },
+    };
+    const all = Object.values(ink);
+    for (const accentAt of [0, 1, 2])
+      for (const a of all) for (const b of all) for (const c of all) {
+        const lines = [a, b, c].map((l, i) => ({ ...l, accent: i === accentAt }));
+        const { rows, bottom } = titleStack(lines, { ascent: 0.968, descent: 0.251 });
+        const bar = rows[accentAt].bar;
+        if (!bar) throw new Error("no bar");
+        const { baseline } = rows[accentAt];
+        const over = baseline - lines[accentAt].ascent - bar.top;
+        const under = bar.bottom - (baseline + lines[accentAt].descent);
+        expect(over).toBeGreaterThan(0.05);
+        expect(under).toBeCloseTo(over, 6);
+        if (accentAt > 0) expect(bar.top).toBeGreaterThan(rows[accentAt - 1].baseline + lines[accentAt - 1].descent);
+        if (accentAt < 2) expect(bar.bottom).toBeLessThan(rows[accentAt + 1].baseline - lines[accentAt + 1].ascent);
+        expect(bottom).toBeGreaterThanOrEqual(Math.max(bar.bottom, rows[2].baseline + lines[2].descent) - 1e-9);
+        rows.forEach((r, i) => expect(r.bar !== undefined).toBe(i === accentAt));
+      }
+  });
+  it("leaves a title's line spacing alone when there is room for the bar", () => {
+    const line = { ascent: 0.8, descent: 0.1 };
+    const { rows } = titleStack([{ ...line, accent: false }, { ...line, accent: true }], { ascent: 0.968, descent: 0.251 });
+    expect(rows[1].baseline - rows[0].baseline).toBeCloseTo(1.46, 6);
   });
   it("balances a title so its widest line is as narrow as it can be", () => {
     expect(balanceLines("aaaaaaaa bb cc dddd", m, 2)).toEqual(["aaaaaaaa", "bb cc dddd"]);
