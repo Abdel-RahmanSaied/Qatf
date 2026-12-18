@@ -63,6 +63,8 @@ def _settings_as_env(s: Settings) -> dict[str, str]:
         "QATF_LLM_THINKING": "on" if s.llm_thinking else "off",
         "QATF_LLM_MAX_TOKENS": str(s.llm_max_tokens),
         "QATF_LLM_TIMEOUT": str(int(s.llm_timeout)),
+        "QATF_MOTION_URL": s.motion_url or "",
+        "QATF_MOTION_ROOT": str(s.motion_root) if s.motion_root else "",
         "QATF_HOST": s.host,
         "QATF_PORT": str(s.port),
     }

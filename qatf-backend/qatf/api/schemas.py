@@ -771,8 +771,9 @@ class JobResponse(BaseModel):
                     "shaped word measurement is unavailable on the rendering "
                     "host — check `caption_pill_ready` on /healthz before "
                     "trusting a request for one. Empty when captions were "
-                    "not burned in at all (options.captions: false) or on a "
-                    "record written before this field existed.",
+                    "not burned in at all (options.captions: false), when the "
+                    "finished template drew every clip's captions itself, or on "
+                    "a record written before this field existed.",
     )
     word_count: int = 0
     transcript_cached: bool = Field(
@@ -799,7 +800,11 @@ class JobResponse(BaseModel):
                         "`captions` when the motion service is unavailable. "
                         "Empty before a render and on older records.")
     finish_note: str = Field(
-        "", description="why the finish fell back, when it did.")
+        "", description="why the clips are not exactly the finish that was "
+                        "asked for: a fallback for the whole job or for the "
+                        "clips it names, a resolution or bit depth the "
+                        "template does not render, or no big lines. Empty when "
+                        "there is nothing to say.")
     spelling: SpellingReport | None = Field(
         None, description="what the automatic spelling pass did. Null when it "
                           "never ran, which is not the same as fixing nothing.")

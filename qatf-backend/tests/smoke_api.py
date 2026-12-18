@@ -29,10 +29,11 @@ from fastapi.testclient import TestClient
 from qatf import pipeline
 from qatf.api import create_app
 from qatf.api.schemas import JobOptions
+from qatf.core import constants as K
 from qatf.core.config import EDITABLE, Settings
 from qatf.core.types import Clip, Keyframe, Track, Transcript, Word
 from qatf.jobs import RUNNING_STATE_VALUES, JobStore, worker
-from qatf.pipeline import asr, audio, encode, select
+from qatf.pipeline import asr, audio, emphasis, encode, enhance, finish, select
 
 SCRATCH = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
     tempfile.mkdtemp(prefix="qatf-smoke-"))
@@ -54,6 +55,11 @@ RENDERED: list[list[str]] = []
 
 
 def fake_run(cmd, quiet=True, on_output=None):
+    if cmd[-1] == "-":
+        # no output file: `audio.pauses` reads silencedetect's lines from stdout
+        for line in ("lavfi.silence_start=1.0", "lavfi.silence_end=1.4"):
+            on_output(line)
+        return
     out = Path(cmd[-1])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(b"\0" * 1024)
@@ -102,6 +108,10 @@ audio.run = fake_run
 encode.run = fake_run
 asr.transcribe = fake_transcribe
 select.pick_clips = fake_pick_clips
+# A template job asks a model twice more. Every job in this file gets these, so
+# none can reach a provider; "finished clips — the job" installs its own.
+enhance.spell = lambda words, settings=None: ([], [])
+emphasis.ask = lambda clips, words, settings=None: [emphasis.Pick() for _ in clips]
 
 
 def wait(client, job_id, states, timeout=30):
@@ -1428,5 +1438,501 @@ with TestClient(create_app(settings=SETTINGS)) as fclient:
           [c["emphasis"] for c in _two] == [None, []]
           and [c["emphasis"] for c in _got] == [None, []],
           str([c["emphasis"] for c in _got]))
+
+section("finished clips — the job")
+# The model calls, the motion service and ffmpeg are faked through their
+# modules; the job flow, the overlay, the manifest, the commands and the record
+# run for real. The fake service CALLS `on_progress`, as `fake_download` does.
+import dataclasses  # noqa: E402
+
+from qatf.core.errors import (  # noqa: E402
+    CommandFailed,
+    ModelResponseError,
+    MotionFailed,
+    MotionNotAvailable,
+    MotionStopped,
+    ProviderNotConfigured,
+)
+from qatf.pipeline import motion  # noqa: E402
+
+SPELL_CALLS: list = []
+ASK_CALLS: list = []
+MANIFESTS: list[dict] = []
+FIXES = [(30, "word30", "Word30"), (31, "word31", "Word31")]
+HOOKS: dict = {}
+
+
+def job_spell(words, settings=None):
+    SPELL_CALLS.append(([w.text for w in words], settings))
+    if HOOKS.get("spell"):
+        HOOKS["spell"]()
+    return ([enhance.Suggestion(i, was, text) for i, was, text in FIXES],
+            ["index 9 is a different spelling key — a different word"])
+
+
+def job_ask(clips, words, settings=None):
+    ASK_CALLS.append(([c.title for c in clips], [w.text for w in words], settings))
+    if HOOKS.get("ask"):
+        HOOKS["ask"]()
+    # the first clip gets a phrase spoken in it, the rest "asked, none"
+    return [emphasis.Pick(["word40 word41"], "title") if c.title.startswith("First")
+            else emphasis.Pick([], None) for c in clips]
+
+
+def job_motion(url, manifest, *, on_progress=None, should_stop=None, timeout=3600.0):
+    MANIFESTS.append(manifest)
+    root = FSETTINGS.motion_root or FSETTINGS.data_dir
+    out, bed = root / manifest["output"], root / manifest["bed"]
+    if not (root / manifest["video"]).is_file():
+        raise AssertionError("the service was called before the clip was prepared")
+    out.write_bytes(b"\0" * 64)
+    bed.write_bytes(b"\0" * 64)
+    on_progress(0.5)
+    on_progress(manifest["duration"] + 3.0)      # the end card's seconds count too
+    if HOOKS.get("motion"):
+        HOOKS["motion"](manifest, should_stop)
+    return motion.MotionResult(video=manifest["output"], bed=manifest["bed"])
+
+
+def job_run(cmd, quiet=True, on_output=None):
+    if HOOKS.get("run"):
+        HOOKS["run"](cmd)
+    fake_run(cmd, quiet, on_output)
+
+
+FSETTINGS = dataclasses.replace(SETTINGS, data_dir=(SCRATCH / "data-finish").resolve(),
+                                workers=1, motion_url="http://127.0.0.1:3001")
+_saved = (enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
+          worker.probe_video, finish.probe_fps,
+          worker.FETCH_PROGRESS_SECONDS, finish.FINISH_H265_ROUTE)
+enhance.spell, emphasis.ask, motion.render = job_spell, job_ask, job_motion
+motion.ready = lambda url, timeout=2.0: bool(url)
+finish.run = encode.run = job_run
+worker.probe_video = lambda path: {"width": 1920, "height": 1080}
+finish.probe_fps = lambda path: 30000 / 1001
+worker.FETCH_PROGRESS_SECONDS = 0.0              # every reading reaches the record
+PATHISH = ("/", "\\", ".mp4", "http", "127.0.0.1")
+
+
+def reset(**hooks):
+    for seen in (SPELL_CALLS, ASK_CALLS, MANIFESTS, RENDERED):
+        seen.clear()
+    HOOKS.clear()
+    HOOKS.update(hooks)
+
+
+def flag(cmd: list[str], name: str) -> str:
+    return cmd[cmd.index(name) + 1] if name in cmd else ""
+
+
+def delivered() -> list[list[str]]:
+    """Commands that wrote into a job's clips folder from a motion video."""
+    return [c for c in RENDERED if Path(c[-1]).parent.name == "clips"
+            and any(str(a).endswith("-motion.mp4") for a in c)]
+
+
+def captioned() -> list[list[str]]:
+    """Commands that went through the captions path (an ASS file burned in)."""
+    return [c for c in RENDERED if any("ass=" in str(a) for a in c)]
+
+
+def explode(exc):
+    def _raise(*_args):
+        raise exc
+    return _raise
+
+
+with TestClient(create_app(settings=FSETTINGS)) as jc:
+    jstore = jc.app.state.store
+    ENDED = {"done", "failed", "cancelled"}
+
+    def start(until=ENDED, **options):
+        r = jc.post("/jobs", json={"path": "talk.mp4", "clips": 3, "language": "ar",
+                                   "finish": "template", **options})
+        assert r.status_code == 202, r.text
+        return wait(jc, r.json()["id"], until)
+
+    def rerender(job_id, options=None):
+        r = jc.post(f"/jobs/{job_id}/render", json=options)
+        assert r.status_code == 202, r.text
+        return wait(jc, job_id, ENDED)
+
+    check("the environment-only motion settings survive settings_for_job",
+          jstore.settings_for_job() == FSETTINGS, str(jstore.settings_for_job()))
+
+    # -- captions only: none of the new calls -------------------------------
+    reset()
+    plain = start(finish="captions")
+    plain_captioned = captioned()
+    check("a captions-only job calls no model pass and no motion service",
+          plain["state"] == "done" and not (SPELL_CALLS or ASK_CALLS or MANIFESTS),
+          f"{plain['state']} {plain['error']}")
+    check("and records the finish it rendered, with no note",
+          plain["finish_used"] == "captions" and plain["finish_note"] == ""
+          and plain["spelling"] is None, str(plain["finish_note"]))
+
+    # -- the template path, end to end ---------------------------------------
+    reset()
+    readings: list[dict] = []
+    _update = jstore.update
+
+    def spying(job_id, **fields):
+        if fields.get("render_progress"):
+            readings.append(fields["render_progress"])
+        return _update(job_id, **fields)
+
+    jstore.update = spying
+    done = start(channel_handle="@qatf.team")
+    jstore.update = _update
+    jid = done["id"]
+    check("a template job reaches done", done["state"] == "done", str(done["error"]))
+    check("and records the template as the finish used",
+          done["finish_used"] == "template" and done["finish_note"] == "",
+          f"{done['finish_used']!r} {done['finish_note']!r}")
+    check("every clip was delivered from the service's video, none captioned by ffmpeg",
+          len(delivered()) == 3 and len(done["outputs"]) == 3 and not captioned(),
+          f"{len(delivered())} delivered, {len(captioned())} captioned")
+    check("every deliver command carries hvc1",
+          bool(delivered()) and all(flag(c, "-tag:v") == "hvc1" for c in delivered()))
+    check("the template drew the captions, so no caption style is claimed",
+          done["caption_style_used"] == "", done["caption_style_used"])
+    check("render_progress moved while the service rendered",
+          any(0 < r["clip_seconds"] < r["clip_duration"] for r in readings),
+          str(readings[:3]))
+    check("and no reading passes its clip's length, though the service counts the end card",
+          bool(readings) and all(r["clip_seconds"] <= r["clip_duration"] for r in readings))
+    check("the closing reading is the whole plan",
+          done["render_progress"]["clip_index"] == 3
+          and abs(done["render_progress"]["done_seconds"]
+                  - done["render_progress"]["total_seconds"]) < 0.05)
+    if MANIFESTS and delivered():
+        check("the manifest carries the probed rate, the handle and the corrected words",
+              MANIFESTS[0]["fps"] == 30000 / 1001
+              and MANIFESTS[0]["end_card"]["handle"] == "@qatf.team"
+              and "Word30" in [w["text"] for w in MANIFESTS[0]["words"]])
+        check("and the pauses measured on the job's own audio",
+              MANIFESTS[0]["pauses"] == [[1.0, 1.4]], str(MANIFESTS[0]["pauses"]))
+        check("an end card's seconds are part of the delivered length",
+              float(flag(delivered()[0], "-t"))
+              == round(MANIFESTS[0]["duration"] + K.END_SECONDS, 3),
+              flag(delivered()[0], "-t"))
+        check("the manifest has one big line, at the words it names",
+              [MANIFESTS[0]["words"][MANIFESTS[0]["emphasis"][0][k]]["text"]
+               for k in ("from", "to")] == ["word40", "word41"])
+    check("END_SECONDS matches the template's own constant",
+          f"END_SECONDS = {K.END_SECONDS};" in
+          (Path(__file__).resolve().parents[2] / "qatf-motion" / "src"
+           / "schedule.mjs").read_text(encoding="utf-8"))
+    check("no intermediate is left behind",
+          not list((FSETTINGS.data_dir / jid / ".work" / "finish").glob("*")))
+
+    # -- spelling -------------------------------------------------------------
+    check("spelling reports the fixes and the refusals",
+          done["spelling"] == {"fixed": 2, "refused": 1, "note": ""}, str(done["spelling"]))
+    check("one spell and one ask call for the whole job, on the per-job settings",
+          len(SPELL_CALLS) == 1 and len(ASK_CALLS) == 1
+          and SPELL_CALLS[0][1] == FSETTINGS and ASK_CALLS[0][2] == FSETTINGS,
+          f"{len(SPELL_CALLS)} {len(ASK_CALLS)}")
+    check("emphasis is asked over the corrected words",
+          bool(ASK_CALLS) and "Word30" in ASK_CALLS[0][1])
+    t = jc.get(f"/jobs/{jid}/transcript").json()
+    check("GET /transcript lists the fixes as spelling",
+          [(e["index"], e["text"], e["by"]) for e in t["edits"]]
+          == [(i, text, "spelling") for i, _, text in FIXES], str(t["edits"]))
+    check("every word timing is unchanged",
+          all(w["start"] == i * 0.5 and w["end"] == i * 0.5 + 0.45
+              for i, w in enumerate(t["words"])))
+    check("and so are the plan's cuts",
+          [(c["start"], c["end"]) for c in done["clips"]]
+          == [(c["start"], c["end"]) for c in plain["clips"]])
+    check("the plan holds the emphasis, and [] where there was none",
+          [c["emphasis"] for c in done["clips"]] == [["word40 word41"], [], []]
+          and done["clips"][0]["title_accent"] == "title", str(done["clips"]))
+
+    # undo one fix, render again
+    back = [dict(w) for w in t["words"]]
+    back[30]["text"] = "word30"
+    jc.put(f"/jobs/{jid}/transcript", json={"words": back})
+    reset()
+    again = rerender(jid)
+    t = jc.get(f"/jobs/{jid}/transcript").json()
+    check("an undone fix is not re-applied, and spell is not called again",
+          again["state"] == "done" and not SPELL_CALLS
+          and t["words"][30]["text"] == "word30" and t["words"][31]["text"] == "Word31",
+          f"{again['error']} {len(SPELL_CALLS)} {t['words'][30]}")
+    check("emphasis is not asked again either, [] included", not ASK_CALLS)
+    check("the first spelling report is kept",
+          again["spelling"] == {"fixed": 2, "refused": 1, "note": ""}, str(again["spelling"]))
+
+    # a plan edit is what the next render uses
+    plan = jc.get(f"/jobs/{jid}/plan").json()
+    plan[0]["emphasis"], plan[0]["title_accent"] = ["word50 word51 word52"], "First"
+    jc.put(f"/jobs/{jid}/plan", json={"clips": plan})
+    reset()
+    rerender(jid)
+    _m = MANIFESTS[0] if MANIFESTS else {"emphasis": [], "title_accent": "", "words": []}
+    check("a render after a plan edit uses the edited emphasis and accent",
+          [(_m["words"][e["from"]]["text"], _m["words"][e["to"]]["text"])
+           for e in _m["emphasis"]] == [("word50", "word52")]
+          and _m["title_accent"] == "First" and not ASK_CALLS, str(_m["emphasis"]))
+
+    # a hand edit at a fixed index, made before the pass ever ran
+    reset()
+    hand = start(until={"planned", "failed"}, finish="captions", auto_render=False)
+    words = jc.get(f"/jobs/{hand['id']}/transcript").json()["words"]
+    words[30]["text"] = "BYHAND"
+    jc.put(f"/jobs/{hand['id']}/transcript", json={"words": words})
+    hand = rerender(hand["id"], {**hand["options"], "finish": "template"})
+    t = jc.get(f"/jobs/{hand['id']}/transcript").json()
+    check("a job switched to template at render time gets both passes",
+          hand["finish_used"] == "template" and len(SPELL_CALLS) == 1 and len(ASK_CALLS) == 1,
+          f"{hand['finish_used']} {hand['error']}")
+    check("a hand edit at a fixed index survives",
+          [(e["index"], e["text"], e["by"]) for e in t["edits"]]
+          == [(30, "BYHAND", "hand"), (31, "Word31", "spelling")], str(t["edits"]))
+    check("and that render draws the corrected words, not the ones it started with",
+          bool(MANIFESTS)
+          and {"BYHAND", "Word31"} <= {w["text"] for w in MANIFESTS[0]["words"]})
+    check("and only the fix that landed is counted",
+          (hand["spelling"] or {}).get("fixed") == 1, str(hand["spelling"]))
+
+    # -- stopping at planned ----------------------------------------------------
+    reset()
+    held = start(until={"planned", "failed"}, auto_render=False)
+    check("with auto_render off, the plan at planned already carries emphasis",
+          held["state"] == "planned" and held["clips"][0]["emphasis"] == ["word40 word41"]
+          and held["spelling"]["fixed"] == 2 and not MANIFESTS, str(held["clips"][:1]))
+    check("and nothing claims a finish before a render", held["finish_used"] == "")
+
+    # -- the service is missing ---------------------------------------------------
+    jstore.settings = dataclasses.replace(FSETTINGS, motion_url=None)
+    reset()
+    nourl = start()
+    jstore.settings = FSETTINGS
+    check("no motion URL: done, with captions, and the note names the service",
+          nourl["state"] == "done" and nourl["finish_used"] == "captions"
+          and "service" in nourl["finish_note"] and not MANIFESTS
+          and len(captioned()) == 3, f"{nourl['finish_note']!r} {nourl['error']}")
+    motion.ready = lambda url, timeout=2.0: False
+    motion._probe.clear()
+    reset()
+    down = start()
+    check("a service that does not answer falls back the same way",
+          down["finish_used"] == "captions" and "service" in down["finish_note"]
+          and not any(p in down["finish_note"] for p in PATHISH), down["finish_note"])
+    motion.ready = lambda url, timeout=2.0: bool(url)
+    reset()
+    up = start()
+    check("a service that came up after the last probe is used, not judged on a stale no",
+          up["finish_used"] == "template", up["finish_note"])
+
+    # -- one clip fails -------------------------------------------------------------
+    def fail_second(manifest, should_stop):
+        if "/02-" in manifest["output"]:
+            raise MotionFailed("the motion render failed: SECRETREASON")
+
+    reset(motion=fail_second)
+    partial = start()
+    check("MotionFailed on clip 2: the job is done and clip 2 went through captions",
+          partial["state"] == "done" and len(partial["outputs"]) == 3
+          and [Path(c[-1]).name[:2] for c in captioned()] == ["02"], str(partial["error"]))
+    check("clips 1 and 3 went through the template",
+          [Path(c[-1]).name[:2] for c in delivered()] == ["01", "03"])
+    check("the note names clip 2 and no other, in plain words",
+          "clip 2" in partial["finish_note"] and "1" not in partial["finish_note"]
+          and "3" not in partial["finish_note"]
+          and not any(p in partial["finish_note"] for p in (*PATHISH, "SECRETREASON")),
+          partial["finish_note"])
+    check("the job still says template, and names the caption style the fallback used",
+          partial["finish_used"] == "template" and partial["caption_style_used"] != "",
+          f"{partial['finish_used']} {partial['caption_style_used']!r}")
+
+    def strip(cmd):
+        return [a for a in cmd if FSETTINGS.data_dir.name not in str(a)]
+
+    check("the fallback encodes exactly as a captions-only job does",
+          len(captioned()) == 1 and len(plain_captioned) == 3
+          and strip(captioned()[0]) == strip(plain_captioned[1]))
+
+    def no_audio(cmd):
+        if str(cmd[-1]).endswith("-voice.wav"):
+            raise CommandFailed("command failed: ffmpeg -i /srv/secret/talk.mp4")
+
+    for label, hooks in [
+            ("a source with no audio stream", {"run": no_audio}),
+            ("a service that vanished", {"motion": explode(MotionNotAvailable("gone"))})]:
+        reset(**hooks)
+        j = start()
+        check(f"{label}: every clip falls back and the job says captions",
+              j["state"] == "done" and len(captioned()) == 3 and not delivered()
+              and j["finish_used"] == "captions" and j["finish_note"] != "",
+              f"{j['state']} {j['error']} {j['finish_note']!r}")
+        check(f"{label}: the note carries no path and no raw error",
+              not any(p in j["finish_note"] for p in (*PATHISH, "ffmpeg", "gone")),
+              j["finish_note"])
+
+    jstore.settings = dataclasses.replace(FSETTINGS, motion_root=(SCRATCH / "apart").resolve())
+    reset()
+    apart = start()
+    jstore.settings = FSETTINGS
+    check("files outside the motion root fall back with a reason, before any prepare",
+          apart["state"] == "done" and apart["finish_used"] == "captions"
+          and not MANIFESTS and len(RENDERED) == 3 and "apart" not in apart["finish_note"],
+          f"{apart['state']} {apart['error']} {apart['finish_note']!r}")
+
+    reset(motion=explode(MotionFailed("no")),
+          run=lambda cmd: explode(CommandFailed("disk"))()
+          if any("ass=" in str(a) for a in cmd) else None)
+    check("a fallback that fails too is a real job failure", start()["state"] == "failed")
+
+    # -- the models fail ----------------------------------------------------------------
+    reset(spell=explode(ModelResponseError("model did not return valid JSON: SECRETREPLY")))
+    nospell = start()
+    check("spell failing: the render completes and spelling.note says why",
+          nospell["state"] == "done" and nospell["finish_used"] == "template"
+          and nospell["spelling"]["fixed"] == 0 and nospell["spelling"]["note"] != ""
+          and "SECRET" not in nospell["spelling"]["note"], str(nospell["spelling"]))
+    check("it is asked once per run, not again by the render of the same run",
+          len(SPELL_CALLS) == 1, str(len(SPELL_CALLS)))
+    check("and emphasis is still asked — one failing does not lose the other",
+          len(ASK_CALLS) == 1 and nospell["clips"][0]["emphasis"] == ["word40 word41"])
+    reset()
+    check("a failed pass is not marked done: the next render tries again",
+          rerender(nospell["id"])["spelling"] == {"fixed": 2, "refused": 1, "note": ""}
+          and len(SPELL_CALLS) == 1)
+
+    reset(ask=explode(ProviderNotConfigured("set SECRET_KEY")))
+    noask = start()
+    check("ask failing: the render completes, emphasis stays null, the job says so",
+          noask["state"] == "done" and noask["finish_used"] == "template"
+          and all(c["emphasis"] is None for c in noask["clips"])
+          and "big lines" in noask["finish_note"] and "SECRET" not in noask["finish_note"],
+          f"{noask['error']} {noask['finish_note']!r}")
+    reset(spell=explode(RuntimeError("an SDK error of its own")),
+          ask=explode(RuntimeError("another")))
+    check("an untyped SDK error is no more fatal than a typed one",
+          start()["state"] == "done")
+
+    _fixes, FIXES[:] = list(FIXES), []
+    reset()
+    clean_job = start()
+    rerender(clean_job["id"])
+    FIXES[:] = _fixes
+    check("a pass that kept nothing is still marked done",
+          clean_job["spelling"] == {"fixed": 0, "refused": 1, "note": ""}
+          and len(SPELL_CALLS) == 1, f"{clean_job['spelling']} {len(SPELL_CALLS)}")
+
+    # -- sizes, bit depth and the H.265 route -----------------------------------------------
+    reset()
+    odd = start(resolution="source", ten_bit=True)
+    check("resolution source and ten_bit: done, and the note says 1080p and 8-bit",
+          odd["state"] == "done" and "1080p" in odd["finish_note"]
+          and "8-bit" in odd["finish_note"], f"{odd['error']} {odd['finish_note']!r}")
+
+    finish.FINISH_H265_ROUTE = "reencode"
+    reset()
+    start(codec="h265", crf=23, preset="fast")
+    check("reencode route: the service writes H.264 at CRF 14, deliver encodes H.265",
+          bool(MANIFESTS) and bool(delivered())
+          and all((m["codec"], m["crf"]) == ("h264", 14) for m in MANIFESTS)
+          and all((flag(c, "-c:v"), flag(c, "-crf"), flag(c, "-preset"), flag(c, "-tag:v"))
+                  == ("libx265", "23", "fast", "hvc1") for c in delivered()))
+    reset()
+    start(codec="h264", crf=23)
+    check("an H.264 job never takes the reencode route",
+          bool(MANIFESTS) and bool(delivered())
+          and all((m["codec"], m["crf"]) == ("h264", 23) for m in MANIFESTS)
+          and all(flag(c, "-c:v") == "copy" for c in delivered()))
+    finish.FINISH_H265_ROUTE = "direct"
+    reset()
+    start(codec="h265", crf=23, music=False)
+    check("direct route: the manifest carries the job's codec and CRF, deliver copies",
+          bool(MANIFESTS) and bool(delivered())
+          and all((m["codec"], m["crf"], m["music"]) == ("h265", 23, False) for m in MANIFESTS)
+          and all(flag(c, "-c:v") == "copy" for c in delivered()))
+    check("with no handle and no title there is no end card, in the manifest or the length",
+          bool(MANIFESTS) and "end_card" not in MANIFESTS[0]
+          and float(flag(delivered()[0], "-t")) == MANIFESTS[0]["duration"])
+
+    # -- track: the solved crop path reaches the prepare command ------------------------------
+    _track_clips = pipeline.track_clips
+    pipeline.track_clips = fake_track_clips
+    reset()
+    tracked = start(reframe="track")
+    pipeline.track_clips = _track_clips
+    check("track mode: the prepare command follows the solved path",
+          tracked["finish_used"] == "template"
+          and sum("sendcmd=f=" in " ".join(c) for c in RENDERED) == 3,
+          f"{tracked['error']} {tracked['finish_note']}")
+
+    # -- cancel --------------------------------------------------------------------------------
+    def cancel_running(*_args):
+        for j in jstore.list():
+            if j.running:
+                jstore.request_cancel(j.id)
+
+    def stop_mid_clip(manifest, should_stop):
+        cancel_running()
+        if should_stop():
+            raise MotionStopped("the render was stopped")
+
+    reset(motion=stop_mid_clip)
+    stopped = start()
+    _left = FSETTINGS.data_dir / stopped["id"] / ".work" / "finish"
+    check("cancel while the service renders: cancelled, not failed",
+          stopped["state"] == "cancelled" and stopped["error"] is None,
+          f"{stopped['state']} {stopped['error']}")
+    check("no captions fallback ran and no second clip was started",
+          not captioned() and len(MANIFESTS) == 1, f"{len(captioned())} {len(MANIFESTS)}")
+    check("the stopped clip's motion and bed files are gone",
+          bool(MANIFESTS) and not list(_left.glob("*-motion.mp4"))
+          and not list(_left.glob("*-bed.wav")))
+
+    reset(motion=explode(MotionStopped("the render was stopped")))
+    start()
+    check("a stopped render never falls back, even if the request is gone by then",
+          not captioned() and len(MANIFESTS) == 1, f"{len(captioned())} {len(MANIFESTS)}")
+
+    def cancel_in_prepare(cmd):
+        if str(cmd[-1]).endswith("-voice.wav"):
+            cancel_running()
+            raise CommandFailed("killed")
+
+    reset(run=cancel_in_prepare)
+    stopped = start()
+    check("cancel during a prepare that then fails: cancelled, no fallback",
+          stopped["state"] == "cancelled" and not captioned() and not MANIFESTS,
+          stopped["state"])
+
+    def cancel_in_deliver(cmd):
+        if any(str(a).endswith("-motion.mp4") for a in cmd):
+            fake_run(cmd)
+            cancel_running()
+            raise CommandFailed("killed")
+
+    reset(run=cancel_in_deliver)
+    stopped = start()
+    check("cancel during a deliver that then fails leaves no half clip in the output folder",
+          stopped["state"] == "cancelled" and not captioned()
+          and not list((FSETTINGS.data_dir / stopped["id"] / "clips").glob("*")),
+          stopped["state"])
+    for where in ("spell", "ask"):
+        for auto in (True, False):
+            reset(**{where: cancel_running})
+            stopped = start(auto_render=auto, until=ENDED | {"planned"})
+            check(f"cancel during {where} (auto_render {auto}): cancelled, nothing rendered",
+                  stopped["state"] == "cancelled" and not RENDERED, stopped["state"])
+
+    # -- switching back -----------------------------------------------------------------------
+    reset()
+    switched = rerender(partial["id"], {**partial["options"], "finish": "captions"})
+    check("rendering captions-only afterwards clears the old finish note",
+          switched["finish_used"] == "captions" and switched["finish_note"] == ""
+          and not (SPELL_CALLS or ASK_CALLS or MANIFESTS), switched["finish_note"])
+
+(enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
+ worker.probe_video, finish.probe_fps, worker.FETCH_PROGRESS_SECONDS,
+ finish.FINISH_H265_ROUTE) = _saved
+
 
 raise SystemExit(report())

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from .. import pipeline
 from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER
-from ..core.errors import EmptyPlan, NoSpeechFound
+from ..core.errors import EmptyPlan, NoSpeechFound, QatfError
 from ..core.types import Clip, Word, clips_from_dicts, clips_to_dicts
 from ..core.utils import log, probe_video
 from ..llm.presets import resolve_model
@@ -261,6 +261,28 @@ def obtain_transcript(store: JobStore, job_id: str, opts: dict, work: Path,
     return transcript, cached, key
 
 
+def prepare_texts(store: JobStore, job_id: str, clips: list[Clip],
+                  settings) -> pipeline.finish.TextsReport:
+    """The spelling and emphasis passes of a Finished job, recorded on the job.
+
+    The transcript is read from the cache each time rather than passed in:
+    applying corrections writes into the word list it is given, and the pass has
+    to see the words as they were before any correction."""
+    job = store.require(job_id)
+    work = job.work_dir(store.root)
+    baseline, _ = baseline_words(store.transcript_for(job), job.options)
+    report = pipeline.finish.prepare_texts(
+        baseline, clips, work=work, scope=job_id, settings=settings,
+        reload_words=lambda: caption_words(
+            store.transcript_for(job), job.options, work, job_id)[0])
+    fields: dict = {"clips": clips_to_dicts(report.clips),
+                    "finish_note": ". ".join(report.notes)}
+    if report.spelling is not None:
+        fields["spelling"] = report.spelling
+    store.update(job_id, **fields)
+    return report
+
+
 def run_pipeline(store: JobStore, job_id: str) -> None:
     """All five stages. Stops at `planned` when auto_render is off."""
     job = store.require(job_id)
@@ -339,18 +361,29 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
                      message="stage 3 returned no clips")
         return
 
+    texts = None
+    if opts.get("finish") == "template":
+        # Here rather than at render start, so a plan held for review already
+        # shows the big lines and the corrected words.
+        store.update(job_id, message="[4/5] checking the spelling and choosing "
+                                     "the big lines")
+        texts = prepare_texts(store, job_id, clips, settings)
+        words, clips = texts.words, texts.clips
+        store.checkpoint(job_id)
+
     if not opts.get("auto_render", True):
         store.update(job_id, state=JobState.planned.value,
                      message="plan ready — PUT /plan to edit, POST /render to encode")
         return
 
     store.checkpoint(job_id)
-    render_plan(store, job_id, words, clips)
+    render_plan(store, job_id, words, clips, texts=texts)
 
 
 def run_render(store: JobStore, job_id: str) -> None:
     """Stage 5 alone, over whatever plan the job currently holds. No model call —
-    this is what makes the hand-edit round trip cheap."""
+    this is what makes the hand-edit round trip cheap. A Finished job's two text
+    passes are the exception, and they run only for what was never asked."""
     job = store.require(job_id)
     clips = clips_from_dicts(job.clips)
     if not clips:
@@ -364,7 +397,11 @@ def run_render(store: JobStore, job_id: str) -> None:
 
 
 def render_plan(store: JobStore, job_id: str,
-                words: list[Word], clips: list[Clip]) -> None:
+                words: list[Word], clips: list[Clip],
+                texts: pipeline.finish.TextsReport | None = None) -> None:
+    """Stage 5. `texts` is the Finished passes' report when this same run has
+    already done them: a pass that failed a moment ago is retried by the next
+    render, not twice in one run at the price of two timeouts."""
     job = store.require(job_id)
     opts = job.options
     out_dir = job.out_dir(store.root)
@@ -415,7 +452,7 @@ def render_plan(store: JobStore, job_id: str,
         store.update(job_id, caption_style_used=style_used)
 
     store.update(job_id, state=JobState.rendering.value, outputs=[],
-                 output_sizes={},
+                 output_sizes={}, finish_used="", finish_note="",
                  message=f"[5/5] rendering {len(clips)} clips",
                  # A real zero, not None: this job IS rendering, and has
                  # encoded nothing yet. A previous render's reading is reset.
@@ -440,6 +477,28 @@ def render_plan(store: JobStore, job_id: str,
                      # write — see render_reporter.
                      render_progress=render_reading(clips, index, clip.duration))
 
+    template = opts.get("finish") == "template"
+    finish_note = ""
+    if template:
+        settings = store.settings_for_job()
+        if texts is None:
+            store.update(job_id, message="[5/5] checking the spelling and choosing "
+                                         "the big lines")
+            texts = prepare_texts(store, job_id, clips, settings)
+            words, clips = texts.words, texts.clips
+            store.update(job_id, message=f"[5/5] rendering {len(clips)} clips")
+            store.checkpoint(job_id)
+        # A "no" may be as old as the last time anyone looked, so it gets one
+        # real probe before the whole job gives up the look it asked for. This is
+        # a worker thread; the two seconds that can cost are on no request path.
+        motion = pipeline.motion
+        if not (motion.probe_ready(settings.motion_url)
+                or motion.prime_probe(settings.motion_url)):
+            template = False
+            finish_note = ("the motion service is not ready" if settings.motion_url
+                           else "the motion service is not set up on this server"
+                           ) + ", so the clips were rendered without the finished look"
+
     mode = opts["reframe"]
     size = pipeline.encode.parse_resolution(opts.get("resolution", "1080p"))
     # `track` needs the real dimensions whatever the requested resolution is —
@@ -451,6 +510,16 @@ def render_plan(store: JobStore, job_id: str,
         src_dims = (int(src["width"]), int(src["height"]))
     if size is None:
         size = pipeline.encode.native_size(*src_dims, mode)
+    if template and src_dims is None:
+        # Only the template needs it here, so only the template is lost.
+        try:
+            src = probe_video(job.video)
+            src_dims = (int(src["width"]), int(src["height"]))
+        except (QatfError, OSError) as exc:
+            log(f"      could not probe the source: {type(exc).__name__}: {exc}")
+            template = False
+            finish_note = ("the source video's size could not be read, so the clips "
+                           "were rendered without the finished look")
 
     tracks = None
     if mode == "track":
@@ -468,8 +537,7 @@ def render_plan(store: JobStore, job_id: str,
             store.update(job_id, message=f"[5/5] {lost}/{len(tracks)} clips found "
                                          f"no subject and fall back to a centre crop")
 
-    pipeline.render_all(
-        Path(job.video), clips, words, out_dir, job.work_dir(store.root),
+    render_opts = dict(
         mode=mode, font=opts.get("font"), captions=opts.get("captions", True),
         per_line=opts.get("per_line", 4),
         # `style_used` is "" when captions are off (never resolved above), in
@@ -482,11 +550,45 @@ def render_plan(store: JobStore, job_id: str,
         ten_bit=opts.get("ten_bit", False),
         preset=opts.get("preset", pipeline.encode.DEFAULT_PRESET),
         tracks=tracks, src=src_dims,
+    )
+    hooks = dict(
         on_clip=on_clip,
         should_stop=lambda: store.cancel_requested(job_id),
         on_progress=render_reporter(store, job_id, clips),
     )
+    finish_used = "captions"
+    if template:
+        report = pipeline.finish.finish_all(
+            Path(job.video), clips, words, out_dir, job.work_dir(store.root),
+            root=settings.motion_root or settings.data_dir, url=settings.motion_url,
+            opts=pipeline.finish.FinishOptions(
+                mode=mode, codec=render_opts["codec"], preset=render_opts["preset"],
+                crf=render_opts["crf"], resolution=opts.get("resolution", "1080p"),
+                music=opts.get("music", True), source_title=job.source_title,
+                handle=opts.get("channel_handle"),
+                timing_source=store.transcript_for(job).timing_source,
+                tracks=tracks, src=src_dims, ten_bit=render_opts["ten_bit"],
+                fallback=render_opts),
+            **hooks)
+        finish_note = report.note
+        # Every clip falling back is a captions render, whatever was attempted.
+        if len(report.fell_back) < len(report.outputs):
+            finish_used = "template"
+            finish_note = ". ".join(n for n in (report.note, *texts.notes) if n)
+        if not report.fell_back:
+            # The template drew every caption; no ASS style was used.
+            store.update(job_id, caption_style_used="")
+    else:
+        pipeline.render_all(
+            Path(job.video), clips, words, out_dir, job.work_dir(store.root),
+            **render_opts, **hooks)
 
+    # Before the checkpoint: a cancelled render still says what its finished
+    # clips are. With none, there is no finish to name.
+    if finish_note:
+        log(f"      WARNING {finish_note}")
+    store.update(job_id, finish_used=finish_used if done else "",
+                 finish_note=finish_note)
     store.checkpoint(job_id)
     store.update(job_id, state=JobState.done.value,
                  message=f"done. {len(done)} clips"

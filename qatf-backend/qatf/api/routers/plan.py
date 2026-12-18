@@ -317,6 +317,11 @@ def render_job(job_id: str,
 
     Passing `options` replaces the job's options object wholesale — send the full
     set, not a patch.
+
+    The exception to "no model call" is `finish: "template"`: the first such
+    render of a job runs the automatic spelling pass, and asks for big lines for
+    each clip whose `emphasis` is still `null`. Neither can move a cut, and
+    neither failing fails the render.
     """
     job = require_job(store, job_id)
     reject_if_running(job)

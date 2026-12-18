@@ -418,6 +418,10 @@ PAUSE_MIN = 0.18
 FACE_DEFAULT = (0.5, 0.35)
 #: The end card's fixed line, by the clip's reading direction.
 END_CARD_LABELS = {"rtl": "الفيديو كامل على القناة", "ltr": "Full video on the channel"}
+#: Seconds the end card adds after the speech. The template's own
+#: `END_SECONDS` (`qatf-motion/src/schedule.mjs`): the service decides the motion
+#: video's length, and delivery has to know it. `smoke_api.py` compares the two.
+END_SECONDS = 3.2
 #: The template is laid out at 1080x1920 and rendered at `scale` times that.
 #: `source` and a custom WxH are not in this table and render at 1080p.
 FINISH_SCALES = {"1080p": 1.0, "1440p": 4 / 3, "4k": 2.0}
@@ -443,6 +447,9 @@ DUCK = "sidechaincompress=threshold=0.03:ratio=5:attack=40:release=420"
 #: service write H.265 and deliver only re-tags it; `reencode` has it write
 #: H.264 that deliver re-encodes. Task 18 measures and may change this.
 FINISH_H265_ROUTE = "direct"
+#: x264 CRF for the service's H.264 on the `reencode` route: high enough quality
+#: that encoding it a second time is the only loss that counts.
+REENCODE_CRF = 14
 #: How long the motion service may send nothing at all (no progress line, no
 #: result) before the client gives up on it. A CHOSEN value, not a measured one:
 #: Chrome's start and a clip's first frames take seconds, so 300 is generous.

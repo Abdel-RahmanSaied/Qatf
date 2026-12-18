@@ -116,7 +116,10 @@ class Job:
     #: Empty on records written before this field existed, and on a job that has
     #: not rendered.
     finish_used: str = ""
-    #: why the finish fell back, when it did. Empty otherwise.
+    #: why the clips are not exactly the finish that was asked for: a fallback
+    #: for the whole job or for named clips, a size or bit depth the template does
+    #: not render, big lines no model chose. Plain words, shown to users: never a
+    #: path, caller text or a raw error. Empty otherwise.
     finish_note: str = ""
     #: what the automatic spelling pass did, as `{"fixed", "refused", "note"}` —
     #: or None when it never ran, which is not the same as "fixed nothing".

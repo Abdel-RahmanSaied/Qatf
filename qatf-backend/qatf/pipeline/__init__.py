@@ -33,6 +33,7 @@ from . import (
     edits,
     emphasis,
     encode,
+    enhance,
     fetch,
     finish,
     fixups,
@@ -75,7 +76,7 @@ from .subs import has_word_timings, to_transcript
 __all__ = [
     "asr", "audio", "captions", "cuts", "detect", "encode", "framing", "select",
     "extract_audio", "audio_path", "DENOISE_FILTER", "fixups", "edits", "health", "emphasis",
-    "finish", "motion",
+    "enhance", "finish", "motion",
     "transcribe", "transcribe_cached", "cache_key", "cache_path", "db_path",
     "read_cache", "write_cache",
     "DEVICES", "resolve_device", "cuda_device_count", "compute_type_for",
