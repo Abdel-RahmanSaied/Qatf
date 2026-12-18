@@ -1,0 +1,298 @@
+"""Stage 5e client: render one Finished clip through the motion service.
+
+`POST /render` takes a manifest and streams newline-delimited JSON back:
+
+    {"type": "progress", "seconds": 1.25}
+    {"type": "done", "video": "<path>", "bed": "<path>" | null}
+    {"type": "error", "message": "..."}
+
+Plain `http.client`, one connection per render, and three decisions worth
+knowing before editing:
+
+* **A reader thread, not a socket timeout.** `should_stop` must be noticed while
+  the service is silent (Chrome takes seconds to start). A `socket.timeout`
+  inside http.client's buffered reader can leave the response unusable, so the
+  thread blocks in a plain read and the caller polls a queue. Stopping shuts
+  the socket down, which wakes the thread and tells the server to cancel.
+* **No proxy, no redirects.** The URL is internal. urllib would honour
+  `HTTP_PROXY`; http.client never looks at it and never follows a redirect.
+* **Messages carry no caller content.** A status, at most a short field name
+  from our own service, and a scrubbed, capped `error` message. Never the
+  manifest, a path, a title or the URL.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import queue
+import re
+import socket
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from ..core.errors import MotionFailed, MotionNotAvailable, MotionStopped
+from ..core.utils import log
+
+#: how long to wait before asking a busy service again. The service renders one
+#: clip at a time and `QATF_WORKERS` may exceed 1, so another job can hold it.
+BUSY_RETRY_SECONDS = 2.0
+#: how often the caller's `should_stop` and the deadline are looked at.
+_POLL_SECONDS = 0.1
+_CONNECT_TIMEOUT = 5.0
+_MAX_LINE = 1 << 16
+_MAX_MESSAGE = 200
+_FIELD = re.compile(r"[A-Za-z0-9_.\[\]]{1,64}")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+@dataclass
+class MotionResult:
+    video: str
+    bed: str | None
+
+
+def _target(url: str) -> tuple[str, int]:
+    try:
+        parts = urlsplit(url)
+        scheme, host, port = parts.scheme, parts.hostname, parts.port
+    except ValueError:
+        scheme = host = port = None
+    if scheme != "http" or not host:
+        raise MotionNotAvailable("the motion service URL is not an http address")
+    return host, port or 80
+
+
+def _clean(text: object) -> str:
+    return _CONTROL.sub(" ", str(text))[:_MAX_MESSAGE].strip()
+
+
+def _shut(conn: http.client.HTTPConnection) -> None:
+    """Hang up from the caller's thread: `shutdown` sends the FIN at once, so
+    the service sees the close and cancels, and wakes the reader.
+
+    Deliberately NOT `conn.close()`: that takes the buffered reader's lock,
+    which the reader thread holds while blocked in a read, so closing here
+    waits out the very silence a stop is meant to cut short (measured: a stop
+    during a 3s gap took 3s). The reader thread closes the connection itself
+    when its read returns."""
+    sock = conn.sock
+    try:
+        if sock is not None:
+            sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _attempt(conn: http.client.HTTPConnection, body: bytes, q: queue.Queue) -> None:
+    """One request on a thread. Everything it learns goes on `q`."""
+    try:
+        try:
+            conn.connect()
+        except OSError:
+            q.put(("unavailable",))
+            return
+        # The connect is bounded; nothing after it is. The service sends no
+        # headers until its first byte of output, and Chrome takes seconds to
+        # start (a 5s timeout here failed a real render). The caller polls.
+        if conn.sock is not None:
+            conn.sock.settimeout(None)
+        try:
+            conn.request("POST", "/render", body=body,
+                         headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                raw = resp.read(4096)
+                try:
+                    info = json.loads(raw)
+                except ValueError:
+                    info = {}
+                q.put(("status", resp.status, info if isinstance(info, dict) else {}))
+                return
+            while True:
+                line = resp.readline(_MAX_LINE)
+                if not line:
+                    q.put(("eof",))
+                    return
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    q.put(("garbled",))
+                    return
+                q.put(("line", obj))
+                if isinstance(obj, dict) and obj.get("type") in ("done", "error"):
+                    return
+        except (OSError, http.client.HTTPException):
+            q.put(("lost",))
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+        q.put(("end",))
+
+
+def _refusal(status: int, info: dict) -> MotionFailed:
+    text = f"the motion service refused the render (HTTP {status})"
+    field = info.get("field")
+    if status == 422 and isinstance(field, str) and _FIELD.fullmatch(field):
+        text += f": invalid manifest, field {field}"
+    return MotionFailed(text)
+
+
+def render(url: str, manifest: dict, *,
+           on_progress: Callable[[float], None] | None = None,
+           should_stop: Callable[[], bool] | None = None,
+           timeout: float = 3600.0) -> MotionResult:
+    """Render one clip. Blocks until `done`, or raises.
+
+    `should_stop()` true hangs up (the service cancels and removes its partial
+    files) and raises `MotionStopped`. `timeout` bounds the whole call,
+    including any wait for a busy service."""
+    host, port = _target(url)
+    body = json.dumps(manifest).encode("utf-8")
+    deadline = time.monotonic() + timeout
+
+    def stopping() -> bool:
+        return bool(should_stop and should_stop())
+
+    while True:
+        conn = http.client.HTTPConnection(host, port, timeout=_CONNECT_TIMEOUT)
+        q: queue.Queue = queue.Queue()
+        threading.Thread(target=_attempt, args=(conn, body, q),
+                         name="qatf-motion-read", daemon=True).start()
+        busy = False
+        try:
+            while True:
+                if stopping():
+                    raise MotionStopped("the render was stopped")
+                if time.monotonic() >= deadline:
+                    raise MotionFailed("the motion render timed out")
+                try:
+                    ev = q.get(timeout=_POLL_SECONDS)
+                except queue.Empty:
+                    continue
+                kind = ev[0]
+                if kind == "line":
+                    obj = ev[1]
+                    typ = obj.get("type") if isinstance(obj, dict) else None
+                    if typ == "progress":
+                        seconds = obj.get("seconds")
+                        if isinstance(seconds, (int, float)) and on_progress:
+                            try:
+                                on_progress(float(seconds))
+                            except Exception as exc:          # noqa: BLE001
+                                log(f"  (progress callback failed: {type(exc).__name__})")
+                    elif typ == "done":
+                        video, bed = obj.get("video"), obj.get("bed")
+                        if not isinstance(video, str) or not (
+                                bed is None or isinstance(bed, str)):
+                            raise MotionFailed("the motion service sent a malformed result")
+                        return MotionResult(video=video, bed=bed)
+                    elif typ == "error":
+                        msg = _clean(obj.get("message", "")) or "no reason given"
+                        raise MotionFailed(f"the motion render failed: {msg}")
+                    else:
+                        raise MotionFailed("the motion service sent an unrecognised line")
+                elif kind == "status":
+                    if ev[1] == 409:
+                        busy = True
+                        break
+                    raise _refusal(ev[1], ev[2])
+                elif kind == "unavailable":
+                    raise MotionNotAvailable("the motion service is not reachable")
+                elif kind == "garbled":
+                    raise MotionFailed("the motion service sent a line that is not JSON")
+                elif kind in ("eof", "lost", "end"):
+                    raise MotionFailed("the motion service ended the stream before finishing")
+        finally:
+            _shut(conn)
+        if busy:
+            wait_until = time.monotonic() + BUSY_RETRY_SECONDS
+            while time.monotonic() < wait_until:
+                if stopping():
+                    raise MotionStopped("the render was stopped")
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(min(_POLL_SECONDS, BUSY_RETRY_SECONDS))
+            if time.monotonic() >= deadline:
+                raise MotionFailed("the motion service stayed busy until the timeout")
+
+
+def ready(url: str | None, timeout: float = 2.0) -> bool:
+    """Whether the service answers `GET /healthz` with 200 and `ready: true`.
+
+    False for no URL, a refused connection, a 503 (Chrome or the bundle is
+    missing) or anything unreadable. Never raises."""
+    if not url:
+        return False
+    try:
+        host, port = _target(url)
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        try:
+            conn.request("GET", "/healthz")
+            resp = conn.getresponse()
+            data = json.loads(resp.read(4096))
+            return resp.status == 200 and isinstance(data, dict) and data.get("ready") is True
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException, ValueError, MotionNotAvailable):
+        return False
+
+
+# -- the health probe -------------------------------------------------------
+#
+# The same shape as `utils.ffmpeg_available`, for the same measured reason: a
+# probe on the request path made /healthz the slowest endpoint on the server.
+# Here the probe is a network call that can take its full timeout, so the rule
+# is stricter: a request NEVER waits on it. Primed at startup; an expired answer
+# is served stale while a daemon thread refreshes; a URL never seen is answered
+# `False` while a refresh starts.
+MOTION_PROBE_TTL = 30.0
+_probe: dict[str, tuple[float, bool]] = {}
+_refreshing: set[str] = set()
+_probe_lock = threading.Lock()
+
+
+def prime_probe(url: str | None) -> bool:
+    """Probe once, synchronously. Call at startup, off the request path."""
+    if not url:
+        return False
+    ok = ready(url)
+    _probe[url] = (time.monotonic(), ok)
+    return ok
+
+
+def _refresh(url: str) -> None:
+    try:
+        prime_probe(url)
+    finally:
+        with _probe_lock:
+            _refreshing.discard(url)
+
+
+def _refresh_in_background(url: str) -> None:
+    with _probe_lock:
+        if url in _refreshing:
+            return
+        _refreshing.add(url)
+    threading.Thread(target=_refresh, args=(url,), name="qatf-motion-probe",
+                     daemon=True).start()
+
+
+def probe_ready(url: str | None, max_age: float = MOTION_PROBE_TTL) -> bool:
+    """Whether the motion service is ready. Never blocks."""
+    if not url:
+        return False
+    cached = _probe.get(url)
+    if cached is None:
+        _refresh_in_background(url)
+        return False
+    if time.monotonic() - cached[0] >= max_age:
+        _refresh_in_background(url)
+    return cached[1]

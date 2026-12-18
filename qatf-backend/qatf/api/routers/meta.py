@@ -11,7 +11,7 @@ from ...core.errors import QatfError
 from ...core.utils import ffmpeg_available
 from ...llm import describe, provider_from_settings
 from ...llm.presets import resolve_model
-from ...pipeline import cuda_device_count, resolve_device
+from ...pipeline import cuda_device_count, motion, resolve_device
 from ...pipeline.textlayout import pill_ready
 from ..deps import get_settings
 from ..schemas import Health, ProviderInfo
@@ -50,6 +50,9 @@ def healthz(settings: Settings = Depends(get_settings)) -> Health:
       the pill style will silently fall back to `pop` — see
       `captions.resolve_style`. Worth knowing before submitting a job rather
       than reading it off the rendered clips afterwards.
+    * `motion_ready` — whether the optional motion service (`QATF_MOTION_URL`)
+      is up. Never affects `status`: a host without it still does captions-only
+      jobs, and asking for the finished look there falls back to them.
 
     `providers` carries the whole stage-3 roster with each entry's structured-
     output tier, so a client can offer a provider picker without hardcoding one.
@@ -78,4 +81,5 @@ def healthz(settings: Settings = Depends(get_settings)) -> Health:
         transcribe_device=resolve_device("auto"),
         caption_pill_ready=pill_ready(PILL_FONT,
                                       CAPTION_LOOKS[DEFAULT_CAPTION_STYLE].size),
+        motion_ready=motion.probe_ready(settings.motion_url),
     )

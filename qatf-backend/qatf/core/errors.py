@@ -260,3 +260,30 @@ class FinishOptionInvalid(QatfError):
     `CaptionLanguageInvalid` gives."""
 
     status_code = 422
+
+
+class MotionNotAvailable(QatfError):
+    """The motion service is not configured, not running, or refused the
+    connection. A deployment fact, like `DetectorNotAvailable`: the caller can
+    act on it, so it is a 503 and not a crash."""
+
+    status_code = 503
+
+
+class MotionFailed(QatfError):
+    """The motion service answered and the render did not succeed: an `error`
+    line, a 4xx or 5xx, a dropped connection, or a stream that ended without
+    `done`. 502 because the failure is upstream. The message names a status
+    and at most a field, never the manifest, a path, a title or the URL."""
+
+    status_code = 502
+
+
+class MotionStopped(QatfError):
+    """The caller asked a render to stop and the client hung up on the service.
+
+    The job's own `Cancelled` lives in `jobs/store.py`, which `pipeline/` may
+    not import, so the pipeline has its own. Not a failure: the worker turns it
+    into whatever the job's cancellation already does."""
+
+    status_code = 409

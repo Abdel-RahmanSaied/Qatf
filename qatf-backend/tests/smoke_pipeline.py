@@ -10,11 +10,15 @@ refactor cannot quietly undo a fix that cost a rendered frame to find.
 from __future__ import annotations
 
 import hashlib
+import http.server
+import json as _json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time as _time
 import types
 from pathlib import Path
 
@@ -28,13 +32,27 @@ from qatf.core.errors import (
     CaptionLanguageInvalid,
     DetectorNotAvailable,
     ModelResponseError,
+    MotionFailed,
+    MotionNotAvailable,
+    MotionStopped,
     SeedTooLong,
     TranscriptStructureChanged,
     UnsupportedSourceUrl,
 )
 from qatf.core.types import Clip, Transcript, Word, clips_from_dicts, clips_to_dicts
 from qatf.core.utils import mmss_to_seconds, slugify, ts_ass, ts_human
-from qatf.pipeline import asr, captions, cuts, edits, encode, fetch, fixups, select, subs
+from qatf.pipeline import (
+    asr,
+    captions,
+    cuts,
+    edits,
+    encode,
+    fetch,
+    fixups,
+    motion,
+    select,
+    subs,
+)
 
 
 def words(n: int = 100, step: float = 0.5) -> list[Word]:
@@ -3854,5 +3872,272 @@ finally:
     pipeline.encode.run = _real_run13
 check("render_clip alone makes the command render_all makes for that clip",
       [_norm(c) for c in _cap] == [_EXPECT["crop"][1]])
+
+# --------------------------------------------------------------------------
+section("finished clips — the motion client")
+
+
+class _Fake(http.server.BaseHTTPRequestHandler):
+    """A stand-in for qatf-motion: chunked NDJSON, like the real server."""
+
+    protocol_version = "HTTP/1.1"
+    mode = "ok"
+    busy_left = 0
+    silent_gap = 3.0
+    seen: dict = {}
+    closed = threading.Event()
+
+    def log_message(self, *a):
+        pass
+
+    def _chunk(self, obj):
+        data = (_json.dumps(obj) + "\n").encode() if not isinstance(obj, bytes) else obj
+        self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+        self.wfile.flush()
+
+    def _plain(self, status, body, extra=None):
+        data = _json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            ok = type(self).mode != "notready"
+            self._plain(200 if ok else 503, {"ready": ok})
+        else:
+            self._plain(404, {"error": "not found"})
+
+    def do_POST(self):
+        cls = type(self)
+        n = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(n)
+        cls.seen = {"path": self.path, "ctype": self.headers.get("Content-Type"),
+                    "origin": self.headers.get("Origin"), "body": body}
+        mode = cls.mode
+        if mode == "busy" and cls.busy_left > 0:
+            cls.busy_left -= 1
+            return self._plain(409, {"error": "busy"})
+        if mode == "always_busy":
+            return self._plain(409, {"error": "busy"})
+        if mode == "invalid":
+            return self._plain(422, {"error": "invalid manifest", "field": "clip.start"})
+        if mode == "invalid_hostile":
+            return self._plain(
+                422, {"error": "invalid manifest", "field": "/etc/passwd \x1b[31m"})
+        if mode == "server500":
+            return self._plain(500, {"error": "internal error"})
+        if mode == "redirect":
+            return self._plain(302, {}, {"Location": "http://127.0.0.1:1/x"})
+        if mode == "late_headers":
+            _time.sleep(1.0)
+            mode = "ok"
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        try:
+            if mode in ("ok", "busy", "silent"):
+                if mode == "silent":
+                    _time.sleep(cls.silent_gap)
+                for s in (0.5, 1.0, 1.5):
+                    self._chunk({"type": "progress", "seconds": s})
+                self._chunk({"type": "done", "video": "out/a.mp4", "bed": None})
+                self.wfile.write(b"0\r\n\r\n")
+            elif mode == "ok_bed":
+                self._chunk({"type": "done", "video": "out/a.mp4", "bed": "out/a.wav"})
+                self.wfile.write(b"0\r\n\r\n")
+            elif mode == "error":
+                self._chunk({"type": "progress", "seconds": 0.5})
+                self._chunk({"type": "error",
+                             "message": "chrome died\x07\x1b[31m " + "x" * 900})
+                self.wfile.write(b"0\r\n\r\n")
+            elif mode == "truncated":
+                self._chunk({"type": "progress", "seconds": 0.5})
+            elif mode == "garbled":
+                self._chunk(b"this is not json\n")
+            elif mode in ("slow", "slow_silent"):
+                if mode == "slow_silent":
+                    _time.sleep(cls.silent_gap)
+                while True:
+                    self._chunk({"type": "progress", "seconds": 0.1})
+                    _time.sleep(0.05)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            cls.closed.set()
+        else:
+            if mode in ("slow", "slow_silent"):
+                cls.closed.set()
+        self.close_connection = True
+
+
+_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Fake)
+_srv.daemon_threads = True
+threading.Thread(target=_srv.serve_forever, daemon=True).start()
+_url = f"http://127.0.0.1:{_srv.server_address[1]}"
+motion.BUSY_RETRY_SECONDS = 0.05
+
+
+def _go(mode, **kw):
+    _Fake.mode = mode
+    _Fake.closed.clear()
+    _Fake.busy_left = kw.pop("busy", 0)
+    ticks: list[float] = []
+    r = motion.render(_url, {"clip": 1}, on_progress=ticks.append, **kw)
+    return r, ticks
+
+
+r, ticks = _go("ok")
+check("ok: returns the result", r == motion.MotionResult(video="out/a.mp4", bed=None), repr(r))
+check("ok: on_progress is called once per reading", ticks == [0.5, 1.0, 1.5], str(ticks))
+check("the request is a JSON POST to /render with no Origin",
+      _Fake.seen.get("path") == "/render" and _Fake.seen.get("ctype") == "application/json"
+      and _Fake.seen.get("origin") is None)
+check("the manifest is the body", _json.loads(_Fake.seen["body"]) == {"clip": 1})
+r, _ = _go("ok_bed")
+check("a bed path comes back", r.bed == "out/a.wav")
+
+
+def _fail(mode, **kw):
+    try:
+        _go(mode, **kw)
+    except BaseException as exc:                              # noqa: BLE001
+        return exc
+    return None
+
+
+e = _fail("error")
+check("error line raises MotionFailed", isinstance(e, MotionFailed), repr(e))
+check("error message is capped and has no control characters",
+      isinstance(e, MotionFailed) and len(str(e)) < 400
+      and not any(ord(c) < 32 for c in str(e)), repr(e)[:200])
+check("truncated stream raises MotionFailed", isinstance(_fail("truncated"), MotionFailed))
+check("a garbled line raises MotionFailed", isinstance(_fail("garbled"), MotionFailed))
+e = _fail("invalid")
+check("422 raises MotionFailed naming the status and field",
+      isinstance(e, MotionFailed) and "422" in str(e) and "clip.start" in str(e), repr(e))
+e = _fail("invalid_hostile")
+check("a hostile 422 field is omitted, not echoed",
+      isinstance(e, MotionFailed) and "passwd" not in str(e) and "\x1b" not in str(e), repr(e))
+e = _fail("server500")
+check("500 raises MotionFailed at once, naming the status",
+      isinstance(e, MotionFailed) and "500" in str(e), repr(e))
+check("a redirect is not followed", isinstance(_fail("redirect"), MotionFailed))
+check("no message carries the url or the manifest",
+      all(_url not in str(_fail(m)) and "clip" not in str(_fail(m)).replace("clip.", "")
+          for m in ("error", "truncated", "server500")))
+
+_s = http.server.HTTPServer(("127.0.0.1", 0), _Fake)
+_dead = f"http://127.0.0.1:{_s.server_address[1]}"
+_s.server_close()
+raises("a closed port raises MotionNotAvailable", MotionNotAvailable,
+       motion.render, _dead, {"clip": 1})
+raises("a non-http url raises MotionNotAvailable", MotionNotAvailable,
+       motion.render, "file:///etc/passwd", {"clip": 1})
+
+# stop: a slow stream, stopped after the first reading
+seen: list[float] = []
+_Fake.mode = "slow"
+_Fake.closed.clear()
+try:
+    motion.render(_url, {"clip": 1}, on_progress=seen.append,
+                  should_stop=lambda: bool(seen))
+    stopped = False
+except MotionStopped:
+    stopped = True
+check("should_stop raises MotionStopped", stopped)
+check("the server sees the connection close", _Fake.closed.wait(3.0))
+
+# stop while the server is SILENT (Chrome starting): must not wait for a line
+_Fake.mode = "slow_silent"
+_Fake.silent_gap = 3.0
+_Fake.closed.clear()
+_t0 = _time.monotonic()
+_flag = []
+threading.Timer(0.3, lambda: _flag.append(1)).start()
+try:
+    motion.render(_url, {"clip": 1}, should_stop=lambda: bool(_flag))
+    stopped = False
+except MotionStopped:
+    stopped = True
+_dt = _time.monotonic() - _t0
+check("a stop is noticed during a long silence", stopped and _dt < 1.5, f"{_dt:.2f}s")
+check("the server sees the close after a silent stop", _Fake.closed.wait(5.0))
+
+# the real service sends no headers until its first output; Chrome takes seconds
+motion._CONNECT_TIMEOUT = 0.3
+r, ticks = _go("late_headers")
+motion._CONNECT_TIMEOUT = 5.0
+check("headers later than the connect timeout do not fail the render",
+      r.video == "out/a.mp4" and len(ticks) == 3)
+
+# a silent gap that ends normally must still deliver the result
+_Fake.silent_gap = 0.8
+r, ticks = _go("silent", should_stop=lambda: False)
+check("a silent gap does not break the stream", r.video == "out/a.mp4" and len(ticks) == 3)
+
+_Fake.mode = "ok"
+
+
+def _boom(_s):
+    raise RuntimeError("ui exploded")
+
+
+check("an on_progress that raises does not fail the render",
+      motion.render(_url, {"clip": 1}, on_progress=_boom).video == "out/a.mp4")
+
+# 409: wait and retry, honouring stop and the overall timeout
+r, _ = _go("busy", busy=2)
+check("409 busy is retried until the service frees up", r.video == "out/a.mp4")
+e = _fail("always_busy", timeout=0.4)
+check("a service that stays busy raises MotionFailed at the timeout",
+      isinstance(e, MotionFailed) and "busy" in str(e), repr(e))
+_Fake.mode = "always_busy"
+_n = []
+try:
+    motion.render(_url, {"clip": 1}, should_stop=lambda: (_n.append(1), len(_n) > 3)[1])
+    stopped = False
+except MotionStopped:
+    stopped = True
+check("stop is honoured while waiting out a busy service", stopped)
+
+# the proxy environment must not reach an internal url
+os.environ["HTTP_PROXY"] = "http://127.0.0.1:9"
+os.environ["http_proxy"] = "http://127.0.0.1:9"
+try:
+    r, _ = _go("ok")
+    check("a system proxy is ignored", r.video == "out/a.mp4")
+finally:
+    os.environ.pop("HTTP_PROXY", None)
+    os.environ.pop("http_proxy", None)
+
+# readiness
+check("ready(None) is false", motion.ready(None) is False)
+_Fake.mode = "ok"
+check("ready() is true for a ready service", motion.ready(_url) is True)
+_Fake.mode = "notready"
+check("ready() is false for a 503", motion.ready(_url) is False)
+check("ready() is false for a closed port", motion.ready(_dead, timeout=0.5) is False)
+_Fake.mode = "ok"
+check("probe_ready(None) is false", motion.probe_ready(None) is False)
+check("prime_probe returns the answer", motion.prime_probe(_url) is True)
+check("probe_ready serves the primed answer", motion.probe_ready(_url) is True)
+_Fake.mode = "notready"
+_t0 = _time.monotonic()
+_old = motion._probe[_url]
+motion._probe[_url] = (_old[0] - 10_000, _old[1])            # expired
+check("an expired probe is served stale, not blocked on", motion.probe_ready(_url) is True
+      and _time.monotonic() - _t0 < 0.5)
+_deadline = _time.monotonic() + 3
+while _time.monotonic() < _deadline and motion.probe_ready(_url):
+    _time.sleep(0.05)
+check("the background refresh lands", motion.probe_ready(_url) is False)
+_t0 = _time.monotonic()
+check("an unprimed url answers false without blocking",
+      motion.probe_ready(_dead) is False and _time.monotonic() - _t0 < 0.5)
+_srv.shutdown()
 
 raise SystemExit(report())

@@ -263,6 +263,12 @@ with TestClient(app) as client:
           "caption_pill_ready" in health, json.dumps(health))
     check("caption_pill_ready is a boolean",
           isinstance(health.get("caption_pill_ready"), bool), json.dumps(health))
+    check("motion_ready reaches the response",
+          "motion_ready" in health, json.dumps(health))
+    check("motion_ready is a real boolean, false with no motion URL",
+          health.get("motion_ready") is False, json.dumps(health))
+    check("motion_ready is documented in the schema",
+          "motion" in schemas["Health"]["properties"]["motion_ready"]["description"].lower())
 
     section("path job, auto_render")
     r = client.post("/jobs", json={"path": "talk.mp4", "clips": 3, "language": "ar",

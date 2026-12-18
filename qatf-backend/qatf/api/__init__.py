@@ -33,6 +33,7 @@ from ..core.dotenv import find_and_load
 from ..core.errors import QatfError
 from ..core.utils import prime_ffmpeg_probe
 from ..jobs import JobStore
+from ..pipeline.motion import prime_probe as prime_motion_probe
 from ..pipeline.textlayout import prime_pill_probe
 from . import routers
 from .schemas import ErrorResponse
@@ -187,6 +188,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Same for the pill-caption check: an fc-match spawn per request
         # otherwise, on any host missing the default font. See textlayout.
         prime_pill_probe(PILL_FONT, CAPTION_LOOKS[DEFAULT_CAPTION_STYLE].size)
+        # And the motion service, a network call that can take its whole
+        # timeout: primed here, then served stale while refreshing.
+        prime_motion_probe(settings.motion_url)
         yield
         app.state.store.shutdown()
 

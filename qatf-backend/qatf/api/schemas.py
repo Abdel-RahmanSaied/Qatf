@@ -865,6 +865,7 @@ class Health(BaseModel):
             "cuda_devices": 1,
             "transcribe_device": "cuda",
             "caption_pill_ready": True,
+            "motion_ready": False,
         }],
     })
 
@@ -899,3 +900,11 @@ class Health(BaseModel):
         True, description="whether the word-placed caption styles (every "
                           "style but 'pop') can render on this host, or every "
                           "job asking for one will fall back to 'pop'")
+    #: the motion service answers its own /healthz. Optional: false never
+    #: degrades `status`, because captions-only jobs do not need it.
+    motion_ready: bool = Field(
+        False, description="whether the motion service (QATF_MOTION_URL) is up "
+                           "and ready to render Finished clips. False when no URL "
+                           "is set. An optional service: a false value never makes "
+                           "`status` degraded, it only means a job asking for the "
+                           "finished look will fall back to captions only")
