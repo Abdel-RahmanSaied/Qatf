@@ -3,11 +3,11 @@ import { interpolate, useCurrentFrame } from "remotion";
 import { breakCaptionLines } from "./layout.mjs";
 import { clamp, fontFamily, INK, OUT, SAFFRON, WHITE, widthOf } from "./look";
 import type { Manifest } from "./manifest.mjs";
-import { bigAt, OPEN_FRAMES, type Timeline } from "./timeline";
+import { captionAt, captionTimes, OPEN_FRAMES, type CaptionTime, type Timeline } from "./timeline";
 
 const SIZE = 80, GAP = 32, PAD = 40, MAX = 840, HEIGHT = 160, PILL = 118;
 type Item = { text: string; start: number; x: number; w: number };
-type Line = { items: Item[]; width: number; start: number; end: number };
+type Line = { items: Item[]; width: number } & CaptionTime;
 
 const measure = (text: string) => widthOf(text, SIZE, 600);
 
@@ -15,7 +15,9 @@ const measure = (text: string) => widthOf(text, SIZE, 600);
 const layout = (m: Manifest, t: Timeline): Line[] => {
   const rtl = m.direction === "rtl";
   const skip = new Set(t.big.flatMap((b) => b.covers));
-  const lines: Line[] = breakCaptionLines(m.words, m.pauses, measure, MAX, skip).map((row) => {
+  const rows = breakCaptionLines(m.words, m.pauses, measure, MAX, skip);
+  const times = captionTimes(m, t, rows);
+  return rows.map((row, r) => {
     const widths = row.map((i) => measure(m.words[i].text));
     const width = widths.reduce((s, w) => s + w, 0) + GAP * (row.length - 1);
     // Words are laid out in reading order: from the right edge on RTL, from the left on LTR.
@@ -27,18 +29,8 @@ const layout = (m: Manifest, t: Timeline): Line[] => {
       x += rtl ? -GAP : w + GAP;
       return item;
     });
-    return { items, width, start: items[0].start, end: 0 };
+    return { items, width, ...times[r] };
   });
-  const bigStarts = t.big.map((b) => b.start - 0.1);
-  lines.forEach((l, i) => {
-    const last = l.items[l.items.length - 1].start;
-    const breath = m.pauses.find(([a]) => a > last)?.[0] ?? t.speech;
-    const nextBig = bigStarts.find((s) => s > last) ?? Infinity;
-    l.end = Math.min(lines[i + 1]?.start ?? t.speech, breath + 0.25, nextBig);
-    // The window is about to move: leave before it does.
-    if (l.start * t.fps < t.openAt) l.end = Math.min(l.end, t.openAt / t.fps);
-  });
-  return lines;
 };
 
 export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
@@ -47,14 +39,10 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const { fps } = t;
   const rtl = m.direction === "rtl";
   const sec = frame / fps;
-  // Captions step aside while a big line holds the screen. Its 4-frame fade-out
-  // is left as the crossfade into the next caption, as in the approved clip.
-  if (bigAt(t, frame, 2, 0)) return null;
-  const i = lines.findIndex((l) => sec >= l.start - 0.04 && sec < l.end);
+  const i = captionAt(lines, t, frame);
   if (i < 0) return null;
   const line = lines[i];
-  const start = Math.round(line.start * fps) - 1;
-  const follows = i > 0 && line.start - lines[i - 1].end < 0.05;
+  const { from: start, follows } = line;
   const settle = interpolate(frame, [start, start + 7], [0, 1], { ...clamp, easing: OUT });
 
   const boxWidth = (follows ? lines[i - 1].width + (line.width - lines[i - 1].width) * settle : line.width) + PAD * 2;

@@ -22,7 +22,7 @@ const CHORDS = [
 /**
  * @typedef {"swell" | "hit" | "pluck" | "sweep" | "close"} Kind
  * @typedef {{ at: number, kind: Kind }} BedEvent
- * @param {{ duration: number, pauses: [number, number][], words: { start: number }[], emphasis: { from: number, to: number }[], end_card?: unknown }} m
+ * @param {{ fps: number, duration: number, pauses: [number, number][], words: { start: number }[], emphasis: { from: number, to: number }[], end_card?: unknown }} m
  * @returns {BedEvent[]}
  */
 export const bedEvents = (m) => {
@@ -32,7 +32,7 @@ export const bedEvents = (m) => {
     { at: Math.max(0, open - SWELL_LEAD), kind: "swell" },
     { at: open, kind: "hit" },
   ];
-  for (const w of bigLineWindows(m.emphasis, m.words, m.pauses, m.duration)) ev.push({ at: w.start, kind: "hit" });
+  for (const w of bigLineWindows(m.emphasis, m.words, m.pauses, m.duration, m.fps)) ev.push({ at: w.start, kind: "hit" });
   const hits = ev.filter((e) => e.kind === "hit").map((e) => e.at);
   let last = -Infinity;
   for (const [a] of m.pauses) {

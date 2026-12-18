@@ -4,7 +4,8 @@ import { zoomBlur } from "@remotion/effects/zoom-blur";
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
 import { coverOffset } from "./layout.mjs";
 import { clamp, IN_OUT, INK } from "./look";
-import { bigAt, CLOSE_FRAMES, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./timeline";
+import { BIG_FADE, BIG_LEAD } from "./schedule.mjs";
+import { CLOSE_FRAMES, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./timeline";
 
 // The opening window opens up during the first pause after two seconds, so the
 // move lands in silence. The end window closes as the last word finishes.
@@ -47,15 +48,12 @@ export const Speaker = ({ t, face, video, lastFrame }: Props) => {
   const push = shot ? Math.min((frame - shot.at) * 0.00035, 0.04) : 0;
   const zoom = shot ? before + (shot.zoom - before) * snap + push : 1;
 
-  const big = bigAt(t, frame, 3, 4);
-  const dim = big
-    ? interpolate(
-        frame,
-        [big.start * fps - 3, big.start * fps + 3, big.until * fps, big.until * fps + 4],
-        [0, DIM, DIM, 0],
-        clamp,
-      )
-    : 0;
+  // The darkest of them all, so two lines close together do not flash the picture between them.
+  const dim = t.big.reduce((most, b) => {
+    const up = interpolate(frame, [b.start * fps - BIG_LEAD, b.start * fps + 3], [0, DIM], clamp);
+    const down = interpolate(frame, [b.until * fps, b.until * fps + BIG_FADE], [DIM, 0], clamp);
+    return Math.max(most, Math.min(up, down));
+  }, 0);
 
   const box = close > 0 ? mixBox(FULL, END_WINDOW, close) : mixBox(WINDOW, FULL, open);
   const k =

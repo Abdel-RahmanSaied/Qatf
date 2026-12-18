@@ -12,7 +12,7 @@ describe("music bed", () => {
     expect(ev.filter((e) => e.kind === "hit").map((e) => e.at)).toEqual(
       expect.arrayContaining([
         expandAt(sample.pauses, 24.4),
-        ...bigLineWindows(sample.emphasis, sample.words, sample.pauses, sample.duration).map((w) => w.start),
+        ...bigLineWindows(sample.emphasis, sample.words, sample.pauses, sample.duration, sample.fps).map((w) => w.start),
       ]),
     );
     const plucks = ev.filter((e) => e.kind === "pluck").map((e) => e.at);
@@ -26,6 +26,13 @@ describe("music bed", () => {
       bedEvents({ ...sample, emphasis }).filter((e) => e.kind === "hit").map((e) => e.at);
     expect(hits(sample.emphasis)).toEqual([3.31, 3.88, 20.28]);
     expect(hits([{ from: 0, to: 2 }, sample.emphasis[1]])).toEqual([3.31, 20.28]);
+  });
+  it("hits as each big line arrives, and only then, however long the line holds", () => {
+    // Two lines close together, speech running straight on after both.
+    const words = Array.from({ length: 30 }, (_, i) => ({ start: 5 + i * 0.2 }));
+    const m = { ...sample, words, pauses: [[3.31, 3.86]], emphasis: [{ from: 3, to: 5 }, { from: 8, to: 10 }] };
+    const hits = bedEvents(m).filter((e) => e.kind === "hit").map((e) => e.at);
+    expect(hits).toEqual([3.31, words[3].start, words[8].start]);
   });
   it("composes a deterministic, peak-normalised stereo bed", () => {
     const bed = composeBed(sample);

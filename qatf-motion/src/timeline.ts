@@ -1,5 +1,5 @@
 import type { Manifest } from "./manifest.mjs";
-import { bigLineWindows, endStart, expandAt, shots } from "./schedule.mjs";
+import { BIG_FADE, BIG_LEAD, bigLineWindows, endStart, expandAt, shots } from "./schedule.mjs";
 
 // The manifest's seconds turned into the frames the components move on. Pure:
 // computed once per manifest, read by every component on every frame.
@@ -45,7 +45,7 @@ const spread = <T,>(list: T[], rows: number): T[][] => {
 
 export const timeline = (m: Manifest): Timeline => {
   const fps = m.fps;
-  const big = bigLineWindows(m.emphasis, m.words, m.pauses, m.duration)
+  const big = bigLineWindows(m.emphasis, m.words, m.pauses, m.duration, fps)
     .map(({ from, to, start, until }) => {
       const covers = Array.from({ length: to - from + 1 }, (_, i) => from + i);
       // Not `caption`: that flag is about the captions, and a job with captions off still has big lines.
@@ -67,6 +67,54 @@ export const timeline = (m: Manifest): Timeline => {
   };
 };
 
-/** The big line up at `frame`, with `lead` frames before its first word and `tail` after it leaves. */
-export const bigAt = (t: Timeline, frame: number, lead: number, tail: number) =>
-  t.big.find((b) => frame >= b.start * t.fps - lead && frame < b.until * t.fps + tail);
+/**
+ * The big line up at `frame`, with `lead` frames before its first word and `tail`
+ * after it leaves. Only ever one: a later line takes the screen from the fade of
+ * the one before it.
+ */
+export const bigAt = (t: Timeline, frame: number, lead: number, tail: number) => {
+  const b = t.big.filter((x) => frame >= x.start * t.fps - lead).at(-1);
+  return b && frame < b.until * t.fps + tail ? b : undefined;
+};
+
+export type CaptionTime = {
+  /** Seconds. */
+  start: number;
+  /** Seconds. */
+  end: number;
+  /** Frame the line arrives on. */
+  from: number;
+  /** Straight after a line that was on screen: the box changes shape instead of arriving again. */
+  follows: boolean;
+};
+
+/**
+ * When each caption line (`rows` of word indexes) is up. A line whose first word
+ * is spoken while a big line holds the screen arrives as the big line goes, with
+ * whatever is left of its time.
+ */
+export const captionTimes = (m: Manifest, t: Timeline, rows: number[][]): CaptionTime[] => {
+  const bigStarts = t.big.map((b) => b.start - 0.1);
+  const lines = rows.map((row) => ({ start: m.words[row[0]].start, last: m.words[row[row.length - 1]].start }));
+  const out: CaptionTime[] = [];
+  lines.forEach(({ start, last }, i) => {
+    const breath = m.pauses.find(([a]) => a > last)?.[0] ?? t.speech;
+    const nextBig = bigStarts.find((s) => s > last) ?? Infinity;
+    let end = Math.min(lines[i + 1]?.start ?? t.speech, breath + 0.25, nextBig);
+    // The window is about to move: leave before it does.
+    if (start * t.fps < t.openAt) end = Math.min(end, t.openAt / t.fps);
+    const big = bigAt(t, start * t.fps, 0, BIG_FADE);
+    const from = big ? Math.ceil(big.until * t.fps + BIG_FADE) : Math.round(start * t.fps) - 1;
+    const before = out[i - 1];
+    const follows = !big && before !== undefined && start - before.end < 0.05 && before.end * t.fps > before.from;
+    out.push({ start, end, from, follows });
+  });
+  return out;
+};
+
+/** The caption line up at `frame`, or -1: never while any of a big line is on screen. */
+export const captionAt = (times: CaptionTime[], t: Timeline, frame: number) => {
+  if (bigAt(t, frame, BIG_LEAD, BIG_FADE)) return -1;
+  const sec = frame / t.fps;
+  return times.findIndex((l) => sec >= l.start - 0.04 && sec < l.end);
+};
