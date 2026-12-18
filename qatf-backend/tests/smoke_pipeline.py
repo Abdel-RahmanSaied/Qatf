@@ -3233,6 +3233,12 @@ check("an out-of-range clip index is ignored",
                      1)[0].phrases == [])
 raises("a non-JSON reply raises ModelResponseError", ModelResponseError,
        emphasis.parse, "nope", 1)
+_ep = " ".join(emphasis.build_prompt([("عنوان", "هل السعي وحده كافي")]).split())
+check("the prompt asks for phrases spoken after the opening, where the title is up",
+      "spoken after the clip's opening sentence" in _ep
+      and "title is on screen" in _ep)
+check("and says nothing of seconds or timestamps",
+      not any(w in _ep.lower() for w in ("second", "timestamp", "mm:ss")))
 
 section("finished clips — the manifest")
 from qatf.core.errors import FinishOptionInvalid, MotionRootMismatch  # noqa: E402

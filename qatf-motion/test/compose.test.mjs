@@ -12,7 +12,7 @@ describe("music bed", () => {
     expect(ev.filter((e) => e.kind === "hit").map((e) => e.at)).toEqual(
       expect.arrayContaining([
         expandAt(sample.pauses, 24.4),
-        ...bigLineWindows(sample.emphasis, sample.words, sample.pauses).map((w) => w.start),
+        ...bigLineWindows(sample.emphasis, sample.words, sample.pauses, sample.duration).map((w) => w.start),
       ]),
     );
     const plucks = ev.filter((e) => e.kind === "pluck").map((e) => e.at);
@@ -20,6 +20,12 @@ describe("music bed", () => {
     expect(plucks.every((t, i) => i === 0 || t - plucks[i - 1] >= 1.2)).toBe(true);
     expect(ev.find((e) => e.kind === "close")?.at).toBe(endStart(sample));
     expect(bedEvents({ ...sample, end_card: undefined }).some((e) => e.kind === "close")).toBe(false);
+  });
+  it("gives no hit to a phrase that starts before the title has left", () => {
+    const hits = (/** @type {{ from: number, to: number }[]} */ emphasis) =>
+      bedEvents({ ...sample, emphasis }).filter((e) => e.kind === "hit").map((e) => e.at);
+    expect(hits(sample.emphasis)).toEqual([3.31, 3.88, 20.28]);
+    expect(hits([{ from: 0, to: 2 }, sample.emphasis[1]])).toEqual([3.31, 20.28]);
   });
   it("composes a deterministic, peak-normalised stereo bed", () => {
     const bed = composeBed(sample);

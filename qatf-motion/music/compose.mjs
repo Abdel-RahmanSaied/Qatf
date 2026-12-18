@@ -32,7 +32,7 @@ export const bedEvents = (m) => {
     { at: Math.max(0, open - SWELL_LEAD), kind: "swell" },
     { at: open, kind: "hit" },
   ];
-  for (const w of bigLineWindows(m.emphasis, m.words, m.pauses)) ev.push({ at: w.start, kind: "hit" });
+  for (const w of bigLineWindows(m.emphasis, m.words, m.pauses, m.duration)) ev.push({ at: w.start, kind: "hit" });
   const hits = ev.filter((e) => e.kind === "hit").map((e) => e.at);
   let last = -Infinity;
   for (const [a] of m.pauses) {

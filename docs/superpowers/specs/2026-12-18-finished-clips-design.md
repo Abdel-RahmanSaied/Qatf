@@ -39,6 +39,8 @@ All of it must survive into the product:
 4. **Big lines.** Up to two short phrases per clip fill the screen in large
    type. The video dims, the phrase arrives word by word as it is spoken, and
    the last row is saffron. Captions step aside while a big line is up.
+   A phrase whose first word is spoken before the window expands gets no big
+   line and no music hit, and its words stay ordinary captions.
 5. **End card.** When the speech ends, the frame shrinks into a circle on the
    saffron card. Below it: "الفيديو كامل على القناة", the source video's title,
    and the channel handle in a dark pill. It lasts 3.2s.

@@ -17,22 +17,41 @@ describe("schedule", () => {
     expect(shots([], 24.4)).toEqual([{ at: 0, zoom: 1 }]);
   });
   it("ends each big line at the pause after it, or when speech resumes", () => {
-    const w = bigLineWindows(sample.emphasis, sample.words, P);
+    const w = bigLineWindows(sample.emphasis, sample.words, P, 24.4);
+    expect(w).toHaveLength(2);
     expect(w[0].start).toBe(sample.words[11].start);
     expect(w[0].until).toBe(5.55);
     expect(w[1].until).toBe(21.52);
   });
   it("never outlasts the next word's start", () => {
-    const words = [{ start: 1 }, { start: 1.4 }, { start: 1.7 }, { start: 3 }];
+    const words = [{ start: 3 }, { start: 3.4 }, { start: 3.7 }, { start: 5 }];
     // No pause between the phrase and the next word: the next word ends it.
-    expect(bigLineWindows([{ from: 0, to: 1 }], words, [[2.5, 2.9]])[0].until).toBe(1.7);
-    for (const w of bigLineWindows(sample.emphasis, sample.words, P))
+    expect(bigLineWindows([{ from: 0, to: 1 }], words, [[2.1, 2.4], [4.5, 4.9]], 24.4)[0].until).toBe(3.7);
+    for (const w of bigLineWindows(sample.emphasis, sample.words, P, 24.4))
       expect(w.until).toBeLessThanOrEqual(sample.words[w.to + 1].start);
   });
   it("falls back to 0.8s after the last word's start with no pause and no next word", () => {
     const last = sample.words.length - 1;
-    const w = bigLineWindows([{ from: last - 1, to: last }], sample.words, []);
+    const w = bigLineWindows([{ from: last - 1, to: last }], sample.words, [], 24.4);
     expect(w[0].until).toBeCloseTo(sample.words[last].start + 0.8);
+  });
+  it("gives no window to a phrase that starts before the title has left", () => {
+    const words = [{ start: 1 }, { start: 3.3 }, { start: 3.31 }, { start: 8 }];
+    const starts = (/** @type {number} */ from) =>
+      bigLineWindows([{ from, to: from }], words, P, 24.4).map((w) => w.start);
+    expect(starts(0)).toEqual([]);
+    expect(starts(1)).toEqual([]);
+    // Exactly at the expand is kept, and so is anything after it.
+    expect(starts(2)).toEqual([3.31]);
+    expect(starts(3)).toEqual([8]);
+    // Only the first word decides: a phrase running across the expand is dropped whole.
+    expect(bigLineWindows([{ from: 1, to: 3 }], words, P, 24.4)).toEqual([]);
+  });
+  it("uses the 2.5s fallback with no pauses, and half of a short clip", () => {
+    const words = [{ start: 1 }, { start: 2.49 }, { start: 2.5 }];
+    const all = [0, 1, 2].map((i) => ({ from: i, to: i }));
+    expect(bigLineWindows(all, words, [], 24.4).map((w) => w.from)).toEqual([2]);
+    expect(bigLineWindows(all, words, [], 1.8).map((w) => w.from)).toEqual([0, 1, 2]);
   });
   it("totals the clip and its end card", () => {
     expect(totalSeconds(sample)).toBeCloseTo(27.6);

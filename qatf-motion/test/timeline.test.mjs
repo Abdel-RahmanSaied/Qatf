@@ -34,3 +34,17 @@ describe("a manifest with captions off", () => {
     }
   });
 });
+
+describe("a phrase spoken over the opening title card", () => {
+  it("has no big line, and its words are captioned", () => {
+    const m = sample();
+    m.emphasis = [{ from: 0, to: 2 }, m.emphasis[1]];
+    const t = timeline(validateManifest(m));
+    expect(t.big.map((b) => b.covers[0])).toEqual([m.emphasis[1].from]);
+    // The words `Captions.tsx` leaves to the big lines, worked out as it does.
+    const skip = new Set(t.big.flatMap((b) => b.covers));
+    const captioned = breakCaptionLines(m.words, m.pauses, measure, 840, skip).flat();
+    expect(captioned).toEqual(expect.arrayContaining([0, 1, 2]));
+    expect(captioned).not.toContain(m.emphasis[1].from);
+  });
+});

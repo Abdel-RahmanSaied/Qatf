@@ -45,7 +45,7 @@ const spread = <T,>(list: T[], rows: number): T[][] => {
 
 export const timeline = (m: Manifest): Timeline => {
   const fps = m.fps;
-  const big = bigLineWindows(m.emphasis, m.words, m.pauses)
+  const big = bigLineWindows(m.emphasis, m.words, m.pauses, m.duration)
     .map(({ from, to, start, until }) => {
       const covers = Array.from({ length: to - from + 1 }, (_, i) => from + i);
       // Not `caption`: that flag is about the captions, and a job with captions off still has big lines.

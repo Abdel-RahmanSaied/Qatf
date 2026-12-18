@@ -64,7 +64,8 @@ For EACH clip return:
 - "phrases": up to {max_phrases} "big lines" — the most quotable phrases a viewer
   should see on screen. Each is {lo} to {hi} words, copied EXACTLY from that
   clip's spoken text, in the order spoken, with no changes to spelling. Never
-  paraphrase, translate, or join words from different places.
+  paraphrase, translate, or join words from different places. Pick phrases
+  spoken after the clip's opening sentence, because its title is on screen then.
 - "title_accent": the one part of the clip's title that deserves colour, copied
   exactly from the title (a contiguous run of its words). Use "" for none.
 

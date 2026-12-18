@@ -36,7 +36,10 @@ export const shots = (pauses, duration) => {
 };
 
 /**
- * When each big line leaves: at the end of the first pause that starts after its
+ * When each big line shows. A phrase whose first word starts before the opening
+ * window expands gets none: the title card is still up, and the two would overlap.
+ *
+ * It leaves at the end of the first pause that starts after its
  * last word starts, or when the next word starts, whichever comes first. Speech
  * resuming takes the screen back, so captions never wait behind a big line.
  * With neither, 0.8s after the last word starts. A caption track gives word
@@ -44,15 +47,18 @@ export const shots = (pauses, duration) => {
  * @param {{ from: number, to: number }[]} emphasis
  * @param {{ start: number }[]} words
  * @param {Pause[]} pauses
+ * @param {number} duration
  */
-export const bigLineWindows = (emphasis, words, pauses) =>
-  emphasis.map(({ from, to }) => {
+export const bigLineWindows = (emphasis, words, pauses, duration) => {
+  const open = expandAt(pauses, duration);
+  return emphasis.filter(({ from }) => words[from].start >= open).map(({ from, to }) => {
     const last = words[to].start;
     const pause = pauses.find(([a]) => a > last);
     const next = words[to + 1];
     const ends = [pause?.[1], next?.start].filter((x) => x !== undefined);
     return { from, to, start: words[from].start, until: ends.length ? Math.min(...ends) : last + BIG_TAIL };
   });
+};
 
 /** @param {Timed} m */
 export const endStart = (m) => m.duration;
