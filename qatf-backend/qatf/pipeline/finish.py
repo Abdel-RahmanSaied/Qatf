@@ -1,0 +1,313 @@
+"""Stages 5d-5f — Finished clips. This half builds the manifest.
+
+The motion service (`qatf-motion/`) renders a clip from one JSON document, the
+manifest. Everything in it is data qatf already has: the corrected words and
+Whisper's timings for them, the pauses `silencedetect` measured, the source's
+probed frame rate, where the face is, the end card text and the emphasis
+phrases. Nothing here invents a timing — the core invariant holds on this path
+exactly as on the captions path.
+
+The other side of the contract is `qatf-motion/src/manifest.mjs`
+(`validateManifest`) and `qatf-motion/server/request.mjs` (`prepare`). Every
+rule they enforce that a Python value could break is checked here too, so a
+refusal happens before an ffmpeg prepare pass rather than after it.
+
+An orchestrating module, like `encode.py`: it may import other stages
+(`audio`, `captions`, `detect`, `emphasis`, `framing`). They do not import it.
+"""
+
+from __future__ import annotations
+
+import statistics
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..core import constants as K
+from ..core.constants import END_CARD_LABELS, FACE_DEFAULT, FINISH_SCALES, FINISH_TEMPLATES
+from ..core.errors import FinishOptionInvalid, MotionRootMismatch, QatfError
+from ..core.types import Clip, Detection, Word
+from ..core.utils import log, probe_video
+from . import detect, emphasis, framing
+from .captions import is_rtl
+
+#: A module global that `finish_scale` reads at call time, so a test can patch
+#: it here. The value itself is set in `core/constants.py`.
+FINISH_MAX_SCALE = K.FINISH_MAX_SCALE
+
+MANIFEST_VERSION = 1
+
+#: What `qatf-motion/server/request.mjs` accepts — `X264_PRESETS` there. Every
+#: name in `encode.PRESETS` is in it; `placebo` is the service's addition.
+MOTION_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium",
+                  "slow", "slower", "veryslow", "placebo")
+#: What `validateManifest` accepts for `codec`.
+MOTION_CODECS = ("h264", "h265")
+
+#: Matches `emphasis.TATWEEL`: a word ending in one is YouTube's mark for a
+#: cut-off stutter. It keeps its timing and is not captioned.
+TATWEEL = emphasis.TATWEEL
+
+
+# -- paths ------------------------------------------------------------------
+
+@dataclass
+class ClipPaths:
+    """The files one Finished clip reads and writes.
+
+    `prep`, `voice` and `last` are written by stage 5d and read by the service;
+    `motion` and `bed` are written by the service; `out` is the delivered clip,
+    named as today's render names it."""
+
+    prep: Path
+    voice: Path
+    last: Path
+    motion: Path
+    bed: Path
+    out: Path
+
+
+def clip_paths(work: Path, out_dir: Path, stem: str) -> ClipPaths:
+    """Every intermediate under `<work>/finish`. Pure: creates nothing.
+
+    The service insists `motion` ends `.mp4` and `bed` ends `.wav`, and that no
+    written file is also one it reads — distinct suffixes per name keep that."""
+    base = Path(work) / "finish"
+    return ClipPaths(
+        prep=base / f"{stem}-prep.mp4",
+        voice=base / f"{stem}-voice.wav",
+        last=base / f"{stem}-last.jpg",
+        motion=base / f"{stem}-motion.mp4",
+        bed=base / f"{stem}-bed.wav",
+        out=Path(out_dir) / f"{stem}.mp4",
+    )
+
+
+def rel_to_root(path: Path, root: Path) -> str:
+    """`path` relative to the motion root, with forward slashes.
+
+    Resolve first, then check: resolving is what turns a link inside the root
+    that points out of it into the path it really names. The message names
+    `QATF_MOTION_ROOT`, never the path — a path is caller content. The root
+    itself is refused too: the service refuses an empty relative path."""
+    real, base = Path(path).resolve(), Path(root).resolve()
+    try:
+        rel = real.relative_to(base)
+    except ValueError:
+        rel = None
+    if rel is None or not rel.parts:
+        raise MotionRootMismatch(
+            "a Finished clip's files must sit inside QATF_MOTION_ROOT, the folder "
+            "the motion service shares with this server; set it to a folder that "
+            "contains the job's work and output folders")
+    return rel.as_posix()
+
+
+# -- what the template is told ----------------------------------------------
+
+def direction(words: list[Word]) -> str:
+    """`rtl` when more non-blank words carry right-to-left text than do not.
+
+    Counted, not read off the first character: one English brand name opening
+    an Arabic clip must not flip the whole layout. A tie reads left to right."""
+    texts = [w.text for w in words if w.text.strip()]
+    rtl = sum(1 for t in texts if is_rtl(t))
+    return "rtl" if rtl > len(texts) - rtl else "ltr"
+
+
+def end_card(direction: str, source_title: str, handle: str | None) -> dict | None:
+    """The closing card, or None when it would show nothing but the label.
+
+    With no title and no handle the clip ends when the speech ends. Every
+    field is a string, empty when absent — the service requires all three."""
+    title = (source_title or "").strip()
+    handle = (handle or "").strip()
+    if not title and not handle:
+        return None
+    label = END_CARD_LABELS["rtl" if direction == "rtl" else "ltr"]
+    return {"label": label, "title": title, "handle": handle}
+
+
+def finish_scale(resolution: str) -> tuple[float, str]:
+    """(scale over the 1080x1920 layout, a note for the job message or "").
+
+    `source` and a custom WxH are rendered at 1080p and say so; the note never
+    quotes the size asked for. A scale above `FINISH_MAX_SCALE` is capped."""
+    key = str(resolution or "").strip().lower()
+    if key not in FINISH_SCALES:
+        what = "source resolution" if key == "source" else "a custom output size"
+        return 1.0, (f"Finished clips do not support {what}; rendered at 1080p")
+    scale = FINISH_SCALES[key]
+    cap = FINISH_MAX_SCALE
+    if scale > cap:
+        names = {v: k for k, v in FINISH_SCALES.items()}
+        return cap, (f"Finished clips are capped at "
+                     f"{names.get(cap, f'{cap:g}x 1080p')}; rendered at that size")
+    return scale, ""
+
+
+# -- face --------------------------------------------------------------------
+
+def face_from(dets: list[Detection], clip: Clip, *, mode: str,
+              src: tuple[int, int]) -> tuple[float, float] | None:
+    """Where the face sits in the 9:16 frame the template draws, or None.
+
+    Detections are normalised to the SOURCE frame; the template zooms around a
+    point in the reframed 1080x1920 frame, so each is mapped through the same
+    geometry `encode.filtergraph` applies:
+
+    - `crop`: a centred `min(iw, ih*9/16)`-wide window, full height;
+    - `blur`: the full frame scaled to the output width, centred vertically;
+    - `track`: the window follows the subject, so it sits mid-frame.
+
+    One subject per sampled instant (`framing.subject`: the speaker when known,
+    else the largest face), then the median over the clip — robust to the odd
+    instant that picked the listener. Held inside the frame."""
+    by_time: dict[float, list[Detection]] = defaultdict(list)
+    for d in dets:
+        if clip.start <= d.t <= clip.end:
+            by_time[d.t].append(d)
+    chosen = [s for s in (framing.subject(v) for _, v in sorted(by_time.items()))
+              if s is not None]
+    if not chosen:
+        return None
+    cx = statistics.median(d.cx for d in chosen)
+    cy = statistics.median(d.cy for d in chosen)
+    src_w, src_h = src
+    if mode == "blur":
+        band = (K.TARGET_W * src_h / src_w) / K.TARGET_H
+        x, y = cx, 0.5 + (cy - 0.5) * band
+    elif mode == "track":
+        x, y = 0.5, cy
+    else:
+        win = min(1.0, (src_h * 9 / 16) / src_w)
+        x, y = (cx - (1 - win) / 2) / win, cy
+    return min(1.0, max(0.0, x)), min(1.0, max(0.0, y))
+
+
+def _cached(video: Path, clip: Clip, work: Path) -> list[Detection]:
+    """Detections already in the cache for this clip, from any tier."""
+    found: list[Detection] = []
+    for tier in K.TRACK_TIERS:
+        key = detect.cache_key(video, detect.TIER_DETECTOR[tier], tier)
+        _, dets = detect.read_cache(work, key)
+        found += [d for d in dets if clip.start <= d.t <= clip.end]
+    return found
+
+
+def face_centre(video: Path, clip: Clip, work: Path, *, mode: str = "crop",
+                src: tuple[int, int] | None = None) -> dict:
+    """`{x, y, source}` for the template's zooms, never an exception for a
+    missing detector.
+
+    Cached stage 4b detections first (`source: "cached"`); else the detector at
+    the `fast` tier when OpenCV loads (`"detected"`); else `FACE_DEFAULT`
+    (`"default"`). A missing OpenCV, ffmpeg or ffprobe, or an undecodable
+    video, all land on the default — a zoom around a fixed point is a worse
+    clip, not a failed one. `mode` and `src` say how the source is reframed;
+    `src` is probed when not given."""
+    default = {"x": FACE_DEFAULT[0], "y": FACE_DEFAULT[1], "source": "default"}
+    try:
+        dets, source = _cached(video, clip, work), "cached"
+        if not dets:
+            found, _ = detect.detections_for(video, [clip], work, tier="fast")
+            dets, source = found, "detected"
+        if not dets:
+            return default
+        if src is None:
+            meta = probe_video(video)
+            src = (int(meta["width"]), int(meta["height"]))
+        point = face_from(dets, clip, mode=mode, src=src)
+    except (QatfError, OSError, ValueError) as exc:
+        log(f"      finish: face centre falls back to the default point "
+            f"({type(exc).__name__})")
+        return default
+    if point is None:
+        return default
+    return {"x": round(point[0], 3), "y": round(point[1], 3), "source": source}
+
+
+# -- the manifest --------------------------------------------------------------
+
+def _seconds(value: float, duration: float) -> float:
+    return round(min(max(value, 0.0), duration), 3)
+
+
+def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Path,
+                   fps: float, timing_source: str, pauses, face: dict,
+                   end_card: dict | None, scale: float, codec: str, crf: int,
+                   preset: str, music: bool) -> dict:
+    """The JSON document the motion service renders one clip from.
+
+    Pure apart from resolving paths. `words` are the corrected caption words
+    for the whole transcript; the clip's own are taken with the inclusion rule
+    the captions path uses, blank words skipped, and re-timed clip-relative.
+    `emphasis` indexes point into THIS manifest's `words` list: each stored
+    phrase is matched again here (text is the authority), and one that no
+    longer matches is skipped and logged — never moved."""
+    if codec not in MOTION_CODECS:
+        raise FinishOptionInvalid(
+            f"codec: Finished clips render {' or '.join(MOTION_CODECS)}")
+    if preset not in MOTION_PRESETS:
+        raise FinishOptionInvalid(
+            f"preset: Finished clips take one of {', '.join(MOTION_PRESETS)}")
+
+    duration = round(clip.end - clip.start, 3)
+    kept = [w for w in emphasis.clip_words(clip, words) if w.text.strip()]
+    rel: list[Word] = []
+    for w in kept:
+        start = _seconds(w.start - clip.start, duration)
+        rel.append(Word(w.text, start, max(start, _seconds(w.end - clip.start, duration))))
+    out_words = [{"text": w.text, "start": w.start, "end": w.end,
+                  "caption": not w.text.endswith(TATWEEL)} for w in rel]
+
+    spans: list[dict] = []
+    for n, phrase in enumerate(clip.emphasis or []):
+        span = emphasis.find_phrase(rel, phrase)
+        if span is None:
+            log(f"      finish: {paths.out.stem}: emphasis phrase {n} is no longer "
+                f"in the clip's words; skipped")
+        elif any(span[0] <= s["to"] and s["from"] <= span[1] for s in spans):
+            log(f"      finish: {paths.out.stem}: emphasis phrase {n} overlaps a "
+                f"kept one; skipped")
+        else:
+            spans.append({"from": span[0], "to": span[1]})
+
+    out_pauses = []
+    for a, b in pauses:
+        a, b = float(a), float(b)
+        if a >= duration or b <= 0:
+            continue
+        out_pauses.append([_seconds(a, duration), _seconds(max(a, b), duration)])
+
+    manifest = {
+        "version": MANIFEST_VERSION,
+        "template": FINISH_TEMPLATES[0],
+        "fps": float(fps),
+        "video": rel_to_root(paths.prep, root),
+        "audio": rel_to_root(paths.voice, root),
+        "output": rel_to_root(paths.motion, root),
+        "duration": duration,
+        "words": out_words,
+        "timing_source": str(timing_source),
+        "direction": direction(rel),
+        "pauses": out_pauses,
+        "face": {"x": float(face["x"]), "y": float(face["y"]),
+                 "source": str(face.get("source", ""))},
+        "title": clip.title,
+        "title_accent": clip.title_accent or "",
+        "emphasis": spans,
+    }
+    if end_card is not None:
+        manifest["end_card"] = {k: str(end_card.get(k, ""))
+                                for k in ("label", "title", "handle")}
+    manifest.update({
+        "scale": float(scale),
+        "codec": codec,
+        "crf": int(crf),
+        "preset": preset,
+        "music": bool(music),
+        "last_frame": rel_to_root(paths.last, root),
+        "bed": rel_to_root(paths.bed, root),
+    })
+    return manifest

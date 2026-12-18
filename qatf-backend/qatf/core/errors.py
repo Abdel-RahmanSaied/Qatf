@@ -239,3 +239,24 @@ class UploadTooLarge(QatfError):
 
 class UnsupportedSource(QatfError):
     status_code = 415
+
+
+# -- finished clips (stage 5e) ---------------------------------------------
+
+class MotionRootMismatch(QatfError):
+    """A file a Finished render reads or writes is outside `QATF_MOTION_ROOT`.
+
+    The motion service resolves every manifest path against its own root and
+    refuses anything outside it, so a path there would only fail later, inside
+    the service. The message names the setting, never the path: a path is
+    caller content."""
+
+    status_code = 422
+
+
+class FinishOptionInvalid(QatfError):
+    """A job option the motion service would refuse — a codec or preset it
+    does not take. Named by setting, never by value, for the reason
+    `CaptionLanguageInvalid` gives."""
+
+    status_code = 422

@@ -11,6 +11,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from fractions import Fraction
 
 from .errors import CommandFailed, FFmpegNotFound
 
@@ -97,6 +98,47 @@ def probe_video(path) -> dict:
     except (IndexError, ValueError) as exc:
         raise CommandFailed(
             f"could not read dimensions from {path}: {out.stdout!r}") from exc
+
+
+def parse_rate(value: str) -> float | None:
+    """An ffprobe rate such as `30000/1001` as an exact float, or None.
+
+    Divided as a fraction, never rounded: 29.97 is not 30000/1001, and the
+    difference is a duplicated frame every half minute."""
+    num, _, den = str(value).strip().partition("/")
+    try:
+        rate = Fraction(int(num), int(den or 1))
+    except (ValueError, ZeroDivisionError):
+        return None
+    return float(rate) if rate > 0 else None
+
+
+#: Above this the motion service refuses a manifest, and no real source runs
+#: this fast: an `r_frame_rate` past it is a timebase, not a frame rate.
+_MAX_FPS = 120
+
+
+def probe_fps(path) -> float:
+    """The first video stream's frame rate, exact, via ffprobe.
+
+    `r_frame_rate` first. Variable-rate phone footage can report a timebase
+    there (`90000/1`) or nothing (`0/0`); `avg_frame_rate` is then the honest
+    answer. Raises `CommandFailed` when neither is usable — a Finished render
+    must never fall back to a guessed 30."""
+    out = subprocess.run(
+        [binary("ffprobe"), "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=r_frame_rate,avg_frame_rate",
+         "-of", "default=noprint_wrappers=1", str(path)],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0:
+        raise CommandFailed(f"ffprobe failed on {path}: {(out.stderr or '').strip()}")
+    fields = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+    for key in ("r_frame_rate", "avg_frame_rate"):
+        rate = parse_rate(fields.get(key, ""))
+        if rate is not None and rate <= _MAX_FPS:
+            return rate
+    raise CommandFailed(f"could not read a frame rate from {path}")
 
 
 def probe_duration(path) -> float | None:

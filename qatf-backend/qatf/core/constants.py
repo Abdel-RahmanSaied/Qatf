@@ -406,3 +406,21 @@ EMPHASIS_MAX_PHRASES = 2
 EMPHASIS_PHRASE_MAX = 120
 TITLE_ACCENT_MAX = 300
 EMPHASIS_WORDS = (2, 5)
+
+# --- Finished clips: the manifest (stages 5d-5f) -----------------------------
+#: Pause detection: ffmpeg `silencedetect` noise floor (dB) and the shortest
+#: gap (s) that counts. UNMEASURED starting values, from the one approved test
+#: clip; the opening's expand and the shot changes land on these pauses.
+PAUSE_DB = -34
+PAUSE_MIN = 0.18
+#: Where the template zooms when no face was found: centred, a third down —
+#: where a talking head's face sits in a centre crop. A product decision.
+FACE_DEFAULT = (0.5, 0.35)
+#: The end card's fixed line, by the clip's reading direction.
+END_CARD_LABELS = {"rtl": "الفيديو كامل على القناة", "ltr": "Full video on the channel"}
+#: The template is laid out at 1080x1920 and rendered at `scale` times that.
+#: `source` and a custom WxH are not in this table and render at 1080p.
+FINISH_SCALES = {"1080p": 1.0, "1440p": 4 / 3, "4k": 2.0}
+#: The largest scale a Finished render may use. The service refuses above 2.
+#: Task 18's 4K measurement may lower this to 4 / 3.
+FINISH_MAX_SCALE = 2.0

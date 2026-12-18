@@ -3208,4 +3208,400 @@ check("an out-of-range clip index is ignored",
 raises("a non-JSON reply raises ModelResponseError", ModelResponseError,
        emphasis.parse, "nope", 1)
 
+section("finished clips — the manifest")
+from qatf.core.errors import FinishOptionInvalid, MotionRootMismatch  # noqa: E402
+from qatf.core.types import Detection as _Det  # noqa: E402
+from qatf.pipeline import audio, finish  # noqa: E402
+
+ROOT = Path(tempfile.mkdtemp(prefix="qatf-finish-")).resolve()
+P = finish.clip_paths(ROOT / "job" / ".work", ROOT / "job" / "clips", "01-t")
+lines = [
+    "frame:1",
+    "lavfi.silence_start=1.11",
+    "lavfi.silence_end=1.34",
+    "lavfi.silence_start=3.31",
+    "lavfi.silence_end=3.86",
+]
+check("silences parse in pairs", audio.parse_silences(lines) == [(1.11, 1.34), (3.31, 3.86)])
+W = [
+    Word("هل", 10.0, 10.3),
+    Word("", 10.3, 10.4),
+    Word("كـ", 10.4, 10.5),
+    Word("سعي", 10.5, 10.9),
+    Word("قبل", 9.0, 9.5),
+]
+m = finish.build_manifest(
+    Clip(10.0, 11.0, "t", emphasis=["هل سعي"]),
+    W,
+    paths=P,
+    root=ROOT,
+    fps=30000 / 1001,
+    timing_source="asr",
+    pauses=[(0.3, 0.4)],
+    face={"x": 0.5, "y": 0.35, "source": "default"},
+    end_card=None,
+    scale=1.0,
+    codec="h265",
+    crf=20,
+    preset="medium",
+    music=True,
+)
+check("times are clip-relative", m["words"][0]["start"] == 0.0)
+check(
+    "blank words and out-of-clip words are left out",
+    [w["text"] for w in m["words"]] == ["هل", "كـ", "سعي"],
+)
+check(
+    "a tatweel stutter keeps its timing but is not captioned", m["words"][1]["caption"] is False
+)
+check("emphasis is matched to word indexes", m["emphasis"] == [{"from": 0, "to": 2}])
+check("no end card key when there is nothing to show", "end_card" not in m)
+check(
+    "every path is relative to the root",
+    not any(Path(m[k]).is_absolute() for k in ("video", "audio", "output")),
+)
+check("fps is the source's, not 30", m["fps"] == 30000 / 1001)
+check(
+    "an English clip reads left to right",
+    finish.direction([Word("hello", 0, 1), Word("world", 1, 2)]) == "ltr",
+)
+check(
+    "English end card label",
+    finish.end_card("ltr", "", "@me")["label"] == "Full video on the channel",
+)
+check("no title and no handle: no end card", finish.end_card("rtl", "", None) is None)
+raises(
+    "a path outside the root is refused",
+    MotionRootMismatch,
+    finish.rel_to_root,
+    Path("/elsewhere/x"),
+    ROOT,
+)
+check(
+    "source resolution renders at 1080p and says so",
+    finish.finish_scale("source")[0] == 1.0 and finish.finish_scale("source")[1],
+)
+
+# -- beyond the brief: the other side of the contract (qatf-motion/src/manifest.mjs
+#    and server/request.mjs), which the Python suite cannot run.
+check(
+    "the extra fields the service reads are all there",
+    all(
+        k in m
+        for k in (
+            "version",
+            "template",
+            "last_frame",
+            "bed",
+            "preset",
+            "music",
+            "duration",
+            "title",
+            "title_accent",
+            "direction",
+            "timing_source",
+            "scale",
+            "codec",
+            "crf",
+        )
+    ),
+)
+check("no media key: the service builds that itself", "media" not in m)
+check(
+    "paths use forward slashes, so a Linux service reads them",
+    all("\\" not in m[k] for k in ("video", "audio", "output", "last_frame", "bed")),
+)
+check(
+    "the written files carry the extensions the service insists on",
+    m["output"].endswith(".mp4") and m["bed"].endswith(".wav") and P.motion.suffix == ".mp4",
+)
+check(
+    "no path names a parent segment",
+    all(".." not in m[k].split("/") for k in ("video", "audio", "output", "last_frame", "bed")),
+)
+check("duration is the clip's length", m["duration"] == 1.0)
+check("title accent is a string even when there is none", m["title_accent"] == "")
+check("an Arabic clip reads right to left", m["direction"] == "rtl")
+check(
+    "every word end is at or after its start", all(w["end"] >= w["start"] for w in m["words"])
+)
+check("the pauses survive as pairs", m["pauses"] == [[0.3, 0.4]])
+_m2 = finish.build_manifest(
+    Clip(10.0, 11.0, "t", emphasis=["كلام غائب", "هل سعي"]),
+    W,
+    paths=P,
+    root=ROOT,
+    fps=25.0,
+    timing_source="asr",
+    pauses=[(-0.2, 0.1), (0.8, 1.6), (2.0, 3.0)],
+    face={"x": 0.5, "y": 0.35, "source": "default"},
+    end_card=finish.end_card("rtl", "عنوان", None),
+    scale=1.0,
+    codec="h264",
+    crf=20,
+    preset="placebo",
+    music=False,
+)
+check(
+    "a phrase that no longer matches is skipped, the next one kept",
+    _m2["emphasis"] == [{"from": 0, "to": 2}],
+)
+check(
+    "a pause is clamped into the clip, one past its end is dropped",
+    _m2["pauses"] == [[0.0, 0.1], [0.8, 1.0]],
+)
+check(
+    "an end card is carried with every field a string",
+    _m2["end_card"] == {"label": "الفيديو كامل على القناة", "title": "عنوان", "handle": ""},
+)
+check(
+    "never-asked emphasis is an empty list on the wire",
+    finish.build_manifest(
+        Clip(10.0, 11.0, "t"),
+        W,
+        paths=P,
+        root=ROOT,
+        fps=25.0,
+        timing_source="asr",
+        pauses=[],
+        face={"x": 0.5, "y": 0.35, "source": "default"},
+        end_card=None,
+        scale=1.0,
+        codec="h264",
+        crf=20,
+        preset="medium",
+        music=False,
+    )["emphasis"]
+    == [],
+)
+_kw = dict(
+    paths=P,
+    root=ROOT,
+    fps=25.0,
+    timing_source="asr",
+    pauses=[],
+    face={"x": 0.5, "y": 0.35, "source": "default"},
+    end_card=None,
+    scale=1.0,
+    crf=20,
+    music=False,
+)
+raises(
+    "a preset the service refuses is refused here first",
+    FinishOptionInvalid,
+    finish.build_manifest,
+    Clip(10.0, 11.0, "t"),
+    W,
+    codec="h264",
+    preset="fastest",
+    **_kw,
+)
+raises(
+    "a codec the service refuses is refused here first",
+    FinishOptionInvalid,
+    finish.build_manifest,
+    Clip(10.0, 11.0, "t"),
+    W,
+    codec="av1",
+    preset="medium",
+    **_kw,
+)
+try:
+    finish.build_manifest(
+        Clip(10.0, 11.0, "t"), W, codec="h264", preset="fastest<script>", **_kw
+    )
+except FinishOptionInvalid as _e:
+    check(
+        "the preset refusal names the setting, never the value",
+        "preset" in str(_e) and "<script>" not in str(_e),
+    )
+try:
+    finish.rel_to_root(Path("/elsewhere/secret-name"), ROOT)
+except MotionRootMismatch as _e:
+    check(
+        "the root refusal names QATF_MOTION_ROOT, never the path",
+        "QATF_MOTION_ROOT" in str(_e)
+        and "secret-name" not in str(_e)
+        and _e.status_code == 422,
+    )
+raises(
+    "the root itself is not a file inside it",
+    MotionRootMismatch,
+    finish.rel_to_root,
+    ROOT,
+    ROOT,
+)
+check(
+    "a path inside the root comes back relative, with forward slashes",
+    finish.rel_to_root(ROOT / "a" / "b.mp4", ROOT) == "a/b.mp4",
+)
+_link = ROOT / "link-out"
+try:
+    _link.symlink_to(Path(tempfile.gettempdir()).resolve(), target_is_directory=True)
+except OSError:
+    _link = None
+if _link is not None:
+    raises(
+        "a link inside the root that points out of it is refused (resolve, then check)",
+        MotionRootMismatch,
+        finish.rel_to_root,
+        _link / "x.mp4",
+        ROOT,
+    )
+check(
+    "a tie between Arabic and English words reads left to right",
+    finish.direction([Word("هل", 0, 1), Word("hi", 1, 2)]) == "ltr",
+)
+check(
+    "blank words do not vote",
+    finish.direction([Word("هل", 0, 1), Word(" ", 1, 2), Word("", 2, 3)]) == "rtl",
+)
+check(
+    "Arabic end card label",
+    finish.end_card("rtl", "", "@me")["label"] == "الفيديو كامل على القناة",
+)
+check(
+    "a title alone still makes an end card",
+    finish.end_card("ltr", "T", None)
+    == {"label": "Full video on the channel", "title": "T", "handle": ""},
+)
+check("1080p renders at scale 1 with no note", finish.finish_scale("1080p") == (1.0, ""))
+check("1440p renders at 4/3", finish.finish_scale("1440p")[0] == 4 / 3)
+check("4k renders at 2 while the cap allows it", finish.finish_scale("4K")[0] == 2.0)
+check(
+    "a custom size renders at 1080p and the note never quotes it",
+    finish.finish_scale("1216x2160")[0] == 1.0
+    and "1216" not in finish.finish_scale("1216x2160")[1],
+)
+_cap = finish.FINISH_MAX_SCALE
+finish.FINISH_MAX_SCALE = 4 / 3
+try:
+    _s = finish.finish_scale("4k")
+    check("a scale above the cap is capped, with a note", _s[0] == 4 / 3 and _s[1])
+finally:
+    finish.FINISH_MAX_SCALE = _cap
+check(
+    "every path lives under <work>/finish, the delivered clip in the output folder",
+    all(
+        p.parent == ROOT / "job" / ".work" / "finish"
+        for p in (P.prep, P.voice, P.last, P.motion, P.bed)
+    )
+    and P.out == ROOT / "job" / "clips" / "01-t.mp4"
+    and P.bed.suffix == ".wav",
+)
+check(
+    "a frame rate is read as an exact fraction", utils.parse_rate("30000/1001") == 30000 / 1001
+)
+check("a whole frame rate reads as itself", utils.parse_rate("25/1") == 25.0)
+check(
+    "an unusable frame rate reads as None",
+    utils.parse_rate("0/0") is None and utils.parse_rate("x") is None,
+)
+check(
+    "a silence still open at the end closes there",
+    audio.parse_silences(["lavfi.silence_start=4.5"], until=6.0) == [(4.5, 6.0)],
+)
+check(
+    "an open silence with no end to close at is dropped",
+    audio.parse_silences(["lavfi.silence_start=4.5"]) == [],
+)
+check(
+    "a silence that starts before zero starts at zero",
+    audio.parse_silences(["lavfi.silence_start=-0.02", "lavfi.silence_end=0.4"])
+    == [(0.0, 0.4)],
+)
+_cmds: list[list[str]] = []
+
+
+def _fake_pause_run(cmd, quiet=True, on_output=None):
+    _cmds.append(cmd)
+    for line in ["frame:0    pts:0", "lavfi.silence_start=0.5", "lavfi.silence_end=0.9"]:
+        on_output(line)
+
+
+_real_run = audio.run
+audio.run = _fake_pause_run
+try:
+    _pz = audio.pauses(ROOT / "a.wav", 12.0, 20.0)
+finally:
+    audio.run = _real_run
+check("pauses reads stdout through run's on_output", _pz == [(0.5, 0.9)])
+check(
+    "pauses limits ffmpeg to the clip and uses the unmeasured starting values",
+    "12.000" in _cmds[0]
+    and "8.000" in _cmds[0]
+    and any(
+        "silencedetect=noise=-34dB:d=0.18" in a and "ametadata=mode=print:file=-" in a
+        for a in _cmds[0]
+    ),
+)
+_clip = Clip(10.0, 20.0, "t")
+_dets = [
+    _Det(t=11.0, cx=0.5, cy=0.4, w=0.1, h=0.1),
+    _Det(t=11.0, cx=0.9, cy=0.9, w=0.01, h=0.01),
+    _Det(t=12.0, cx=0.5, cy=0.4, w=0.1, h=0.1),
+    _Det(t=30.0, cx=0.0, cy=0.0, w=0.5, h=0.5),
+]
+check(
+    "a centred face stays centred in a centre crop",
+    finish.face_from(_dets, _clip, mode="crop", src=(1920, 1080)) == (0.5, 0.4),
+)
+_off = finish.face_from(
+    [_Det(t=11.0, cx=0.6, cy=0.4, w=0.1, h=0.1)], _clip, mode="crop", src=(1920, 1080)
+)
+check(
+    "a face off centre in a 16:9 source moves further off centre in the 9:16 crop",
+    _off is not None
+    and abs(_off[0] - (0.6 - (1 - 1080 * 9 / 16 / 1920) / 2) / (1080 * 9 / 16 / 1920)) < 1e-9,
+)
+check(
+    "a face outside the crop window is held at its edge",
+    finish.face_from(
+        [_Det(t=11.0, cx=0.95, cy=0.4, w=0.1, h=0.1)], _clip, mode="crop", src=(1920, 1080)
+    )[0]
+    == 1.0,
+)
+_blur = finish.face_from(
+    [_Det(t=11.0, cx=0.6, cy=0.0, w=0.1, h=0.1)], _clip, mode="blur", src=(1920, 1080)
+)
+check(
+    "in blur the full width is kept and the frame sits mid-height",
+    _blur[0] == 0.6 and abs(_blur[1] - (0.5 - 0.5 * 1080 * (1080 / 1920) / 1920)) < 1e-9,
+)
+check(
+    "track keeps the subject horizontally centred",
+    finish.face_from(
+        [_Det(t=11.0, cx=0.8, cy=0.3, w=0.1, h=0.1)], _clip, mode="track", src=(1920, 1080)
+    )
+    == (0.5, 0.3),
+)
+check(
+    "no face inside the clip is None",
+    finish.face_from(_dets[3:], _clip, mode="crop", src=(1920, 1080)) is None,
+)
+_fc = finish.face_centre(ROOT / "missing.mp4", _clip, ROOT / "fw")
+check(
+    "no cache and no usable detector: the default point, never an exception",
+    _fc == {"x": 0.5, "y": 0.35, "source": "default"},
+)
+check("the default point is the constant", finish.FACE_DEFAULT == (0.5, 0.35))
+_vid = ROOT / "v.mp4"
+_vid.write_bytes(b"0")
+detect.write_cache(
+    ROOT / "fw",
+    detect.cache_key(_vid, "yunet", "balanced"),
+    [(8.0, 22.0)],
+    [_Det(t=11.0, cx=0.5, cy=0.3, w=0.1, h=0.1)],
+)
+_real_probe = finish.probe_video
+finish.probe_video = lambda _p: {"width": 1920, "height": 1080}
+try:
+    _fc2 = finish.face_centre(_vid, _clip, ROOT / "fw")
+finally:
+    finish.probe_video = _real_probe
+check(
+    "cached detections from any tier are used and say so",
+    _fc2 == {"x": 0.5, "y": 0.3, "source": "cached"},
+)
+
 raise SystemExit(report())
