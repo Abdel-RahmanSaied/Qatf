@@ -3020,4 +3020,28 @@ check("libass metrics take the ascender from the table they take the height from
 check("...falling back together, never mixed",
       tl._libass_metrics(_FakeFace(1000, hhea=(643, -357))) == (643.0, 1000.0))
 
+section("spelling — the guard is a SERVER rule")
+from qatf.core.arabic import adds_vowel_marks, spelling_key, token_key  # noqa: E402
+
+check("taa marbuta and haa share a key", spelling_key("كفايه") == spelling_key("كفاية"))
+check("tanween is not part of the key", spelling_key("دايما") == spelling_key("دايمًا"))
+check("alef forms share a key", spelling_key("إتعلمت") == spelling_key("اتعلمت"))
+check("Latin case folds", spelling_key("python") == spelling_key("Python"))
+check("a different word keeps a different key", spelling_key("من") != spelling_key("مين"))
+check("punctuation is part of the spelling key",
+      spelling_key("كفاية") != spelling_key("كفاية."))
+check("token_key drops edge punctuation", token_key("يكرمك.") == token_key("يكرمك"))
+check("an added kasra is a vowel mark", adds_vowel_marks("من", "مِن"))
+check("an added tanween fath is allowed", not adds_vowel_marks("دايما", "دايمًا"))
+_SW = [Word("كفايه", 0, .4), Word("دايما", .5, .9), Word("python", 1, 1.4),
+       Word("من", 1.5, 1.7), Word("لك", 1.8, 2.0)]
+_SS = enhance.Suggestion
+_kept, _dropped = enhance.validate_spelling([
+    _SS(0, "كفايه", "كفاية"), _SS(1, "دايما", "دايمًا"), _SS(2, "python", "Python"),
+    _SS(3, "من", "مين"), _SS(4, "لك", ""), _SS(0, "كفايه", "كفاية جدا"),
+    _SS(3, "من", "مِن"), _SS(1, "wrong", "دايمًا"), _SS(9, "x", "y"),
+], _SW)
+check("three spelling fixes kept", [k.index for k in _kept] == [0, 1, 2])
+check("six refused, each with a reason", len(_dropped) == 6)
+
 raise SystemExit(report())

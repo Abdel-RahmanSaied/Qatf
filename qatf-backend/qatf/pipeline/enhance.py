@@ -32,6 +32,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ..core.arabic import adds_vowel_marks, token_key
 from ..core.config import get_settings
 from ..core.errors import ModelResponseError
 from ..core.types import Word
@@ -227,6 +228,49 @@ def validate(items: list[Suggestion], words: list[Word],
             kept.append(s)
     for reason in dropped:
         log(f"      dropped suggestion: {reason}")
+    return kept, dropped
+
+
+def validate_spelling(items: list[Suggestion],
+                      words: list[Word]) -> tuple[list[Suggestion], list[str]]:
+    """Keep only fixes that stay inside one family of spellings of a word.
+
+    Returns `(kept, reasons)`, the same shape as `validate`. The rule lives in
+    the server: `كفايه` -> `كفاية` shares a key and passes, `من` -> `مين` is a
+    different word and is refused however persuasive the model was. Each refused
+    item yields exactly one reason, the first rule it fails. A refused fix does
+    not claim its index; the first fix that passes every rule does.
+
+    Reasons name the rule and the index, never the word: transcript text is
+    caller content."""
+    kept: list[Suggestion] = []
+    dropped: list[str] = []
+    claimed: set[int] = set()
+    for s in items:
+        if not 0 <= s.index < len(words):
+            dropped.append(f"index {s.index} is out of range")
+            continue
+        current = words[s.index].text
+        if current != s.was:
+            dropped.append(f"index {s.index} does not match the transcript "
+                           f"— miscounted index")
+        elif s.text == s.was:
+            dropped.append(f"index {s.index} is a no-op")
+        elif len(s.text.split()) != 1:
+            dropped.append(f"index {s.index} is empty or more than one token "
+                           f"— a spelling fix is one word")
+        elif token_key(s.text) != token_key(s.was):
+            dropped.append(f"index {s.index} is a different spelling key "
+                           f"— a different word")
+        elif adds_vowel_marks(s.was, s.text):
+            dropped.append(f"index {s.index} adds a vowel mark")
+        elif s.index in claimed:
+            dropped.append(f"index {s.index} is a second fix for the same index")
+        else:
+            claimed.add(s.index)
+            kept.append(s)
+    for reason in dropped:
+        log(f"      dropped spelling fix: {reason}")
     return kept, dropped
 
 
