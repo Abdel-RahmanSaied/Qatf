@@ -671,6 +671,7 @@ img, video { max-width: 100%; }
 /* The plan table cannot narrow past its inputs, so the CARD scrolls, never the
    page — the quality floor is no horizontal overflow on the document. */
 .card-body {
+  position: relative;   /* or the table's hidden label escapes and widens the page */
   display: block;
   overflow-x: auto;
   margin: 0 -.4rem;
@@ -784,6 +785,7 @@ img, video { max-width: 100%; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;   /* a message that wraps must not squeeze the mark */
   width: 14px;
   height: 14px;
   border-radius: 50%;

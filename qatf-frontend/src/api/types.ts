@@ -43,6 +43,16 @@ export interface JobOptions {
   resolution: string;
   ten_bit: boolean;
   crf: number;
+  /** `captions` burns captions in and nothing else. `template` is the Finished
+   * look (title card, big lines, end card) and needs the motion service; where
+   * that is unavailable the job falls back to captions and says so in
+   * `finish_note`. */
+  finish: "captions" | "template";
+  /** The three below are ignored unless `finish` is `template`. */
+  template: "saffron";
+  /** HANDLE_PATTERN, checked whatever `finish` is. Null = no handle. */
+  channel_handle: string | null;
+  music: boolean;
   whisper: string;
   device: "auto" | "cuda" | "cpu";
   language: string | null;
@@ -80,6 +90,10 @@ export const DEFAULT_OPTIONS: JobOptions = {
   resolution: "1080p",
   ten_bit: false,
   crf: 20,
+  finish: "captions",
+  template: "saffron",
+  channel_handle: null,
+  music: true,
   whisper: "large-v3",
   device: "auto",
   language: null,
@@ -126,6 +140,13 @@ export interface ClipModel {
   /** Optional because the plan editor builds draft clips locally that the
    * server has not labelled yet. Present on anything that came off the wire. */
   out_of_range?: "short" | "long" | null;
+  /** Up to two phrases the Finished look shows as a big line. `null` = never
+   * asked, the server picks at the next render. `[]` = asked and none, or
+   * cleared by a person, and it never asks again. Send it back unchanged unless
+   * a person changed it — see lib/emphasis.ts. */
+  emphasis: string[] | null;
+  /** The part of `title` drawn in the accent colour. */
+  title_accent: string | null;
 }
 
 /** One editable server setting. Mirrors SettingItem.
@@ -171,6 +192,17 @@ export interface SuggestResponse {
   model: string;
 }
 
+/** One stored per-word correction, and who made it. */
+export interface EditModel {
+  index: number;
+  /** The word the transcript had there. Putting it back undoes the edit. */
+  was: string;
+  text: string;
+  /** `spelling` = the automatic pass of a Finished job; once undone it stays
+   * undone, because the pass runs once per job. */
+  by: "hand" | "spelling";
+}
+
 export interface TranscriptResponse {
   language: string | null;
   language_probability: number | null;
@@ -178,6 +210,8 @@ export interface TranscriptResponse {
   word_count: number;
   edits_applied: number;
   edits_stale: number;
+  /** Every stored correction, the stale ones included. */
+  edits: EditModel[];
   words: WordModel[];
 }
 
@@ -212,6 +246,14 @@ export interface RenderProgressModel {
   total_seconds: number;
 }
 
+/** What the automatic spelling pass did. Mirrors SpellingReport. */
+export interface SpellingReport {
+  fixed: number;
+  refused: number;
+  /** Why the pass did less than asked. Empty when there is nothing to say. */
+  note: string;
+}
+
 export interface JobResponse {
   id: string;
   state: JobState;
@@ -241,6 +283,15 @@ export interface JobResponse {
   fetch_progress: FetchProgressModel | null;
   /** Optional: absent on a server older than this field. */
   render_progress?: RenderProgressModel | null;
+  /** The look ACTUALLY rendered: `template`, or `captions` after a fallback.
+   * Empty before a render and on older records — never read it as a look. */
+  finish_used: string;
+  /** Why the clips are not exactly the finish that was asked for. Server text. */
+  finish_note: string;
+  /** null = the pass never ran, which is NOT the same as fixing nothing. */
+  spelling: SpellingReport | null;
+  /** The title YouTube gave the video. Untrusted text, for display only. */
+  source_title: string;
 }
 
 export interface ProviderInfo {
@@ -273,4 +324,7 @@ export interface Health {
    * before submitting a job rather than reading it off the rendered clips
    * afterwards. */
   caption_pill_ready: boolean;
+  /** Whether the motion service is up to render Finished clips. An optional
+   * service: false never makes `status` degraded. */
+  motion_ready: boolean;
 }

@@ -6,7 +6,7 @@ import {
   Download04Icon, Edit02Icon, Film01Icon, Folder01Icon, GlobalIcon, Home01Icon,
   InformationCircleIcon, Link01Icon, PauseIcon, Scissor01Icon,
   SlidersHorizontalIcon, SparklesIcon, StopCircleIcon, SubtitleIcon, Tick02Icon,
-  Upload01Icon, Video01Icon,
+  UndoIcon, Upload01Icon, Video01Icon,
 } from "@hugeicons/core-free-icons";
 
 /** The app's one icon set: Hugeicons (free, MIT) — the stroke family the
@@ -45,6 +45,7 @@ const ICONS = {
   scissors: Scissor01Icon,
   audio: AudioWave01Icon,
   globe: GlobalIcon,
+  undo: UndoIcon,
 } satisfies Record<string, IconSvgElement>;
 
 export type IconName = keyof typeof ICONS;

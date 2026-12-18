@@ -104,4 +104,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .status-message strong { color: var(--parchment); font-weight: 600; }
 .status-detail { font-size: .82rem; color: var(--muted); }
 
+/* Text the server wrote, in its own language and direction. */
+.server-note { color: var(--muted); overflow-wrap: anywhere; }
+
+.spelling { margin: 0 0 1rem; font-size: .86rem; }
+.spelling p { margin: 0 0 .3rem; }
+
 .job-page-id { font-size: .8rem; color: var(--dim); }

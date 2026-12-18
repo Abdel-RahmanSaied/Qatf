@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OPTIONS } from "../api/types";
-import { validateOptions, transcriptEditGuard, DURATION_SLACK, durationWarning } from "./rules";
+import {
+  channelHandleError, durationWarning, DURATION_SLACK, optionsForWire,
+  transcriptEditGuard, validateOptions,
+} from "./rules";
 import type { WordModel, ClipModel } from "../api/types";
 
 describe("validateOptions", () => {
@@ -72,7 +75,8 @@ describe("transcriptEditGuard", () => {
 
 describe("durationWarning", () => {
   const clip = (start: number, end: number): ClipModel =>
-    ({ start, end, title: "t", hook: "", why: "", score: 0 });
+    ({ start, end, title: "t", hook: "", why: "", score: 0,
+       emphasis: null, title_accent: null });
 
   it("accepts a clip inside max_len + slack", () => {
     expect(durationWarning(clip(0, 52), 52)).toBeNull();
@@ -85,5 +89,44 @@ describe("durationWarning", () => {
 
   it("flags a non-positive duration as an error", () => {
     expect(durationWarning(clip(30, 30), 52)).toMatch(/end/);
+  });
+});
+
+describe("channelHandleError", () => {
+  it("mirrors HANDLE_PATTERN, and an empty handle is fine", () => {
+    expect(channelHandleError("@Abdel-RahmanSaied")).toBeNull();
+    expect(channelHandleError("@a.b_c")).toBeNull();
+    expect(channelHandleError("no-at")).not.toBeNull();
+    expect(channelHandleError("@" + "a".repeat(31))).not.toBeNull();
+    expect(channelHandleError("")).toBeNull();          // optional
+  });
+
+  it("accepts the longest handle the server accepts, and refuses a bare @", () => {
+    expect(channelHandleError("@" + "a".repeat(30))).toBeNull();
+    expect(channelHandleError("@")).not.toBeNull();
+    expect(channelHandleError("@قطف")).not.toBeNull();
+    expect(channelHandleError("@a b")).not.toBeNull();
+  });
+});
+
+describe("the Finished options", () => {
+  const finished = { ...DEFAULT_OPTIONS, finish: "template" as const };
+
+  it("keeps captions-only as the default", () => {
+    expect(DEFAULT_OPTIONS.finish).toBe("captions");
+    expect(DEFAULT_OPTIONS.channel_handle).toBeNull();
+    expect(DEFAULT_OPTIONS.music).toBe(true);
+  });
+
+  it("flags a bad handle only while the handle field is on screen", () => {
+    expect(validateOptions({ ...finished, channel_handle: "nope" }).channel_handle).toBeTruthy();
+    expect(validateOptions({ ...DEFAULT_OPTIONS, channel_handle: "nope" })).toEqual({});
+  });
+
+  it("never sends a handle the server would refuse from a field nobody can see", () => {
+    // The server checks the pattern whatever `finish` is.
+    expect(optionsForWire({ ...DEFAULT_OPTIONS, channel_handle: "nope" }).channel_handle).toBeNull();
+    expect(optionsForWire({ ...finished, channel_handle: "@a" }).channel_handle).toBe("@a");
+    expect(optionsForWire({ ...finished, channel_handle: "" }).channel_handle).toBeNull();
   });
 });

@@ -70,6 +70,55 @@
   .group-chevron { grid-column: 2; grid-row: 1 / 3; }
 }
 
+/* ---- how the clips look ---- */
+
+.finish-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+  margin: .7rem 0 .8rem;
+}
+
+/* A real radio button inside its own label: the dot says which one is picked,
+   the border only agrees with it. */
+.finish-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  align-content: start;
+  gap: .15rem .7rem;
+  padding: .85rem 1rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--ink-sunken);
+  cursor: pointer;
+  transition: border-color var(--fast) ease, background-color var(--fast) ease;
+}
+.finish-card:hover { border-color: var(--muted); }
+.finish-card:has(input:checked) { border-color: var(--saffron); background: var(--saffron-wash); }
+.finish-card:has(input:focus-visible) { outline: 2px solid var(--saffron); outline-offset: 2px; }
+.finish-card input { width: 18px; height: 18px; margin: 0; }
+.finish-card input:focus { box-shadow: none; }
+.finish-card.is-off { cursor: not-allowed; border-style: dashed; border-color: var(--line-strong); }
+.finish-card.is-off .finish-name { color: var(--muted); }
+
+.finish-name { font-size: .92rem; font-weight: 600; color: var(--parchment); }
+.finish-body { grid-column: 2; font-size: .78rem; line-height: 1.5; color: var(--muted); }
+
+.finish-down {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  margin: 0 0 .8rem;
+  font-size: .82rem;
+  color: var(--parchment);
+}
+.finish-down .icon { margin-top: .15rem; color: var(--saffron); }
+
+@media (max-width: 640px) {
+  .finish-grid { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+}
+
 .fixup-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;

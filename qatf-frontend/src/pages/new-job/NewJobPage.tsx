@@ -15,7 +15,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { formatBytes } from "../../lib/format";
-import { validateOptions } from "../../lib/rules";
+import { optionsForWire, validateOptions } from "../../lib/rules";
 import "./NewJobPage.css";
 
 type Source = "upload" | "url" | "path";
@@ -36,6 +36,9 @@ export default function NewJobPage() {
   const [url, setUrl] = useState("");
   const [path, setPath] = useState("");
   const [mediaRoot, setMediaRoot] = useState<string | null>(null);
+  // null until the server has answered, and again when it stops answering:
+  // "not known" is not "not running".
+  const [motionReady, setMotionReady] = useState<boolean | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -43,14 +46,19 @@ export default function NewJobPage() {
   const navigate = useNavigate();
   const { push } = useToast();
 
-  const refreshRoot = useCallback(async () => {
+  const refreshHealth = useCallback(async () => {
     try {
-      setMediaRoot((await health()).media_root);
+      const info = await health();
+      setMediaRoot(info.media_root);
+      setMotionReady(info.motion_ready);
     } catch {
       // HealthBanner reports unreachability; the path hint just stays generic
+      setMotionReady(null);
     }
   }, []);
-  usePolling(refreshRoot, 60_000);
+  // As often as the banner: somebody who has just started the motion service is
+  // looking at a disabled choice until the next answer.
+  usePolling(refreshHealth, 30_000);
 
   const errors = validateOptions(options);
   const errorCount = Object.keys(errors).length;
@@ -61,6 +69,7 @@ export default function NewJobPage() {
       return;
     }
     setBusy(true);
+    const sent = optionsForWire(options);
     try {
       let job;
       if (source === "upload") {
@@ -69,11 +78,11 @@ export default function NewJobPage() {
           return;
         }
         setProgress(0);
-        job = await uploadJob(file, options, setProgress);
+        job = await uploadJob(file, sent, setProgress);
       } else if (source === "url") {
-        job = await createJobFromUrl(url.trim(), options);
+        job = await createJobFromUrl(url.trim(), sent);
       } else {
-        job = await createJobFromPath(path.trim(), options);
+        job = await createJobFromPath(path.trim(), sent);
       }
       push(tn.toastStarted, "ok");
       navigate(`/jobs/${job.id}`);
@@ -269,7 +278,8 @@ export default function NewJobPage() {
                 <p className="step-sub">{tn.step2Sub}</p>
               </div>
             </div>
-            <OptionsForm value={options} onChange={setOptions} errors={errors} />
+            <OptionsForm value={options} onChange={setOptions} errors={errors}
+              motionReady={motionReady} />
           </section>
         </div>
 
@@ -298,11 +308,17 @@ export default function NewJobPage() {
                 </span>
               </li>
               <li>
+                <span className="summary-k">{tn.sumLook}</span>
+                <span className="summary-v">
+                  {options.finish === "template" ? o.finishTemplate : o.finishCaptions}
+                </span>
+              </li>
+              <li>
                 <span className="summary-k">{tn.sumCaptions}</span>
                 <span className="summary-v">
-                  {options.captions
-                    ? (o.styles[captionStyle] ?? captionStyle)
-                    : tn.sumNoCaptions}
+                  {!options.captions ? tn.sumNoCaptions
+                    : options.finish === "template" ? o.captionsFinished
+                    : (o.styles[captionStyle] ?? captionStyle)}
                 </span>
               </li>
               <li>

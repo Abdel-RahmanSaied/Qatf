@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, putPlan } from "../api/client";
 import { RUNNING_STATES } from "../api/types";
 import type { ClipModel, JobResponse } from "../api/types";
+import { BigLines } from "./BigLines";
 import { Icon } from "./Icon";
 import { useToast } from "./Toasts";
 import { useI18n } from "../i18n/I18nProvider";
 import "./PlanEditor.css";
+import { adoptEmphasis, clipForWire, lineFields, phraseTooLong } from "../lib/emphasis";
+import type { DraftClip } from "../lib/emphasis";
 import { durationWarning } from "../lib/rules";
 import { formatSeconds } from "../lib/format";
 
@@ -20,13 +23,19 @@ interface Props {
  * true), and the saved response replaces the draft so the user sees where the
  * cuts actually landed. */
 export function PlanEditor({ jobId, job, onSaved }: Props) {
-  const [draft, setDraft] = useState<ClipModel[]>(() =>
+  const [draft, setDraft] = useState<DraftClip[]>(() =>
     job.clips.map((clip) => ({ ...clip })));
   const [saving, setSaving] = useState(false);
   const [snapped, setSnapped] = useState(false);
   const { push } = useToast();
   const { t } = useI18n();
   const p = t.plan;
+
+  // The one thing a poll may put into the draft: big lines the server chose
+  // after it was seeded. Anything typed or cleared stays — see adoptEmphasis.
+  useEffect(() => {
+    setDraft((current) => adoptEmphasis(current, job.clips));
+  }, [job.clips]);
 
   // Mirror the server's rule, which is `not running` — NOT `planned or done`.
   // `PUT /plan` is accepted on a failed or cancelled job too, and being
@@ -39,10 +48,12 @@ export function PlanEditor({ jobId, job, onSaved }: Props) {
   // Every edit invalidates the snapped notice: the numbers on screen are no
   // longer the ones the server returned, so the notice would be describing
   // boundaries that no longer exist.
-  const update = (i: number, patch: Partial<ClipModel>) => {
+  const replace = (i: number, change: (clip: DraftClip) => DraftClip) => {
     setSnapped(false);
-    setDraft((current) => current.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+    setDraft((current) => current.map((c, j) => (j === i ? change(c) : c)));
   };
+  const update = (i: number, patch: Partial<ClipModel>) =>
+    replace(i, (clip) => ({ ...clip, ...patch }));
 
   const move = (i: number, delta: number) => {
     setSnapped(false);
@@ -68,6 +79,8 @@ export function PlanEditor({ jobId, job, onSaved }: Props) {
       return [...current, {
         start, end: start + job.options.min_len,
         title: p.newTitle, hook: "", why: "", score: 0,
+        // null, not []: never asked, so the server picks its big lines.
+        emphasis: null, title_accent: null,
       }];
     });
   };
@@ -78,6 +91,10 @@ export function PlanEditor({ jobId, job, onSaved }: Props) {
         push(p.toastOrder(i + 1));
         return;
       }
+      if (lineFields(clip).some(phraseTooLong)) {
+        push(p.toastLineTooLong(i + 1));
+        return;
+      }
     }
     if (draft.length === 0) {
       push(p.toastEmpty);
@@ -85,7 +102,7 @@ export function PlanEditor({ jobId, job, onSaved }: Props) {
     }
     setSaving(true);
     try {
-      const stored = await putPlan(jobId, draft);
+      const stored = await putPlan(jobId, draft.map(clipForWire));
       setDraft(stored.map((clip) => ({ ...clip })));
       setSnapped(true);
       push(p.toastSaved, "ok");
@@ -191,6 +208,12 @@ ${clip.why}` : undefined}
       </div>
 
       <p className="field-help">{p.help}</p>
+
+      {/* Only a Finished job draws these. On any other job they still travel
+          back unchanged with the rest of the clip. */}
+      {job.options.finish === "template" && draft.length > 0 && (
+        <BigLines clips={draft} editable={editable} onChange={replace} />
+      )}
 
       <div className="sticky-bar">
         <div className={`sticky-bar-status ${warnings > 0 ? "is-error" : ""}`}>

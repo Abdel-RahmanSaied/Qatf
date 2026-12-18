@@ -42,6 +42,8 @@
   background: var(--saffron);
 }
 
+.legend-swatch.is-spelling { height: 0; border-radius: 0; background: none; border-top: 3px dotted var(--sky); }
+
 /* The manuscript: a raised page at a readable measure, since reading is what
    this screen is for. */
 .words {
@@ -70,6 +72,12 @@
   color: var(--saffron-bright);
   box-shadow: inset 0 -2px 0 var(--saffron);
 }
+
+/* Dotted, not just another colour: an automatic fix and a person's own must be
+   told apart without relying on hue. */
+.word.is-spelling { border-radius: 5px 5px 0 0; border-bottom: 3px dotted var(--sky); }
+
+.word-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; vertical-align: middle; }
 
 .word-input {
   display: inline-block;

@@ -11,6 +11,9 @@ interface Props {
   value: JobOptions;
   onChange: (next: JobOptions) => void;
   errors: FieldErrors;
+  /** /healthz `motion_ready`. null = not known (still loading, or the request
+   * failed), and then nothing is claimed either way. */
+  motionReady: boolean | null;
 }
 
 interface GroupProps {
@@ -56,7 +59,7 @@ function Group({ title, summary, fields, errors, children }: GroupProps) {
  * Labels say what a setting DOES in everyday words; the technical value (a
  * model name, a codec) stays visible in the choice so nothing is hidden from
  * someone who knows it. */
-export function OptionsForm({ value, onChange, errors }: Props) {
+export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
   const { t, languageName } = useI18n();
   const o = t.options;
   const set = <K extends keyof JobOptions>(key: K, v: JobOptions[K]) =>
@@ -93,6 +96,10 @@ export function OptionsForm({ value, onChange, errors }: Props) {
 
   const captionStyle = value.caption_style ?? DEFAULT_OPTIONS.caption_style ?? "box";
   const styleShort = o.stylesShort[captionStyle] ?? captionStyle;
+  // Down BEFORE it was picked: not offered. Down AFTER: the choice stays the
+  // reader's. The server falls back by itself and says so on the video page.
+  const finished = value.finish === "template";
+  const finishDown = motionReady === false;
   const reframeShort =
     value.reframe === "blur" ? o.reframeBlurShort :
     value.reframe === "track" ? o.reframeTrackShort :
@@ -130,6 +137,59 @@ export function OptionsForm({ value, onChange, errors }: Props) {
             {err("max_len")}
           </div>
         </div>
+      </section>
+
+      {/* Never folded either: it changes what every clip looks like. */}
+      <section className="fieldset">
+        <h3 className="fieldset-title" id="finish-title">{o.finishTitle}</h3>
+        <div className="finish-grid" role="radiogroup" aria-labelledby="finish-title">
+          <label className="finish-card" htmlFor="opt-finish-captions">
+            <input id="opt-finish-captions" type="radio" name="finish" checked={!finished}
+              aria-describedby="opt-finish-captions-help"
+              onChange={() => set("finish", "captions")} />
+            <span className="finish-name">{o.finishCaptions}</span>
+            <span className="finish-body" id="opt-finish-captions-help">{o.finishCaptionsHelp}</span>
+          </label>
+          <label className={finishDown && !finished ? "finish-card is-off" : "finish-card"}
+            htmlFor="opt-finish-template">
+            <input id="opt-finish-template" type="radio" name="finish" checked={finished}
+              disabled={finishDown && !finished}
+              aria-describedby={finishDown ? "opt-finish-template-help opt-finish-down"
+                : "opt-finish-template-help"}
+              onChange={() => set("finish", "template")} />
+            <span className="finish-name">{o.finishTemplate}</span>
+            <span className="finish-body" id="opt-finish-template-help">{o.finishTemplateHelp}</span>
+          </label>
+        </div>
+        {finishDown && (
+          <p className="finish-down" id="opt-finish-down" role="status">
+            <Icon name="info" size={16} />
+            <span>{finished ? o.finishDownPicked : o.finishDown}</span>
+          </p>
+        )}
+        {finished && (
+          <div className="grid-2">
+            <div className="field">
+              <label className="field-label" htmlFor="opt-handle">{o.handle}</label>
+              <input id="opt-handle" value={value.channel_handle ?? ""} dir="ltr"
+                placeholder="@yourchannel" autoComplete="off" autoCapitalize="none" spellCheck={false}
+                aria-invalid={Boolean(errors.channel_handle)}
+                aria-describedby={described("channel_handle", "opt-handle-help")}
+                onChange={(e) => set("channel_handle", e.target.value.trim() || null)} />
+              <div className="field-help" id="opt-handle-help">{o.handleHelp}</div>
+              {err("channel_handle")}
+            </div>
+            <div className="field">
+              <label className="switch" htmlFor="opt-music">
+                <input id="opt-music" type="checkbox" className="toggle" checked={value.music}
+                  aria-describedby="opt-music-help"
+                  onChange={(e) => set("music", e.target.checked)} />
+                {o.music}
+              </label>
+              <div className="field-help" id="opt-music-help">{o.musicHelp}</div>
+            </div>
+          </div>
+        )}
       </section>
 
       <Group
@@ -241,14 +301,22 @@ export function OptionsForm({ value, onChange, errors }: Props) {
         title={o.captionsTitle}
         fields={["per_line"]}
         errors={errors}
-        summary={value.captions ? o.captionsSummary(styleShort, value.per_line) : o.captionsOff}
+        summary={!value.captions ? o.captionsOff
+          : finished ? o.captionsFinished
+          : o.captionsSummary(styleShort, value.per_line)}
       >
         <div className="field">
           <label className="switch" htmlFor="opt-captions">
             <input id="opt-captions" type="checkbox" className="toggle" checked={value.captions}
+              aria-describedby={finished ? "opt-captions-help" : undefined}
               onChange={(e) => set("captions", e.target.checked)} />
             {o.captions}
           </label>
+          {finished && (
+            <div className="field-help" id="opt-captions-help">
+              {o.captionsOffFinished} {o.captionStyleFinished}
+            </div>
+          )}
         </div>
         <div className="grid-3">
           <div className="field">
@@ -315,7 +383,9 @@ export function OptionsForm({ value, onChange, errors }: Props) {
               aria-invalid={Boolean(errors.resolution)}
               aria-describedby={described("resolution", "opt-resolution-help")}
               onChange={(e) => set("resolution", e.target.value)} />
-            <div className="field-help" id="opt-resolution-help">{o.resolutionHelp}</div>
+            <div className="field-help" id="opt-resolution-help">
+              {o.resolutionHelp}{finished && <> {o.resolutionFinished}</>}
+            </div>
             {err("resolution")}
           </div>
         </div>
@@ -353,7 +423,9 @@ export function OptionsForm({ value, onChange, errors }: Props) {
               onChange={(e) => set("ten_bit", e.target.checked)} />
             {o.tenBit}
           </label>
-          <div className="field-help" id="opt-tenbit-help">{o.tenBitHelp}</div>
+          <div className="field-help" id="opt-tenbit-help">
+            {o.tenBitHelp}{finished && <> {o.tenBitFinished}</>}
+          </div>
         </div>
       </Group>
 

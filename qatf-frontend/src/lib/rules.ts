@@ -31,7 +31,32 @@ export function validateOptions(o: JobOptions): FieldErrors {
   if (!RESOLUTION_RE.test(o.resolution.trim().toLowerCase())) {
     errors.resolution = "source, 1080p, 1440p, 4k, or WxH like 1080x1920";
   }
+  // Only while the field is on screen: an error nobody can see would leave the
+  // Start button refusing for no visible reason. `optionsForWire` covers the rest.
+  if (o.finish === "template") {
+    const handle = channelHandleError(o.channel_handle ?? "");
+    if (handle) errors.channel_handle = handle;
+  }
   return errors;
+}
+
+/** Mirror of HANDLE_PATTERN in core/constants.py. */
+const HANDLE_RE = /^@[A-Za-z0-9._-]{1,30}$/;
+
+/** Empty is fine: the handle is optional, and is sent as null. */
+export function channelHandleError(value: string): string | null {
+  if (value === "" || HANDLE_RE.test(value)) return null;
+  return "an @ then 1 to 30 letters, digits, dots, dashes or underscores";
+}
+
+/** The options as they are sent. The server checks the handle's pattern even on
+ * a captions-only job, where the field is hidden, so a half-typed handle left
+ * behind there is not sent. */
+export function optionsForWire(o: JobOptions): JobOptions {
+  return {
+    ...o,
+    channel_handle: o.finish === "template" ? o.channel_handle || null : null,
+  };
 }
 
 /** Mirror of PUT /jobs/{id}/transcript's contract: only text may differ.

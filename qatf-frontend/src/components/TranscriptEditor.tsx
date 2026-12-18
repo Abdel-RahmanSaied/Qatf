@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getTranscript, putTranscript, suggestCorrections } from "../api/client";
 import { RUNNING_STATES } from "../api/types";
 import type {
@@ -9,6 +9,7 @@ import { useI18n } from "../i18n/I18nProvider";
 import "./TranscriptEditor.css";
 import { useToast } from "./Toasts";
 import { transcriptEditGuard } from "../lib/rules";
+import { keepPending, spellingFixes } from "../lib/spelling";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 
@@ -42,7 +43,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
   const [passInfo, setPassInfo] = useState<{ dropped: number; terms: number; model: string } | null>(null);
   const [thinking, setThinking] = useState(false);
   const { push } = useToast();
-  const { t, languageName } = useI18n();
+  const { t, lang, languageName } = useI18n();
   const tx = t.transcript;
 
   const running = RUNNING_STATES.has(job.state);
@@ -86,11 +87,21 @@ export function TranscriptEditor({ jobId, job }: Props) {
     setPassInfo(null);
   }
 
+  // What `load` compares a fresh transcript against, without depending on it.
+  const shown = useRef<TranscriptResponse | null>(null);
+  shown.current = transcript;
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setTranscript(await getTranscript(jobId));
-      setEdits({});
+      const fresh = await getTranscript(jobId);
+      const before = shown.current;
+      setTranscript(fresh);
+      if (before) {
+        setEdits((pending) => keepPending(pending, before.words, fresh.words));
+        // An open word survives on the same terms as an unsaved one.
+        if (transcriptEditGuard(before.words, fresh.words)) setEditing(null);
+      }
     } catch (exc) {
       push(exc instanceof ApiError ? exc.message : String(exc));
     } finally {
@@ -98,11 +109,18 @@ export function TranscriptEditor({ jobId, job }: Props) {
     }
   }, [jobId, push]);
 
+  // Loaded again when the job stops running, not only once. A Finished job's
+  // spelling pass runs AFTER the words exist, and saving sends every word: a
+  // page opened before the pass would put all the old spellings back.
   const hasWords = job.word_count > 0;
   useEffect(() => {
     if (!hasWords) return;
     void load();
-  }, [hasWords, load]);
+  }, [hasWords, running, load]);
+
+  const fixes = useMemo(
+    () => (transcript ? spellingFixes(transcript) : new Map<number, string>()),
+    [transcript]);
 
   function beginEdit(index: number) {
     if (saving || !transcript) return;
@@ -119,6 +137,13 @@ export function TranscriptEditor({ jobId, job }: Props) {
       else next[editing] = draft;
       return next;
     });
+    setEditing(null);
+  }
+
+  /** Put back the word an automatic fix replaced. An ordinary unsaved change
+   * from here on: it can be discarded, and saving runs the same guard. */
+  function undoFix(index: number, was: string) {
+    setEdits((current) => ({ ...current, [index]: was }));
     setEditing(null);
   }
 
@@ -186,24 +211,47 @@ export function TranscriptEditor({ jobId, job }: Props) {
       <p className="transcript-hint">
         {tx.hint}
         <span className="legend"><span className="legend-swatch" aria-hidden="true" /> {tx.legend}</span>
+        {fixes.size > 0 && (
+          <span className="legend">
+            <span className="legend-swatch is-spelling" aria-hidden="true" /> {tx.legendSpelling}
+          </span>
+        )}
       </p>
 
       <div className="words" dir={dir} lang={language ?? undefined}>
-        {transcript.words.map((word, i) =>
-          editing === i ? (
-            <input
+        {transcript.words.map((word, i) => {
+          const was = fixes.get(i);
+          return editing === i ? (
+            // Leaving the word commits it, and moving from the field to its
+            // Undo button is not leaving — or the button would vanish from
+            // under the press.
+            <span
               key={i}
-              className="word-input"
-              dir={dir}
-              autoFocus
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onBlur={commitEdit}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitEdit();
-                if (e.key === "Escape") setEditing(null);
+              className="word-edit"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) commitEdit();
               }}
-            />
+              onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
+            >
+              <input
+                className="word-input"
+                dir={dir}
+                autoFocus
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); }}
+              />
+              {was !== undefined && (edits[i] ?? word.text) !== was && (
+                // preventDefault on mousedown: Safari does not focus a clicked
+                // button, so the field would blur to nothing and commit first.
+                <button type="button" className="btn btn-sm" dir={t.dir} lang={lang}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => undoFix(i, was)}>
+                  <Icon name="undo" size={14} />
+                  <span>{tx.undoFix} <bdi>{was}</bdi></span>
+                </button>
+              )}
+            </span>
           ) : (
             // A real control, not a click target: correcting a word is this
             // page's only interaction, so it has to be reachable by keyboard —
@@ -211,10 +259,11 @@ export function TranscriptEditor({ jobId, job }: Props) {
             // ring the rest of the app has. Same pattern as the dropzone.
             <span
               key={i}
-              className={`word ${i in edits ? "is-edited" : ""}`}
+              className={`word ${i in edits ? "is-edited" : was !== undefined ? "is-spelling" : ""}`}
               role="button"
               tabIndex={0}
-              title={`${word.start.toFixed(2)}–${word.end.toFixed(2)}s`}
+              title={(was !== undefined && !(i in edits) ? `${tx.fixedAuto(was)} ` : "")
+                + `${word.start.toFixed(2)}–${word.end.toFixed(2)}s`}
               onClick={() => beginEdit(i)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -225,8 +274,8 @@ export function TranscriptEditor({ jobId, job }: Props) {
             >
               {(i in edits ? edits[i] : word.text) + " "}
             </span>
-          ),
-        )}
+          );
+        })}
       </div>
 
       {pass && pass.length > 0 && passInfo && (
@@ -287,7 +336,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
           <button
             className="btn btn-primary"
             onClick={save}
-            disabled={!dirty || saving || running}
+            disabled={!dirty || saving || running || loading}
             title={running ? tx.running : ""}
           >
             {saving ? t.common.saving : pending === 0 ? tx.save : tx.saveN(pending)}

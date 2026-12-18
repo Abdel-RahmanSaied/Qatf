@@ -191,6 +191,21 @@ export default function JobPage() {
           that two of what they are looking at are 24 seconds long. */}
       <RangeNotice clips={job.clips} options={job.options} />
 
+      {/* Above the clips for the same reason. The note is the server's own
+          words; the sentence before it says what it means, and calls the clips
+          Finished only when `finish_used` does. */}
+      {job.finish_note && (
+        <div className="banner banner-warn" role="status">
+          <Icon name="info" />
+          <div>
+            {job.finish_used === "template" ? tj.finishPartly
+              : job.finish_used === "captions" ? tj.finishFellBack
+              : tj.finishNote}
+            <div className="server-note" dir="auto">{job.finish_note}</div>
+          </div>
+        </div>
+      )}
+
       {/* CLIPS FIRST. They are what the pipeline exists to produce, so nothing
           — least of all a six-row details table — goes above them. */}
       {job.outputs.length > 0 && (
@@ -239,6 +254,18 @@ export default function JobPage() {
               <p className="card-sub">{tj.textSub(job.word_count, language ?? t.common.notYet)}</p>
             </div>
             <p className="muted">{tj.textBody}</p>
+            {/* null means the check never ran, so it says nothing — not zeros. */}
+            {job.spelling && (
+              <div className="spelling">
+                {job.spelling.note && (
+                  <p>{tj.spellProblem} <span className="server-note" dir="auto">{job.spelling.note}</span></p>
+                )}
+                {job.spelling.fixed > 0 && <p>{tj.spellFixed(job.spelling.fixed)}</p>}
+                {job.spelling.refused > 0 && <p>{tj.spellRefused(job.spelling.refused)}</p>}
+                {!job.spelling.note && job.spelling.fixed === 0 && job.spelling.refused === 0
+                  && <p>{tj.spellNothing}</p>}
+              </div>
+            )}
             <Link className="btn" to={`/jobs/${job.id}/transcript`}>
               <Icon name="edit" size={16} />
               {tj.textCta}
@@ -276,6 +303,18 @@ export default function JobPage() {
                   <dd><span className="plan-warn">{tj.dCaptionsFallback}</span></dd>
                 </>
               )}
+
+            {/* What was made, never what was asked for: empty until it is made. */}
+            {job.options.finish === "template" && (
+              <>
+                <dt>{tj.dLook}</dt>
+                <dd>
+                  {job.finish_used === "template" ? tj.lookFinished
+                    : job.finish_used === "captions" ? tj.lookCaptions
+                    : tj.lookAsked}
+                </dd>
+              </>
+            )}
 
             <dt>{tj.dLanguage}</dt>
             <dd>{language ?? t.common.notYet}</dd>
