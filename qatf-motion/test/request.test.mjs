@@ -47,6 +47,13 @@ describe("prepare", () => {
     expect(paths.output).toBe(join(root, "job/motion.mp4"));
     expect(m.words.length).toBe(sample.words.length);
   });
+  it("passes each title's own direction on to the template", () => {
+    const raw = base();
+    raw.title_direction = "ltr";
+    raw.end_card.title_direction = "ltr";
+    const { m } = prepare(raw, root);
+    expect([m.direction, m.title_direction, m.end_card?.title_direction]).toEqual(["rtl", "ltr", "ltr"]);
+  });
   it("names a field that fails validation", () => {
     expect(refusal({ ...base(), version: 2 })).toEqual({ status: 422, body: { error: "invalid manifest", field: "version" } });
     expect(refusal("nope")).toEqual({ status: 422, body: { error: "invalid manifest", field: "manifest" } });

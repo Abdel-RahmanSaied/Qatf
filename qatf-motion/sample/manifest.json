@@ -391,6 +391,7 @@
   },
   "title": "هل السعي وحده كافي لتحقيق النجاح؟",
   "title_accent": "وحده كافي",
+  "title_direction": "rtl",
   "emphasis": [
     {
       "from": 11,
@@ -404,6 +405,7 @@
   "end_card": {
     "label": "الفيديو كامل على القناة",
     "title": "ليه ساعات بنسعى ومبنوصلش؟",
+    "title_direction": "rtl",
     "handle": "@Abdel-RahmanSaied"
   },
   "scale": 1,

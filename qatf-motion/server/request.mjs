@@ -64,8 +64,18 @@ const pick = (m) => ({
   face: { x: m.face.x, y: m.face.y, source: String(m.face.source ?? "") },
   title: m.title,
   title_accent: m.title_accent,
+  title_direction: m.title_direction,
   emphasis: m.emphasis.map((e) => ({ from: e.from, to: e.to })),
-  ...(m.end_card ? { end_card: { label: m.end_card.label, title: m.end_card.title, handle: m.end_card.handle } } : {}),
+  ...(m.end_card
+    ? {
+        end_card: {
+          label: m.end_card.label,
+          title: m.end_card.title,
+          title_direction: m.end_card.title_direction,
+          handle: m.end_card.handle,
+        },
+      }
+    : {}),
   scale: m.scale,
   codec: m.codec,
   crf: m.crf,

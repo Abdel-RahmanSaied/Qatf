@@ -16,6 +16,9 @@ export const OUT = Easing.bezier(0.16, 1, 0.3, 1);
 export const IN_OUT = Easing.bezier(0.7, 0, 0.2, 1);
 export const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
+/** What an element needs to be set in `direction`. `lang` "" means unknown, never the parent's. */
+export const reads = (direction: "rtl" | "ltr") => ({ dir: direction, lang: direction === "rtl" ? "ar" : "" });
+
 let ctx: CanvasRenderingContext2D | null = null;
 /** Width of `text` in pixels, shaped by the same browser that draws it. */
 export const widthOf = (text: string, size: number, weight: number) => {

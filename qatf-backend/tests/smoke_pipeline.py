@@ -3314,6 +3314,22 @@ check(
     finish.end_card("ltr", "", "@me")["label"] == "Full video on the channel",
 )
 check("no title and no handle: no end card", finish.end_card("rtl", "", None) is None)
+
+# The title card follows the TITLE: an English title on an Arabic clip was set
+# right to left. The clip's direction decides only where the title casts no
+# majority of its own.
+for _label, _title, _clip_dir, _want in [
+    ("an English title on an rtl clip", "Why 'Experts' Say Your Field Is Dying", "rtl", "ltr"),
+    ("an Arabic title holding PHP on an rtl clip", "قالوا PHP ماتت خلاص", "rtl", "rtl"),
+    ("an Arabic title on an ltr clip", "هل السعي وحده كافي؟", "ltr", "rtl"),
+    ("digits only on an rtl clip", "2024", "rtl", "rtl"),
+    ("digits only on an ltr clip", "2024 - 2025", "ltr", "ltr"),
+    ("a tie on an rtl clip", "PHP ماتت", "rtl", "rtl"),
+    ("a tie on an ltr clip", "ماتت PHP", "ltr", "ltr"),
+    ("no title at all on an rtl clip", "", "rtl", "rtl"),
+]:
+    _got = finish.text_direction(_title, _clip_dir)
+    check(f"title direction: {_label} is {_want}", _got == _want, _got)
 raises(
     "a path outside the root is refused",
     MotionRootMismatch,
@@ -3366,6 +3382,16 @@ check(
 check("duration is the clip's length", m["duration"] == 1.0)
 check("title accent is a string even when there is none", m["title_accent"] == "")
 check("an Arabic clip reads right to left", m["direction"] == "rtl")
+check("the manifest carries the title's own direction beside the clip's",
+      finish.build_manifest(
+          Clip(10.0, 11.0, "They Said PHP Was Dead"), W, paths=P, root=ROOT, fps=25.0,
+          timing_source="asr", pauses=[], face={"x": 0.5, "y": 0.35, "source": "default"},
+          end_card=None, scale=1.0, codec="h264", crf=20, preset="medium",
+          music=False).get("title_direction") == "ltr" and m["direction"] == "rtl")
+check("the end card's title has a direction of its own, its label keeps the clip's",
+      finish.end_card("rtl", "The full talk", "@me")
+      == {"label": "الفيديو كامل على القناة", "title": "The full talk",
+          "title_direction": "ltr", "handle": "@me"})
 check(
     "every word end is at or after its start", all(w["end"] >= w["start"] for w in m["words"])
 )
@@ -3396,7 +3422,8 @@ check(
 )
 check(
     "an end card is carried with every field a string",
-    _m2["end_card"] == {"label": "الفيديو كامل على القناة", "title": "عنوان", "handle": ""},
+    _m2["end_card"] == {"label": "الفيديو كامل على القناة", "title": "عنوان",
+                        "title_direction": "rtl", "handle": ""},
 )
 check(
     "never-asked emphasis is an empty list on the wire",
@@ -3518,7 +3545,8 @@ check(
 check(
     "a title alone still makes an end card",
     finish.end_card("ltr", "T", None)
-    == {"label": "Full video on the channel", "title": "T", "handle": ""},
+    == {"label": "Full video on the channel", "title": "T", "title_direction": "ltr",
+        "handle": ""},
 )
 check("1080p renders at scale 1 with no note", finish.finish_scale("1080p") == (1.0, ""))
 check("1440p renders at 4/3", finish.finish_scale("1440p")[0] == 4 / 3)

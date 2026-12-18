@@ -17,8 +17,8 @@ export class ManifestError extends Error {
  *   video: string, audio: string, output: string, last_frame: string, bed: string,
  *   duration: number, words: ManifestWord[], timing_source: string, direction: "rtl" | "ltr",
  *   pauses: [number, number][], face: { x: number, y: number, source: string },
- *   title: string, title_accent: string, emphasis: { from: number, to: number }[],
- *   end_card?: { label: string, title: string, handle: string },
+ *   title: string, title_accent: string, title_direction: "rtl" | "ltr", emphasis: { from: number, to: number }[],
+ *   end_card?: { label: string, title: string, title_direction: "rtl" | "ltr", handle: string },
  *   scale: number, codec: "h264" | "h265", crf: number, preset: string, music: boolean,
  *   media?: { video: string, last_frame: string },
  * }} Manifest
@@ -31,6 +31,7 @@ const MAX_DURATION = 600;
 const isObj = (/** @type {unknown} */ x) => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (/** @type {unknown} */ x) => typeof x === "number" && Number.isFinite(x);
 const str = (/** @type {unknown} */ x) => typeof x === "string";
+const isDirection = (/** @type {unknown} */ x) => x === "rtl" || x === "ltr";
 
 /** Relative, inside the root: no drive, no leading slash, no `..` segment, no NUL. */
 const safePath = (/** @type {unknown} */ p) =>
@@ -62,10 +63,11 @@ export const validateManifest = (x) => {
   need(num(m.crf) && m.crf >= 0 && m.crf <= 51, "crf");
   need(str(m.preset), "preset");
   need(typeof m.music === "boolean", "music");
-  need(m.direction === "rtl" || m.direction === "ltr", "direction");
+  need(isDirection(m.direction), "direction");
   need(str(m.timing_source), "timing_source");
   need(str(m.title), "title");
   need(str(m.title_accent), "title_accent");
+  need(isDirection(m.title_direction), "title_direction");
   need(
     Array.isArray(m.words) &&
       m.words.every((w) => isObj(w) && str(w.text) && num(w.start) && num(w.end) && w.end >= w.start && typeof w.caption === "boolean"),
@@ -84,7 +86,12 @@ export const validateManifest = (x) => {
     "emphasis",
   );
   need(
-    m.end_card === undefined || (isObj(m.end_card) && str(m.end_card.label) && str(m.end_card.title) && str(m.end_card.handle)),
+    m.end_card === undefined ||
+      (isObj(m.end_card) &&
+        str(m.end_card.label) &&
+        str(m.end_card.title) &&
+        isDirection(m.end_card.title_direction) &&
+        str(m.end_card.handle)),
     "end_card",
   );
   need(m.media === undefined || (isObj(m.media) && str(m.media.video) && str(m.media.last_frame)), "media");

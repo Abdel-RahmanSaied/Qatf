@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { interpolate, useCurrentFrame } from "remotion";
 import { balanceLines, titleLines } from "./layout.mjs";
-import { clamp, fontFamily, INK, OUT, SAFFRON, widthOf } from "./look";
+import { clamp, fontFamily, INK, OUT, reads, SAFFRON, widthOf } from "./look";
 import type { Manifest } from "./manifest.mjs";
 import type { Timeline } from "./timeline";
 
@@ -26,8 +26,7 @@ export const Title = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const swipe = interpolate(frame, [9, 22], [0, 1], { ...clamp, easing: OUT });
   return (
     <div
-      dir={m.direction}
-      lang={m.direction === "rtl" ? "ar" : undefined}
+      {...reads(m.title_direction)}
       style={{
         position: "absolute", left: 80, width: TITLE_WIDTH, top: 100, fontFamily, fontWeight: 800, fontSize: size,
         lineHeight: 1.46, color: INK, whiteSpace: "nowrap",
@@ -80,7 +79,7 @@ export const EndCard = ({ end, t, rtl }: { end: End; t: Timeline; rtl: boolean }
       style={{ position: "absolute", left: 80, width: END_WIDTH, top: 960, textAlign: "center", fontFamily, color: INK }}
     >
       <div style={{ fontWeight: 600, fontSize: 52, lineHeight: 1.4, ...rise(14) }}>{end.label}</div>
-      <div style={{ fontWeight: 800, fontSize: size, lineHeight: 1.28, marginTop: 26, whiteSpace: "nowrap", ...rise(18) }}>
+      <div {...reads(end.title_direction)} style={{ fontWeight: 800, fontSize: size, lineHeight: 1.28, marginTop: 26, whiteSpace: "nowrap", ...rise(18) }}>
         {lines.map((line, i) => (
           <div key={i}>{line}</div>
         ))}

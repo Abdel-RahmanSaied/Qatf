@@ -20,6 +20,14 @@ describe("validateManifest", () => {
     expect(() => validateManifest({ ...sample, crf: 52 })).toThrow(/crf/);
     expect(() => validateManifest({ ...sample, duration: Infinity })).toThrow(/duration/);
   });
+  it("needs a direction for each title, so one can never fall back to the clip's by accident", () => {
+    const end_card = sample.end_card;
+    for (const title_direction of [undefined, "", "up"]) {
+      expect(() => validateManifest({ ...sample, title_direction })).toThrow(/title_direction/);
+      expect(() => validateManifest({ ...sample, end_card: { ...end_card, title_direction } })).toThrow(/end_card/);
+    }
+    expect(validateManifest({ ...sample, title_direction: "ltr" }).title_direction).toBe("ltr");
+  });
   it("never puts a value in the message", () => {
     try {
       validateManifest({ ...sample, video: "../secret-name.mp4" });

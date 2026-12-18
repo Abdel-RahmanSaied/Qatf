@@ -24,7 +24,7 @@ import statistics
 import traceback
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -141,6 +141,18 @@ def _strong(text: str) -> str | None:
     return None
 
 
+def _votes(texts: Iterable[str]) -> list[str]:
+    return [v for v in map(_strong, texts) if v is not None]
+
+
+def _majority(votes: list[str], tie: str) -> str:
+    rtl = votes.count("rtl")
+    ltr = len(votes) - rtl
+    if rtl == ltr:
+        return tie
+    return "rtl" if rtl > ltr else "ltr"
+
+
 def direction(words: list[Word]) -> str:
     """The clip's reading direction, by counting words, not by its first letter.
 
@@ -148,25 +160,35 @@ def direction(words: list[Word]) -> str:
     opening an Arabic clip must not flip the whole layout, and neither must its
     numbers. A tie goes to the first word that voted — Unicode's own rule for a
     paragraph — and a clip with no letters at all reads left to right."""
-    votes = [v for v in (_strong(w.text) for w in words) if v is not None]
-    rtl = votes.count("rtl")
-    ltr = len(votes) - rtl
-    if rtl != ltr:
-        return "rtl" if rtl > ltr else "ltr"
-    return votes[0] if votes else "ltr"
+    votes = _votes(w.text for w in words)
+    return _majority(votes, tie=votes[0] if votes else "ltr")
+
+
+def text_direction(text: str, fallback: str) -> str:
+    """The reading direction of a title, by the vote `direction` takes on words.
+
+    A title is not always in the clip's language: an English title on an Arabic
+    clip must be set left to right. With no vote (digits only) or a tie, the
+    title says nothing about itself and reads as the clip does.
+
+    Decided here and carried in the manifest, so the template never needs a
+    second copy of the rule in JavaScript."""
+    return _majority(_votes(text.split()), fallback)
 
 
 def end_card(direction: str, source_title: str, handle: str | None) -> dict | None:
     """The closing card, or None when it would show nothing but the label.
 
     With no title and no handle the clip ends when the speech ends. Every
-    field is a string, empty when absent — the service requires all three."""
+    field is a string, empty when absent — the service requires them all. The
+    source's title has its own direction, like the clip's title."""
     title = (source_title or "").strip()
     handle = (handle or "").strip()
     if not title and not handle:
         return None
     label = END_CARD_LABELS["rtl" if direction == "rtl" else "ltr"]
-    return {"label": label, "title": title, "handle": handle}
+    return {"label": label, "title": title,
+            "title_direction": text_direction(title, direction), "handle": handle}
 
 
 def finish_scale(resolution: str) -> tuple[float, str]:
@@ -347,6 +369,7 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
             continue
         out_pauses.append([_seconds(a, duration), _seconds(max(a, b), duration)])
 
+    clip_direction = direction(rel)
     manifest = {
         "version": MANIFEST_VERSION,
         "template": FINISH_TEMPLATES[0],
@@ -357,17 +380,18 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
         "duration": duration,
         "words": out_words,
         "timing_source": str(timing_source),
-        "direction": direction(rel),
+        "direction": clip_direction,
         "pauses": out_pauses,
         "face": {"x": float(face["x"]), "y": float(face["y"]),
                  "source": str(face.get("source", ""))},
         "title": clip.title,
         "title_accent": clip.title_accent or "",
+        "title_direction": text_direction(clip.title, clip_direction),
         "emphasis": spans,
     }
     if end_card is not None:
         manifest["end_card"] = {k: str(end_card.get(k, ""))
-                                for k in ("label", "title", "handle")}
+                                for k in ("label", "title", "title_direction", "handle")}
     manifest.update({
         "scale": float(scale),
         "codec": codec,
