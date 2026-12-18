@@ -4347,4 +4347,400 @@ check("an unprimed url answers false without blocking",
       motion.probe_ready(_dead) is False and _time.monotonic() - _t0 < 0.5)
 _srv.shutdown()
 
+section("cli — finished clips")
+# The CLI's half of Finished clips. Everything is faked THROUGH ITS MODULE
+# (`pipeline.enhance.spell`, `pipeline.finish.finish_all`, ...) because the runner
+# calls `pipeline.<module>.<name>`; a `from x import f` binding could not be
+# faked. No subprocess, no network, no ffmpeg.
+import contextlib as _ctx  # noqa: E402
+import io as _io  # noqa: E402
+
+from qatf.cli import parser as _cli_parser  # noqa: E402
+from qatf.cli import runner as _cli_runner  # noqa: E402
+from qatf.pipeline import emphasis as _emph  # noqa: E402
+
+
+def _parse(argv):
+    return _cli_parser.build_parser().parse_args(argv)
+
+
+_a = _parse(["v.mp4", "--finish", "template", "--channel-handle", "@me"])
+check("the parser accepts --finish template with a handle",
+      _a.finish == "template" and _a.channel_handle == "@me" and _a.music is True)
+_d = _parse(["v.mp4"])
+check("captions-only is the default, with no handle", _d.finish == "captions"
+      and _d.channel_handle is None)
+check("--no-music turns the bed off", _parse(["v.mp4", "--no-music"]).music is False)
+
+
+def _rejects(argv):
+    err = _io.StringIO()
+    code = None
+    with _ctx.redirect_stderr(err):
+        try:
+            _parse(argv)
+        except SystemExit as exc:
+            code = exc.code
+    return code, err.getvalue()
+
+
+for _bad in ("me", "@", "@" + "x" * 31, "@has space", "@me\n", "@ملف"):
+    _code, _msg = _rejects(["v.mp4", "--channel-handle", _bad])
+    check(f"a bad handle exits 2 ({len(_bad)} chars)", _code == 2)
+    check("the parser names the rule and never the value",
+          "--channel-handle" in _msg and "1 to 30" in _msg
+          and repr(_bad) not in _msg and "invalid" not in _msg, _msg[-120:])
+_code, _ = _rejects(["v.mp4", "--finish", "other"])
+check("an unknown --finish exits 2", _code == 2)
+
+# ---- preflight ----------------------------------------------------------------
+_tmp = Path(tempfile.mkdtemp(prefix="qatf-clifin-"))
+_root = (_tmp / "root").resolve()
+_root.mkdir()
+_elsewhere = (_tmp / "elsewhere").resolve()
+_elsewhere.mkdir()
+_vid = _tmp / "talk.mp4"
+_vid.write_bytes(b"x")
+_planfile = _tmp / "plan-in.json"
+_planfile.write_text("[]", encoding="utf-8")
+
+_saved = {
+    "get_settings": _cli_runner.get_settings,
+    "provider": _cli_runner.provider_from_settings,
+    "log": _cli_runner.log,
+    "probe_video": _cli_runner.probe_video,
+    "prime": pipeline.motion.prime_probe,
+    "mrender": pipeline.motion.render,
+    "spell": pipeline.enhance.spell,
+    "ask": pipeline.emphasis.ask,
+    "finish_all": pipeline.finish.finish_all,
+    "prepare": pipeline.finish.prepare_texts,
+    "render_all": pipeline.render_all,
+    "extract": pipeline.extract_audio,
+    "transcribe": pipeline.transcribe_cached,
+    "plan_clips": pipeline.plan_clips,
+    "download": pipeline.fetch.download,
+    "ytdlp": pipeline.fetch.ytdlp_module,
+}
+_logged: list[str] = []
+_probes: list[object] = []
+_state = {"ready": True, "settings": None}
+
+
+def _fake_prime(url):
+    _probes.append(url)
+    return _state["ready"]
+
+
+def _settings(root=_root, url="http://motion:3001"):
+    return Settings(motion_url=url, motion_root=root)
+
+
+_cli_runner.get_settings = lambda: _state["settings"]
+_cli_runner.provider_from_settings = lambda: None
+_cli_runner.log = _logged.append
+pipeline.motion.prime_probe = _fake_prime
+_state["settings"] = _settings()
+
+
+def _pf(out, *extra):
+    _logged.clear()
+    _probes.clear()
+    return _cli_runner.preflight(_parse(
+        [str(_vid), "-o", str(out), "--plan", str(_planfile), *extra]))
+
+
+_inside = _root / "out"
+_r = _pf(_inside, "--finish", "template")
+check("preflight accepts -o inside QATF_MOTION_ROOT", _r is None, str(_r))
+_r = _pf(_root, "--finish", "template")
+check("-o equal to the root is inside it", _r is None, str(_r))
+_r = _pf(_elsewhere / "out", "--finish", "template")
+check("preflight refuses -o outside the root, naming the setting",
+      isinstance(_r, str) and "QATF_MOTION_ROOT" in _r)
+check("the refusal quotes neither path",
+      _r is not None and str(_elsewhere) not in _r and str(_root) not in _r)
+_r = _pf(_root / ".." / "elsewhere" / "out", "--finish", "template")
+check("a .. that climbs out of the root is refused", isinstance(_r, str)
+      and "QATF_MOTION_ROOT" in _r)
+_r = _pf(_root.parent / (_root.name + "-sibling"), "--finish", "template")
+check("a sibling that merely shares the root's name prefix is refused",
+      isinstance(_r, str))
+try:
+    (_root / "link").symlink_to(_elsewhere, target_is_directory=True)
+    _link = True
+except OSError:
+    _link = False                                    # no symlink right on this host
+if _link:
+    _r = _pf(_root / "link" / "out", "--finish", "template")
+    check("a symlink inside the root that points out is refused",
+          isinstance(_r, str) and "QATF_MOTION_ROOT" in _r)
+_state["settings"] = _settings(root=None)
+_r = _pf(_inside, "--finish", "template")
+check("an unset QATF_MOTION_ROOT is refused, naming it",
+      isinstance(_r, str) and "QATF_MOTION_ROOT" in _r)
+_state["settings"] = _settings()
+_r = _pf(_elsewhere / "out")
+check("captions-only never looks at the root", _r is None and not _probes)
+
+_state["ready"] = False
+_r = _pf(_inside, "--finish", "template")
+_warn = [m for m in _logged if "motion" in m.lower()]
+check("an unreachable service is a warning, not a refusal", _r is None
+      and len(_warn) == 1 and "WARNING" in _warn[0], str(_logged))
+check("the route was decided with ONE live probe", len(_probes) == 1)
+_state["settings"] = _settings(url=None)
+_r = _pf(_inside, "--finish", "template")
+check("no QATF_MOTION_URL is the same warning", _r is None and any(
+    "motion" in m.lower() and "WARNING" in m for m in _logged))
+_state["settings"] = _settings()
+_state["ready"] = True
+
+# ---- the run -------------------------------------------------------------------
+_WORDS = ["الأول", "ثاني", "ثالث", "رابع", "خامس", "سادس", "سابع", "ثامن"]
+
+
+def _words():
+    return [Word(t, i * 1.0, i * 1.0 + 0.9) for i, t in enumerate(_WORDS)]
+
+
+_calls: dict[str, list] = {k: [] for k in
+                           ("spell", "ask", "mrender", "render_all", "finish_all",
+                            "prepare", "download")}
+_spell_result = {"kept": [], "refused": []}
+_ask_result = {"picks": None}
+
+
+def _fake_spell(words, settings=None):
+    _calls["spell"].append([w.text for w in words])
+    return (list(_spell_result["kept"]),
+            list(_spell_result["refused"]))
+
+
+def _fake_ask(clips, words, settings=None):
+    _calls["ask"].append(list(clips))
+    return [_emph.Pick(phrases=["كبير"], title_accent=None) for _ in clips]
+
+
+def _fake_prepare(baseline, clips, **kw):
+    _calls["prepare"].append(([w.text for w in baseline], [c.start for c in clips]))
+    return _saved["prepare"](baseline, clips, **kw)
+
+
+def _fake_render_all(video, clips, words, out_dir, work, **kw):
+    _calls["render_all"].append(dict(kw, _words=[w.text for w in words]))
+    return []
+
+
+def _fake_finish_all(video, clips, words, out_dir, work, **kw):
+    _calls["finish_all"].append(dict(kw, _words=[w.text for w in words],
+                                     _clips=list(clips)))
+    return pipeline.finish.FinishReport(outputs=[], fell_back=[], note=_note["v"])
+
+
+_note = {"v": ""}
+
+
+def _fake_download(url, dest, **kw):
+    _calls["download"].append(url)
+    return pipeline.fetch.Fetched(video=_vid, captions=None, title="T" * 400,
+                                  duration=9.0)
+
+
+_cli_runner.probe_video = lambda p: {"width": 1920, "height": 1080}
+pipeline.enhance.spell = _fake_spell
+pipeline.emphasis.ask = _fake_ask
+pipeline.motion.render = lambda *a, **k: _calls["mrender"].append(1)
+pipeline.finish.prepare_texts = _fake_prepare
+pipeline.finish.finish_all = _fake_finish_all
+pipeline.render_all = _fake_render_all
+pipeline.extract_audio = lambda video, wav, denoise=False: wav
+pipeline.transcribe_cached = lambda *a, **k: (Transcript(words=_words(), language="ar"),
+                                              False)
+pipeline.plan_clips = lambda words, n, lo, hi, **k: [
+    Clip(0.0, 5.0, "عنوان", score=0.9), Clip(2.0, 7.0, "اخر", score=0.8)]
+pipeline.fetch.download = _fake_download
+pipeline.fetch.ytdlp_module = lambda: None
+
+
+def _go(argv, *, out=None, pre=None):
+    """One CLI run into a fresh directory inside the root. Returns (code, out)."""
+    out = out or (_root / f"run{len(_logged)}-{_time_ns()}")
+    for v in _calls.values():
+        v.clear()
+    _logged.clear()
+    _probes.clear()
+    if pre:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / ".work").mkdir(exist_ok=True)
+        pre(out)
+    code = _cli_runner.run(_parse([str(_vid), "-o", str(out), *argv]))
+    return code, out
+
+
+def _time_ns():
+    return _time.perf_counter_ns()
+
+
+# captions-only: today's run, untouched by any of this
+_code, _o = _go(["--resolution", "1080p"])
+_ro = _calls["render_all"][0] if _calls["render_all"] else {}
+check("a captions-only run calls render_all and nothing of Finished",
+      _code == 0 and len(_calls["render_all"]) == 1 and not _calls["finish_all"]
+      and not _calls["spell"] and not _calls["ask"] and not _calls["mrender"]
+      and not _calls["prepare"] and not _probes)
+check("render_all gets exactly the keywords it always did",
+      set(_ro) - {"_words"} == {
+          "mode", "font", "captions", "per_line", "caption_style", "crf", "width",
+          "height", "codec", "ten_bit", "preset", "tracks", "src", "on_clip"},
+      str(sorted(_ro)))
+_plain = json.loads((_o / "plan.json").read_text(encoding="utf-8"))
+check("a captions-only plan carries no emphasis (never asked)",
+      all(c["emphasis"] is None for c in _plain))
+_captions_kw = {k: v for k, v in _ro.items() if k not in ("on_clip", "_words")}
+
+# Finished
+_spell_result["kept"] = [types.SimpleNamespace(index=2, was="ثالث", text="ثالثة"),
+                         types.SimpleNamespace(index=3, was="رابع", text="رابعة")]
+_spell_result["refused"] = ["one"]
+_note["v"] = "clip 2 was rendered without the finished look: x"
+
+
+def _hand_edits(out):
+    # word 1 by hand, word 3 by hand too: the spelling fix on 3 must lose to it
+    (out / ".work" / edits.FILENAME).write_text(_json.dumps({"edits": [
+        {"index": 1, "was": "ثاني", "text": "ثاني!"},
+        {"index": 3, "was": "رابع", "text": "يدوي"}]}), encoding="utf-8")
+
+
+_code, _o = _go(["--finish", "template", "--channel-handle", "@me",
+                 "--resolution", "1080p"], pre=_hand_edits)
+_fa = _calls["finish_all"][0] if _calls["finish_all"] else {}
+_fo = _fa.get("opts")
+check("a Finished run calls finish_all once and not render_all",
+      _code == 0 and len(_calls["finish_all"]) == 1 and not _calls["render_all"])
+check("FinishOptions carries the run's choices",
+      _fo is not None and _fo.mode == "crop" and _fo.codec == "h265"
+      and _fo.crf == 20 and _fo.resolution == "1080p" and _fo.music is True
+      and _fo.handle == "@me" and _fo.ten_bit is False and _fo.captions is True
+      and _fo.timing_source == "asr" and _fo.source_title == "" and _fo.tracks is None)
+check("the real source size is probed even at 1080p",
+      _fo is not None and _fo.src == (1920, 1080))
+check("the fallback is the captions path's own keywords",
+      _fo is not None and {k: v for k, v in _fo.fallback.items() if k != "src"}
+      == {k: v for k, v in _captions_kw.items() if k != "src"}
+      and _fo.fallback["src"] == (1920, 1080))
+check("render hooks reach finish_all", callable(_fa.get("on_clip")))
+check("root and url come from the settings", _fa.get("root") == _root
+      and _fa.get("url") == "http://motion:3001")
+_pre, _starts = _calls["prepare"][0] if _calls["prepare"] else ([], [])
+check("the baseline handed to the text passes is the word list BEFORE edits",
+      _pre == _WORDS, str(_pre))
+check("the words that render have the hand edit applied",
+      _fa.get("_words", [])[1] == "ثاني!")
+check("a hand edit beats a spelling fix at the same word",
+      _fa.get("_words", [])[3] == "يدوي")
+check("a spelling fix at another word is applied",
+      _fa.get("_words", [])[2] == "ثالثة")
+check("spell saw the unedited words", _calls["spell"] == [_WORDS])
+check("one emphasis call for both clips", len(_calls["ask"]) == 1
+      and len(_calls["ask"][0]) == 2)
+check("the clips handed to the render carry the big lines",
+      [c.emphasis for c in _fa.get("_clips", [])] == [["كبير"], ["كبير"]])
+_pj = json.loads((_o / "plan.json").read_text(encoding="utf-8"))
+check("plan.json is written again with emphasis for hand editing",
+      [c["emphasis"] for c in _pj] == [["كبير"], ["كبير"]]
+      and all("title_accent" in c for c in _pj))
+_text = "\n".join(_logged)
+check("the log says what the spelling pass did",
+      "spelling: 1 fixed, 1 refused" in _text, _text[-400:])
+check("the log carries the report's note",
+      _note["v"] in _text)
+
+# a second run: re-import keeps the stored spelling fix, and the pass is once-only
+_scope_file = _o / ".work" / edits.FILENAME
+_bump = _scope_file.stat().st_mtime + 7
+os.utime(_scope_file, (_bump, _bump))
+for _v in _calls.values():
+    _v.clear()
+_code = _cli_runner.run(_parse([str(_vid), "-o", str(_o), "--finish", "template",
+                                "--plan", str(_o / "plan.json"),
+                                "--resolution", "1080p"]))
+_fa2 = _calls["finish_all"][0] if _calls["finish_all"] else {}
+check("spelling is asked once per output directory", not _calls["spell"])
+check("the --plan run keeps what plan.json holds: nothing is asked again",
+      not _calls["ask"])
+check("a re-imported word-edits.json keeps the stored spelling fix",
+      _fa2.get("_words", [])[2] == "ثالثة" and _fa2.get("_words", [])[3] == "يدوي")
+
+# --plan: null is asked, [] and text are kept
+_mixed = _tmp / "mixed.json"
+_mixed.write_text(_json.dumps([
+    {"start": 0.0, "end": 5.0, "title": "a", "emphasis": ["كلمة"]},
+    {"start": 1.0, "end": 6.0, "title": "b", "emphasis": []},
+    {"start": 2.0, "end": 7.0, "title": "c"}]), encoding="utf-8")
+_spell_result["kept"], _spell_result["refused"] = [], []
+_code, _o3 = _go(["--finish", "template", "--plan", str(_mixed)])
+_asked = _calls["ask"][0] if _calls["ask"] else []
+check("--plan asks only about the clip never asked", len(_asked) == 1
+      and _asked[0].title == "c")
+_cl = _calls["finish_all"][0]["_clips"] if _calls["finish_all"] else []
+check("a typed phrase and an empty list both survive the round trip",
+      [c.emphasis for c in _cl] == [["كلمة"], [], ["كبير"]])
+
+# --plan-only
+_code, _o4 = _go(["--finish", "template", "--plan-only"])
+_p4 = json.loads((_o4 / "plan.json").read_text(encoding="utf-8"))
+check("--plan-only writes the big lines into plan.json and renders nothing",
+      _code == 0 and [c["emphasis"] for c in _p4] == [["كبير"], ["كبير"]]
+      and not _calls["render_all"] and not _calls["finish_all"])
+
+# an unreachable service: the captions render, said once, with no wasted probe
+_state["ready"] = False
+_code, _o5 = _go(["--finish", "template"])
+check("an unreachable service renders captions-only with render_all",
+      _code == 0 and len(_calls["render_all"]) == 1 and not _calls["finish_all"])
+_w5 = [m for m in _logged if "motion" in m.lower() and "WARNING" in m]
+check("and says why, once", len(_w5) == 1, str(_logged))
+check("the route was probed once for the whole run", len(_probes) == 1)
+_state["ready"] = True
+
+# --no-captions keeps everything but the words
+_code, _o6 = _go(["--finish", "template", "--no-captions", "--no-music"])
+_o6o = _calls["finish_all"][0]["opts"] if _calls["finish_all"] else None
+check("--no-captions with --finish template drops only the captions",
+      _o6o is not None and _o6o.captions is False and _o6o.music is False
+      and _o6o.fallback["captions"] is False)
+
+# a URL: the end card's title is the fetched one, bounded
+_code = _cli_runner.run(_parse(["https://www.youtube.com/watch?v=abc123xyz00",
+                                "-o", str(_root / "url-run"), "--finish", "template",
+                                "--plan", str(_planfile.with_name("mixed.json"))]))
+_fo7 = _calls["finish_all"][-1]["opts"] if _calls["finish_all"] else None
+check("a URL job names the end card after the fetched title, bounded",
+      _fo7 is not None and _fo7.source_title == "T" * 300)
+
+# a refusal stops before anything runs
+_code, _ = _go(["--finish", "template"], out=_elsewhere / "o")
+check("a run outside the root exits 1 before any stage",
+      _code == 1 and not _calls["prepare"] and not _calls["render_all"])
+
+# restore every fake, so nothing after this section sees one
+_cli_runner.get_settings = _saved["get_settings"]
+_cli_runner.provider_from_settings = _saved["provider"]
+_cli_runner.log = _saved["log"]
+_cli_runner.probe_video = _saved["probe_video"]
+pipeline.motion.prime_probe = _saved["prime"]
+pipeline.motion.render = _saved["mrender"]
+pipeline.enhance.spell = _saved["spell"]
+pipeline.emphasis.ask = _saved["ask"]
+pipeline.finish.finish_all = _saved["finish_all"]
+pipeline.finish.prepare_texts = _saved["prepare"]
+pipeline.render_all = _saved["render_all"]
+pipeline.extract_audio = _saved["extract"]
+pipeline.transcribe_cached = _saved["transcribe"]
+pipeline.plan_clips = _saved["plan_clips"]
+pipeline.fetch.download = _saved["download"]
+pipeline.fetch.ytdlp_module = _saved["ytdlp"]
+
 raise SystemExit(report())

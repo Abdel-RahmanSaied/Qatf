@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 from ..core.constants import (
@@ -11,11 +12,27 @@ from ..core.constants import (
     DEFAULT_CAPTION_STYLE,
     DEFAULT_FONT,
     DEFAULT_TRACK_TIER,
+    FINISH_STYLES,
+    HANDLE_PATTERN,
     PILL_FONT,
     TRACK_TIERS,
 )
 from ..pipeline import DEVICES, REFRAME_MODES
 from ..pipeline.encode import CODECS, DEFAULT_CODEC, DEFAULT_PRESET, PRESETS
+
+
+def handle(value: str) -> str:
+    """`--channel-handle`: `@` plus 1 to 30 of `[A-Za-z0-9._-]`.
+
+    `fullmatch`, because the pattern ends in `$`, which also matches before a
+    trailing newline. `ArgumentTypeError` rather than `ValueError`: argparse
+    quotes the rejected value in its message for the second and not the first,
+    and the rule is what the caller needs, never the value."""
+    if not re.fullmatch(HANDLE_PATTERN, value):
+        raise argparse.ArgumentTypeError(
+            "must be @ followed by 1 to 30 letters, digits, dots, dashes or "
+            "underscores")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -124,7 +141,20 @@ def build_parser() -> argparse.ArgumentParser:
                          "marker = yellow highlighter box; youtube = the "
                          "earlier pill, no stroke. All four need "
                          "qatf[captions]. pop = one line at a time")
-    ap.add_argument("--no-captions", action="store_true")
+    ap.add_argument("--no-captions", action="store_true",
+                    help="no word-by-word captions. With --finish template the "
+                         "title, big lines and end card stay.")
+    ap.add_argument("--finish", choices=list(FINISH_STYLES), default="captions",
+                    help="captions (default) burns the captions in. template makes "
+                         "each clip ready to post: an opening title, motion, big "
+                         "lines, music and an end card, through the motion service. "
+                         "Needs QATF_MOTION_URL and QATF_MOTION_ROOT, and -o "
+                         "inside that root; an unreachable service falls back to "
+                         "captions, with a warning.")
+    ap.add_argument("--channel-handle", type=handle, default=None, metavar="@HANDLE",
+                    help="shown on the end card of a Finished clip")
+    ap.add_argument("--no-music", dest="music", action="store_false",
+                    help="leave the music bed out of a Finished clip")
     ap.add_argument("--plan-only", action="store_true",
                     help="transcribe + select, write plan.json, skip rendering")
     ap.add_argument("--plan", type=Path, default=None,

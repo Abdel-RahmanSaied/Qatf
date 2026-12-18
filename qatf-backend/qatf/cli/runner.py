@@ -7,6 +7,7 @@ No pipeline logic. If you find yourself computing a timestamp here it belongs in
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 
@@ -71,6 +72,8 @@ def preflight(args: argparse.Namespace) -> str | None:
             pipeline.detect.probe_detector(args.track_tier)
         except QatfError as exc:
             return str(exc)
+    if args.finish == "template" and (problem := _finish_preflight(args)):
+        return problem
     if not args.no_captions and (note := pipeline.font_warning(
             pipeline.font_for(args.caption_style, args.font))):
         # Logged here rather than returned, because this function's return value
@@ -90,6 +93,50 @@ def preflight(args: argparse.Namespace) -> str | None:
                                                                  args.font)[1]):
         log(f"      WARNING {note}")
     return None
+
+
+def _finish_preflight(args: argparse.Namespace) -> str | None:
+    """The checks a Finished run (`--finish template`) makes before any stage.
+
+    A refusal when the run could never work: the motion service reads and writes
+    files under `QATF_MOTION_ROOT` and nowhere else, so an `-o` outside it would
+    fail at every clip, after the transcription. Resolved FIRST and compared
+    SECOND, so a symlink or a `..` cannot get past it. The message names the
+    setting and never a path.
+
+    An unreachable service is a WARNING and the run goes on as captions-only —
+    the `font_warning` policy: there is a correct, verified alternative. Probed
+    live, once, here, and the answer is kept on `args.finish_fallback` for `run`
+    to use, so the route is decided in one place and the warning is said once."""
+    settings = get_settings()
+    root = settings.motion_root
+    if root is None:
+        return ("--finish template needs QATF_MOTION_ROOT: the folder the motion "
+                "service reads and writes")
+    out = args.out.resolve()
+    if out != root and root not in out.parents:
+        return ("--finish template needs -o inside QATF_MOTION_ROOT: the motion "
+                "service cannot read or write anywhere else")
+    args.finish_fallback = ""
+    if not settings.motion_url:
+        args.finish_fallback = "QATF_MOTION_URL is not set"
+    elif not pipeline.motion.prime_probe(settings.motion_url):
+        args.finish_fallback = "the motion service is not ready"
+    if args.finish_fallback:
+        log(f"      WARNING {args.finish_fallback}, so the clips will be rendered "
+            f"without the finished look")
+    return None
+
+
+#: longest source title sent to the end card. Mirrors `jobs.worker`, which the CLI
+#: may not import.
+SOURCE_TITLE_MAX = 300
+
+
+def report_spelling(done: dict) -> None:
+    """Print the spelling pass's outcome: counts and, when it failed, why."""
+    log(f"      spelling: {done['fixed']} fixed, {done['refused']} refused"
+        + (f" — {done['note']}" if done.get("note") else ""))
 
 
 def run(args: argparse.Namespace) -> int:
@@ -186,13 +233,20 @@ def run(args: argparse.Namespace) -> int:
     for note in pipeline.health.warnings(words):
         log(f"      NOTE {note}")
 
+    template = args.finish == "template"
+    # The text the two Finished passes read: after fixups and repair, BEFORE any
+    # correction. `edits.apply` writes into the words it is given, so this is its
+    # own copy, and so is every list `reload_words` hands out.
+    baseline = copy.deepcopy(words) if template else None
+    scope = str(args.out.resolve())
+
     # per-word corrections, if someone has written any. Picked up from the work
     # directory with no flag: word-edits.json is the interface — UNLIKE the
     # transcript cache's words-*.json, which is imported once and then
     # ignored, this file is re-imported whenever its mtime moves, so editing
     # it again after a first run still takes effect (see edits.load/save).
     # Fixups first, so a correction wins on the word it names.
-    corrections = pipeline.edits.load(work, str(args.out.resolve()))
+    corrections = pipeline.edits.load(work, scope)
     if corrections:
         words, applied, stale = pipeline.edits.apply(words, corrections)
         log(f"      applied {applied} word corrections" +
@@ -221,8 +275,28 @@ def run(args: argparse.Namespace) -> int:
             timing_source=transcript.timing_source)
         log("[4/5] snapped cuts to word boundaries")
 
-    plan_path.write_text(json.dumps(clips_to_dicts(clips), indent=2, ensure_ascii=False),
-                         encoding="utf-8")
+    def write_plan() -> None:
+        plan_path.write_text(
+            json.dumps(clips_to_dicts(clips), indent=2, ensure_ascii=False),
+            encoding="utf-8")
+
+    write_plan()
+    if template and clips:
+        # After the plan is written and BEFORE --plan-only returns: the big lines
+        # are text, so a plan held for review shows them and a hand edit of
+        # plan.json is possible. `emphasis` None means never asked, [] none on
+        # purpose, and what a person typed is kept.
+        log("[4/5] checking the spelling and choosing the big lines")
+        settings = get_settings()
+        texts = pipeline.finish.prepare_texts(
+            baseline, clips, work=work, scope=scope, settings=settings,
+            reload_words=lambda: pipeline.edits.apply(
+                copy.deepcopy(baseline), pipeline.edits.load(work, scope))[0],
+            on_spelling=report_spelling)
+        words, clips = texts.words, texts.clips
+        for note in texts.notes:
+            log(f"      NOTE {note}")
+        write_plan()
     for c in clips:
         # The flag rides along with the listing rather than in a separate block,
         # because the operator is reading this line to decide about this clip.
@@ -239,9 +313,15 @@ def run(args: argparse.Namespace) -> int:
         log("stage 3 returned no clips")
         return 1
 
+    # Decided once, in `preflight`. A run that never went through it (a test
+    # calling `run` directly cannot, `run` always does) has no fallback attribute.
+    finishing = template and not getattr(args, "finish_fallback", "")
+
     size = pipeline.encode.parse_resolution(args.resolution)
     src_dims = None
-    if size is None or args.reframe == "track":
+    # The template needs the real source size whatever the output size is: the
+    # face and the crop are measured against the source frame.
+    if size is None or args.reframe == "track" or finishing:
         src = probe_video(video)
         src_dims = (int(src["width"]), int(src["height"]))
     if size is None:
@@ -264,15 +344,35 @@ def run(args: argparse.Namespace) -> int:
 
     log(f"[5/5] rendering {len(clips)} clips at {size[0]}x{size[1]} "
         f"{args.codec} -preset {args.preset}"
-        f"{' 10-bit' if args.ten_bit else ''}")
-    pipeline.render_all(
-        video, clips, words, args.out, work,
+        f"{' 10-bit' if args.ten_bit else ''}"
+        f"{' (finished look)' if finishing else ''}")
+    # One dict for both routes: a clip that falls back from the template must be
+    # the clip the captions path would have made.
+    render_opts = dict(
         mode=args.reframe, font=args.font, captions=not args.no_captions,
         per_line=args.per_line, caption_style=args.caption_style, crf=args.crf,
         width=size[0], height=size[1], codec=args.codec, ten_bit=args.ten_bit,
         preset=args.preset, tracks=tracks, src=src_dims,
-        on_clip=lambda i, total, clip, path: log(f"      -> {path}"),
     )
+    hooks = dict(on_clip=lambda i, total, clip, path: log(f"      -> {path}"))
+    if finishing:
+        settings = get_settings()
+        report = pipeline.finish.finish_all(
+            video, clips, words, args.out, work,
+            root=settings.motion_root, url=settings.motion_url,
+            opts=pipeline.finish.FinishOptions(
+                mode=args.reframe, codec=args.codec, preset=args.preset,
+                crf=args.crf, resolution=args.resolution, music=args.music,
+                source_title=fetched.title[:SOURCE_TITLE_MAX] if fetched else "",
+                handle=args.channel_handle, timing_source=transcript.timing_source,
+                tracks=tracks, src=src_dims, ten_bit=args.ten_bit,
+                captions=not args.no_captions, fallback=render_opts),
+            **hooks)
+        if report.note:
+            log(f"      WARNING {report.note}")
+    else:
+        pipeline.render_all(video, clips, words, args.out, work,
+                            **render_opts, **hooks)
 
     log(f"\ndone. {len(clips)} clips in {args.out}")
     return 0
