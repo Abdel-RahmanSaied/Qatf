@@ -124,6 +124,13 @@ class Clip:
     hook: str = ""
     why: str = ""
     score: float = 0.0
+    #: Phrases the finished template shows as a big line. None means "never
+    #: asked"; [] means "asked, and there was nothing worth a line" — the two
+    #: must not be conflated, or a clip the model declined to emphasise is asked
+    #: again on every render. Text only: it never moves a cut.
+    emphasis: list[str] | None = None
+    #: the word or phrase of `title` the template draws in the accent colour
+    title_accent: str | None = None
 
     @property
     def duration(self) -> float:
@@ -132,6 +139,11 @@ class Clip:
 
 def clips_to_dicts(clips: Iterable[Clip]) -> list[dict]:
     return [asdict(c) for c in clips]
+
+
+def _emphasis_from(raw) -> list[str] | None:
+    """None stays None and [] stays [] — see `Clip.emphasis`."""
+    return None if raw is None else [str(p) for p in raw]
 
 
 def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
@@ -144,6 +156,9 @@ def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
             hook=str(item.get("hook", "")),
             why=str(item.get("why", "")),
             score=float(item.get("score", 0.0)),
+            emphasis=_emphasis_from(item.get("emphasis")),
+            title_accent=(None if item.get("title_accent") is None
+                          else str(item["title_accent"])),
         )
         for item in data
     ]

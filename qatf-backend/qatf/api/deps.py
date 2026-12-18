@@ -21,6 +21,7 @@ from .schemas import (
     JobOptions,
     JobResponse,
     RenderProgressModel,
+    SpellingReport,
 )
 
 
@@ -134,4 +135,8 @@ def to_response(store: JobStore, job: Job) -> JobResponse:
                         if job.fetch_progress else None),
         render_progress=(RenderProgressModel(**job.render_progress)
                          if job.render_progress else None),
+        finish_used=job.finish_used,
+        finish_note=job.finish_note,
+        spelling=SpellingReport(**job.spelling) if job.spelling else None,
+        source_title=job.source_title,
     )

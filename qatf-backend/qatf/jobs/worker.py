@@ -173,6 +173,10 @@ def render_reporter(
     return report
 
 
+#: longest `source_title` kept on the record
+SOURCE_TITLE_MAX = 300
+
+
 def fetch_source(store: JobStore, job_id: str, job) -> object | None:
     """Stage 0. Returns what was fetched, or None for a job that needs no fetch.
 
@@ -193,7 +197,9 @@ def fetch_source(store: JobStore, job_id: str, job) -> object | None:
         want_captions=want_captions,
         on_progress=fetch_reporter(store, job_id),
     )
-    store.update(job_id, video=str(fetched.video))
+    # Metadata only. Bounded, and never used to build a path (see `Fetched.title`).
+    store.update(job_id, video=str(fetched.video),
+                 source_title=fetched.title[:SOURCE_TITLE_MAX])
     log(f"stage 0: fetched {fetched.title!r} ({fetched.duration}s)")
     return fetched
 

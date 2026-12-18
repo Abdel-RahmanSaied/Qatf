@@ -112,6 +112,18 @@ class Job:
     #: Kept after the render ends, like `fetch_progress`; a client shows it only
     #: while the job is `rendering`.
     render_progress: dict | None = None
+    #: finish look actually produced, which is not always the one requested.
+    #: Empty on records written before this field existed, and on a job that has
+    #: not rendered.
+    finish_used: str = ""
+    #: why the finish fell back, when it did. Empty otherwise.
+    finish_note: str = ""
+    #: what the automatic spelling pass did, as `{"fixed", "refused", "note"}` —
+    #: or None when it never ran, which is not the same as "fixed nothing".
+    spelling: dict | None = None
+    #: the title YouTube gave the video. Display metadata and untrusted text:
+    #: never a path, never a filename.
+    source_title: str = ""
     created_at: str = field(default_factory=now)
     updated_at: str = field(default_factory=now)
 

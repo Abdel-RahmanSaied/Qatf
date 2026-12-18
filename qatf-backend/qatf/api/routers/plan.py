@@ -301,7 +301,8 @@ def render_job(job_id: str,
                    description="optional full replacement of the job's options. "
                                "Only the stage-5 fields take effect here "
                                "(reframe, codec, preset, resolution, ten_bit, "
-                               "crf, font, captions, per_line) — the transcript "
+                               "crf, font, captions, per_line, finish, template, "
+                               "channel_handle, music) — the transcript "
                                "and the plan already exist.",
                ),
                store: JobStore = Depends(get_store)) -> JobResponse:

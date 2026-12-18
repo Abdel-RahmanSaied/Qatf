@@ -390,6 +390,14 @@ CAPTION_LOOKS: dict[str, CaptionLook] = {
         hi_pad_x=PILL_PAD_X, hi_pad_y=PILL_PAD_Y),
 }
 
+# --- Finished clips: options -------------------------------------------------
+#: `captions` is the product as it was; `template` is the finished look.
+FINISH_STYLES = ("captions", "template")
+FINISH_TEMPLATES = ("saffron",)
+#: an at-sign and a platform-sized handle. Anchored: it reaches a rendered
+#: frame as text, so it must not be able to carry anything but a handle.
+HANDLE_PATTERN = r"^@[A-Za-z0-9._-]{1,30}$"
+
 # --- Finished clips: emphasis (stage 2g) -------------------------------------
 #: Most "big lines" a clip shows, and the word count a phrase must have.
 EMPHASIS_MAX_PHRASES = 2

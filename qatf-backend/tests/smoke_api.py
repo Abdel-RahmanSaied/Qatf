@@ -1038,6 +1038,9 @@ with TestClient(create_app(settings=SETTINGS)) as client:
     check("a caption job reports no transcription device",
           client.get(f"/jobs/{job_id}").json()["device"] is None)
 
+    check("a url job records the source title",
+          client.get(f"/jobs/{job_id}").json()["source_title"] == "a title",
+          json.dumps(client.get(f"/jobs/{job_id}").json().get("source_title")))
     _fetched = client.get(f"/jobs/{job_id}").json()["fetch_progress"]
     check("a url job records stage 0 progress on the record",
           _fetched is not None, json.dumps(_fetched))
@@ -1234,5 +1237,124 @@ with TestClient(create_app(settings=SETTINGS)) as sclient:
               sclient.get(f"/jobs/{_sjid}/transcript").json() == _before)
     finally:
         _enh.suggest = _real_suggest
+
+
+section("finished clips — options and record")
+with TestClient(create_app(settings=SETTINGS)) as fclient:
+    # -- channel_handle: refused at the boundary, never echoed -------------
+    for bad in ("no-at", "@" + "a" * 31, "@x y"):
+        r = fclient.post("/jobs", json={"path": "talk.mp4", "channel_handle": bad,
+                                        "auto_render": False})
+        check("a bad channel_handle is 422", r.status_code == 422,
+              f"{r.status_code} {r.text[:120]}")
+        check("and the body does not contain the submitted handle",
+              bad not in r.text, r.text[:200])
+    for bad in ("tmpl", 1):
+        r = fclient.post("/jobs", json={"path": "talk.mp4", "template": bad})
+        check("an unknown template is 422 without echoing it",
+              r.status_code == 422 and "tmpl" not in r.text, r.text[:160])
+    r = fclient.post("/jobs", json={"path": "talk.mp4", "finish": "fancy"})
+    check("an unknown finish is 422 without echoing it",
+          r.status_code == 422 and "fancy" not in r.text, r.text[:160])
+
+    # -- defaults and the round trip ---------------------------------------
+    r = fclient.post("/jobs", json={"path": "talk.mp4", "clips": 2, "language": "ar",
+                                    "auto_render": False})
+    fid = r.json()["id"]
+    o = r.json()["options"]
+    check("captions-only stays the default",
+          o["finish"] == "captions" and o["template"] == "saffron"
+          and o["music"] is True and o["channel_handle"] is None, str(o))
+    wait(fclient, fid, {"planned", "failed"})
+    rec = fclient.get(f"/jobs/{fid}").json()
+    check("a finish-less job reports an empty finish record",
+          rec["finish_used"] == "" and rec["finish_note"] == ""
+          and rec["spelling"] is None and rec["source_title"] == "", str(rec)[:200])
+
+    r = fclient.post("/jobs", json={"path": "talk.mp4", "clips": 2, "language": "ar",
+                                    "auto_render": False, "finish": "template",
+                                    "channel_handle": "@qatf.team", "music": False})
+    tid = r.json()["id"]
+    check("finish=template is accepted", r.status_code == 202, r.text[:160])
+    got = fclient.get(f"/jobs/{tid}").json()["options"]
+    check("finish, handle and music round-trip through GET /jobs/{id}",
+          got["finish"] == "template" and got["channel_handle"] == "@qatf.team"
+          and got["music"] is False, str(got))
+    wait(fclient, tid, {"planned", "failed"})
+
+    # -- emphasis on the plan: null stays null, [] stays [] ----------------
+    plan = fclient.get(f"/jobs/{fid}/plan").json()
+    check("a fresh plan says emphasis was never asked (null)",
+          all(c["emphasis"] is None and c["title_accent"] is None for c in plan),
+          str(plan[:1]))
+    base = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+        {"start": plan[0]["start"], "end": plan[0]["end"], "title": "t"}]}).json()
+    check("PUT /plan without emphasis keeps it null",
+          base[0]["emphasis"] is None and base[0]["title_accent"] is None, str(base))
+    both = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+        {"start": plan[0]["start"], "end": plan[0]["end"], "title": "t",
+         "emphasis": ["a b"], "title_accent": "x"}]}).json()
+    check("emphasis and title_accent are stored",
+          both[0]["emphasis"] == ["a b"] and both[0]["title_accent"] == "x", str(both))
+    check("and the cut points equal the same request without them",
+          (both[0]["start"], both[0]["end"]) == (base[0]["start"], base[0]["end"]),
+          f"{both[0]['start']},{both[0]['end']} vs {base[0]['start']},{base[0]['end']}")
+    check("GET /plan returns what was stored",
+          fclient.get(f"/jobs/{fid}/plan").json()[0]["emphasis"] == ["a b"])
+    empty = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+        {"start": plan[0]["start"], "end": plan[0]["end"], "emphasis": []}]}).json()
+    check("an empty list stays [] (asked, nothing found), not null",
+          empty[0]["emphasis"] == [], str(empty[0]["emphasis"]))
+    check("and survives GET /plan",
+          fclient.get(f"/jobs/{fid}/plan").json()[0]["emphasis"] == [])
+    again = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+        {"start": plan[0]["start"], "end": plan[0]["end"]}]}).json()
+    check("null survives a second round trip as null",
+          again[0]["emphasis"] is None)
+
+    secret = "SECRETVALUE" + "z" * 130
+    for label, extra in [("three phrases", {"emphasis": ["a", "b", "c"]}),
+                         ("an overlong phrase", {"emphasis": [secret]}),
+                         ("an empty phrase", {"emphasis": ["   "]}),
+                         ("an overlong accent", {"title_accent": secret * 3})]:
+        r = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+            {"start": plan[0]["start"], "end": plan[0]["end"], **extra}]})
+        check(f"{label} is refused 422", r.status_code == 422,
+              f"{r.status_code} {r.text[:120]}")
+        check(f"and the refusal for {label} does not echo it",
+              "SECRETVALUE" not in r.text and "a, b" not in r.text, r.text[:200])
+
+    # -- snap keeps the new fields -----------------------------------------
+    import dataclasses as _dc
+    _ws = fclient.get(f"/jobs/{fid}/transcript").json()["words"]
+    _words = [Word(text=w["text"], start=w["start"], end=w["end"]) for w in _ws]
+    _clip = Clip(start=_words[2].start + 0.01, end=_words[9].end, title="t",
+                 emphasis=["a b"], title_accent="x")
+    _snapped = pipeline.snap(_clip, _words)
+    check("snap returns a new clip that keeps emphasis and title_accent",
+          _snapped is not _clip and _snapped.emphasis == ["a b"]
+          and _snapped.title_accent == "x", str(_snapped))
+    check("a Clip has both fields defaulting to None",
+          {f.name: f.default for f in _dc.fields(Clip)}["emphasis"] is None
+          and Clip(start=0, end=1, title="t").title_accent is None)
+
+    # -- motion service: environment only ----------------------------------
+    s = fclient.get("/settings")
+    check("GET /settings carries no motion key",
+          "motion" not in s.text.lower(), s.text[:200])
+    check("motion_url and motion_root are not editable",
+          not ({"motion_url", "motion_root"} & set(EDITABLE)))
+    r = fclient.put("/settings", json={"motion_url": "http://127.0.0.1:3100"})
+    check("PUT /settings refuses motion_url", r.status_code == 422, str(r.status_code))
+    check("and does not echo it", "3100" not in r.text, r.text[:160])
+    _env = Settings.from_env({"QATF_MOTION_URL": "http://127.0.0.1:3100",
+                              "QATF_MOTION_ROOT": "motion-root"})
+    check("QATF_MOTION_URL is read from the environment",
+          _env.motion_url == "http://127.0.0.1:3100", str(_env.motion_url))
+    check("QATF_MOTION_ROOT is resolved to an absolute Path",
+          isinstance(_env.motion_root, Path) and _env.motion_root.is_absolute(),
+          str(_env.motion_root))
+    _none = Settings.from_env({})
+    check("both are None when unset", _none.motion_url is None and _none.motion_root is None)
 
 raise SystemExit(report())

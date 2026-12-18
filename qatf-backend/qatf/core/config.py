@@ -81,6 +81,13 @@ class Settings:
     llm_max_tokens: int = 16000
     llm_timeout: float = 600.0
 
+    # -- finished clips. ENVIRONMENT ONLY: neither is in `EDITABLE`. -------
+    #: base URL of the motion render service. It receives caller text, so it is
+    #: an outbound destination and must not be settable from the wire.
+    motion_url: str | None = None
+    #: directory the motion service may read media from, resolved
+    motion_root: Path | None = None
+
     # There is deliberately no `model` property here. Resolving "which model
     # will actually be called" needs the preset table, and `core` may not
     # import `llm` — the arrows run `... -> llm -> core`. That property used
@@ -107,6 +114,9 @@ class Settings:
             llm_thinking=_bool(env, "QATF_LLM_THINKING", True),
             llm_max_tokens=_int(env, "QATF_LLM_MAX_TOKENS", 16000),
             llm_timeout=float(_int(env, "QATF_LLM_TIMEOUT", 600)),
+            motion_url=env.get("QATF_MOTION_URL") or None,
+            motion_root=(Path(env["QATF_MOTION_ROOT"]).resolve()
+                         if env.get("QATF_MOTION_ROOT") else None),
             host=env.get("QATF_HOST", "127.0.0.1"),
             port=_int(env, "QATF_PORT", 8000),
             reload=bool(env.get("QATF_RELOAD")),

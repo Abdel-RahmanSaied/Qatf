@@ -18,13 +18,15 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..core.constants import (
     CAPTION_MAX_WORDS,
     DEFAULT_CAPTION_STYLE,
     DEFAULT_FONT,
     DEFAULT_TRACK_TIER,
+    EMPHASIS_MAX_PHRASES,
+    HANDLE_PATTERN,
     LANGUAGE_TAG_PATTERN,
     PILL_FONT,
 )
@@ -48,7 +50,7 @@ __all__ = [
     "JobState", "RUNNING_STATES", "RUNNING_STATE_VALUES", "MAX_SECONDS",
     "JobOptions", "JobCreate", "JobFromUrl", "ClipModel", "PlanUpdate", "WordModel",
     "TranscriptResponse", "TranscriptUpdate",
-    "ClipOutput", "JobResponse", "JobList",
+    "ClipOutput", "JobResponse", "JobList", "SpellingReport",
     "ProviderInfo", "Health", "ErrorResponse",
 ]
 
@@ -140,6 +142,27 @@ class JobOptions(BaseModel):
     ten_bit: bool = Field(
         False, description="10-bit output; requires a 10-bit source.")
     crf: int = Field(20, ge=0, le=51, description="quality, lower is better")
+    finish: Literal["captions", "template"] = Field(
+        "captions",
+        description="`captions` burns the caption style in and nothing else — "
+                    "the product as it always was. `template` renders the "
+                    "finished look (title card, big lines, handle) and needs "
+                    "the motion service; when it is unavailable the job falls "
+                    "back to captions and says so in `finish_note`.",
+    )
+    template: Literal["saffron"] = Field(
+        "saffron", description="which finished template, when `finish` is "
+                               "`template`. Ignored otherwise.")
+    channel_handle: str | None = Field(
+        None, pattern=HANDLE_PATTERN, max_length=31,
+        description="the channel's handle as shown on the clip, an at-sign "
+                    "then up to 30 letters, digits, dots, dashes or "
+                    "underscores. Ignored unless `finish` is `template`.",
+        examples=["@qatf.team"],
+    )
+    music: bool = Field(
+        True, description="mix the template's music bed under the speech. "
+                          "Ignored unless `finish` is `template`.")
     whisper: str = Field(
         "large-v3",
         description="faster-whisper model size, from the published set. 'small' "
@@ -445,6 +468,29 @@ class ClipModel(BaseModel):
                     "judge, not a refusal. Server-computed and read-only; a "
                     "value sent to PUT /plan is ignored and recalculated.")
 
+    emphasis: list[str] | None = Field(
+        None, max_length=EMPHASIS_MAX_PHRASES,
+        description="up to two short phrases the finished template shows as a "
+                    "big line. `null` means emphasis was never asked for this "
+                    "clip; `[]` means it was asked and nothing was worth a "
+                    "line. The two are kept apart on purpose. Text only: it "
+                    "never moves a cut.")
+    title_accent: str | None = Field(
+        None, max_length=300,
+        description="the part of `title` the finished template draws in the "
+                    "accent colour.")
+
+    @field_validator("emphasis")
+    @classmethod
+    def _phrases(cls, value: list[str] | None) -> list[str] | None:
+        # No message quotes a phrase back: it is caller text.
+        if value is None:
+            return None
+        cleaned = [p.strip() for p in value]
+        if any(not 1 <= len(p) <= 120 for p in cleaned):
+            raise ValueError("each emphasis phrase must be 1 to 120 characters")
+        return cleaned
+
     @model_validator(mode="after")
     def _ordered(self) -> ClipModel:
         if self.end <= self.start:
@@ -651,6 +697,18 @@ class FetchProgressModel(BaseModel):
                          "than smoothing the reset into a fake percentage.")
 
 
+class SpellingReport(BaseModel):
+    """What the automatic spelling pass did to a job's transcript."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "examples": [{"fixed": 4, "refused": 1, "note": ""}],
+    })
+
+    fixed: int = Field(0, ge=0, description="corrections applied")
+    refused: int = Field(0, ge=0, description="proposals the guard refused")
+    note: str = Field("", description="why the pass did less than asked, if so")
+
+
 class JobResponse(BaseModel):
     """The whole job. This is what you poll.
 
@@ -727,6 +785,20 @@ class JobResponse(BaseModel):
                     "during state=rendering. Kept after the render ends, so "
                     "show it only while the job is rendering. Null on a job "
                     "that never rendered.")
+    finish_used: str = Field(
+        "", description="the finish look ACTUALLY rendered, which is not "
+                        "always options.finish: a template job falls back to "
+                        "`captions` when the motion service is unavailable. "
+                        "Empty before a render and on older records.")
+    finish_note: str = Field(
+        "", description="why the finish fell back, when it did.")
+    spelling: SpellingReport | None = Field(
+        None, description="what the automatic spelling pass did. Null when it "
+                          "never ran, which is not the same as fixing nothing.")
+    source_title: str = Field(
+        "", description="the title YouTube gave the video, for display only. "
+                        "Empty on any other source. Untrusted text: show it, "
+                        "never build a path from it.")
 
 
 class JobList(BaseModel):
