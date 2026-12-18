@@ -144,14 +144,14 @@ check("the stroke stays in the 3-4px range short-form editors settle on",
 
 section("ass generation")
 clip = Clip(0.0, 6.0, "t")
-path = captions.build_ass(clip, words(12), Path("_tmp_check.ass"), font="Arial")
+path = captions.build_ass(clip, words(12), Path("_tmp_check.ass"), font="Arial", style="pop")
 body = path.read_text(encoding="utf-8")
 check("WrapStyle is 0", "WrapStyle: 0" in body)
 check("play res is 9:16", f"PlayResX: {TARGET_W}" in body and f"PlayResY: {TARGET_H}" in body)
 check("highlight colour is BGR yellow", r"{\c&H00E0FF&}" in body)
 check("font substituted", "Pop,Arial," in body)
 braced = captions.build_ass(Clip(0.0, 2.0, "t"), [Word("{tag}", 0.0, 0.5)],
-                            Path("_tmp_check2.ass"))
+                            Path("_tmp_check2.ass"), style="pop")
 events = braced.read_text(encoding="utf-8").split("[Events]")[1]
 check("braces escaped to parens", "{tag}" not in events and "(tag)" in events)
 check("cue never zero-length",
@@ -227,7 +227,7 @@ for style in ("pop", "youtube"):
 # silently delete it where there IS room. A trailing gap leaves the full hold.
 _gapped = [Word("a", 0.0, 0.4), Word("b", 5.0, 5.4)]
 _cues = cue_times(captions.build_ass(Clip(0.0, 8.0, "t"), _gapped,
-                                     Path("_tmp_hold.ass"), per_line=1)
+                                     Path("_tmp_hold.ass"), per_line=1, style="pop")
                   .read_text(encoding="utf-8"))
 check("the hold survives where the next line is far away",
       abs(_cues[0][1] - (0.4 + captions.LAST_WORD_HOLD)) < 1e-6, str(_cues[0]))
@@ -1239,6 +1239,8 @@ section("RTL captions — libass run-splitting bug")
 # libass starts a new bidi run wherever an override tag changes style, which
 # scrambles RTL word order. Measured by rendering: the highlight swept LEFT to
 # RIGHT on Arabic and Hebrew. So RTL lines must not carry per-word tags.
+# This is `pop` alone, so it is asked for by name: the default look is positioned
+# word by word, and draws wherever uharfbuzz and fontconfig are both present.
 check("arabic detected as RTL", captions.is_rtl("القاعدة هي 3 كلمات"))
 check("hebrew detected as RTL", captions.is_rtl("הכלל הוא 3 מילים"))
 check("english not RTL", not captions.is_rtl("the rule is 3 words"))
@@ -1247,7 +1249,7 @@ check("one arabic word makes a mixed line RTL", captions.is_rtl("the API فقط"
 
 ar_words = [Word(t, i * 0.5, i * 0.5 + 0.4)
             for i, t in enumerate(["القاعدة", "هي", "3", "كلمات"])]
-ar = captions.build_ass(Clip(0.0, 5.0, "t"), ar_words, Path("_tmp_ar.ass"))
+ar = captions.build_ass(Clip(0.0, 5.0, "t"), ar_words, Path("_tmp_ar.ass"), style="pop")
 ar_body = ar.read_text(encoding="utf-8")
 ar_events = ar_body.split("[Events]")[1]
 check("RTL emits no highlight tag", captions.HILITE not in ar_events)
@@ -1262,14 +1264,14 @@ check("RTL cue spans the whole line, not one word",
 
 en_words = [Word(t, i * 0.5, i * 0.5 + 0.4)
             for i, t in enumerate(["the", "rule", "is", "words"])]
-en = captions.build_ass(Clip(0.0, 5.0, "t"), en_words, Path("_tmp_en.ass"))
+en = captions.build_ass(Clip(0.0, 5.0, "t"), en_words, Path("_tmp_en.ass"), style="pop")
 en_events = en.read_text(encoding="utf-8").split("[Events]")[1]
 check("LTR still highlights per word", captions.HILITE in en_events)
 check("LTR still emits one cue per word",
       en_events.count("Dialogue") == 4, str(en_events.count("Dialogue")))
 
 forced = captions.build_ass(Clip(0.0, 5.0, "t"), ar_words, Path("_tmp_force.ass"),
-                            highlight=True)
+                            highlight=True, style="pop")
 check("highlight=True forces per-word on RTL (to re-measure the bug)",
       forced.read_text(encoding="utf-8").split("[Events]")[1].count("Dialogue") == 4)
 for tmp in (ar, en, forced):
