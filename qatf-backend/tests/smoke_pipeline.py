@@ -3044,4 +3044,10 @@ _kept, _dropped = enhance.validate_spelling([
 check("three spelling fixes kept", [k.index for k in _kept] == [0, 1, 2])
 check("six refused, each with a reason", len(_dropped) == 6)
 
+_PW = [Word("كفايه", 0, .4), Word("كفايه.", .5, .9)]
+_k1, _d1 = enhance.validate_spelling([_SS(0, "كفايه", "كفايه.")], _PW)
+check("a change that only adds punctuation is refused", _k1 == [] and len(_d1) == 1)
+_k2, _d2 = enhance.validate_spelling([_SS(1, "كفايه.", "كفاية.")], _PW)
+check("a fix that carries the stop is kept", [k.index for k in _k2] == [1] and _d2 == [])
+
 raise SystemExit(report())

@@ -32,7 +32,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ..core.arabic import adds_vowel_marks, token_key
+from ..core.arabic import adds_vowel_marks, spelling_key
 from ..core.config import get_settings
 from ..core.errors import ModelResponseError
 from ..core.types import Word
@@ -259,7 +259,7 @@ def validate_spelling(items: list[Suggestion],
         elif len(s.text.split()) != 1:
             dropped.append(f"index {s.index} is empty or more than one token "
                            f"— a spelling fix is one word")
-        elif token_key(s.text) != token_key(s.was):
+        elif spelling_key(s.text) != spelling_key(s.was):
             dropped.append(f"index {s.index} is a different spelling key "
                            f"— a different word")
         elif adds_vowel_marks(s.was, s.text):
