@@ -1447,6 +1447,8 @@ import dataclasses  # noqa: E402
 
 from qatf.core.errors import (  # noqa: E402
     CommandFailed,
+    FinishOptionInvalid,
+    FrameRateUnsupported,
     ModelResponseError,
     MotionFailed,
     MotionNotAvailable,
@@ -1529,6 +1531,11 @@ def delivered() -> list[list[str]]:
     """Commands that wrote into a job's clips folder from a motion video."""
     return [c for c in RENDERED if Path(c[-1]).parent.name == "clips"
             and any(str(a).endswith("-motion.mp4") for a in c)]
+
+
+def prepared() -> list[list[str]]:
+    """Stage 5d's video cuts, one per clip that was prepared for the template."""
+    return [c for c in RENDERED if str(c[-1]).endswith("-prep.mp4")]
 
 
 def captioned() -> list[list[str]]:
@@ -1649,6 +1656,20 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
           [c["emphasis"] for c in done["clips"]] == [["word40 word41"], [], []]
           and done["clips"][0]["title_accent"] == "title", str(done["clips"]))
 
+    # captions off is honoured: the words are there, none of them is captioned
+    check("with captions on, every word of the manifest is captioned",
+          bool(MANIFESTS) and all(w["caption"] for m in MANIFESTS for w in m["words"]))
+    reset()
+    silent = start(captions=False, channel_handle="@qatf.team")
+    check("captions off: no manifest has a captioned word",
+          silent["finish_used"] == "template" and len(MANIFESTS) == 3
+          and all(m["words"] for m in MANIFESTS)
+          and not any(w["caption"] for m in MANIFESTS for w in m["words"]),
+          f"{silent['error']} {silent['finish_note']}")
+    check("but the big line, the title and the end card are still there",
+          bool(MANIFESTS) and len(MANIFESTS[0]["emphasis"]) == 1
+          and MANIFESTS[0]["title"] != "" and "end_card" in MANIFESTS[0])
+
     # undo one fix, render again
     back = [dict(w) for w in t["words"]]
     back[30]["text"] = "word30"
@@ -1713,11 +1734,16 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
           nourl["state"] == "done" and nourl["finish_used"] == "captions"
           and "service" in nourl["finish_note"] and not MANIFESTS
           and len(captioned()) == 3, f"{nourl['finish_note']!r} {nourl['error']}")
+    # the last probe said yes; only asking again at render start can tell
+    check("the cached answer is a yes when the service dies",
+          motion.probe_ready(FSETTINGS.motion_url) is True)
     motion.ready = lambda url, timeout=2.0: False
-    motion._probe.clear()
     reset()
     down = start()
-    check("a service that does not answer falls back the same way",
+    check("a dead service falls the whole job back, with nothing prepared for it",
+          down["state"] == "done" and len(captioned()) == 3 and not prepared(),
+          f"{down['state']} {len(captioned())} {len(prepared())}")
+    check("and the note says so without naming an address",
           down["finish_used"] == "captions" and "service" in down["finish_note"]
           and not any(p in down["finish_note"] for p in PATHISH), down["finish_note"])
     motion.ready = lambda url, timeout=2.0: bool(url)
@@ -1758,9 +1784,17 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
         if str(cmd[-1]).endswith("-voice.wav"):
             raise CommandFailed("command failed: ffmpeg -i /srv/secret/talk.mp4")
 
+    def fail_deliver(cmd):
+        if any(str(a).endswith("-motion.mp4") for a in cmd):
+            fake_run(cmd)                            # half a file, then the error
+            RENDERED.pop()
+            raise CommandFailed("command failed: ffmpeg -i /srv/secret/talk.mp4")
+
+    REASONS: dict[str, str] = {}
     for label, hooks in [
             ("a source with no audio stream", {"run": no_audio}),
-            ("a service that vanished", {"motion": explode(MotionNotAvailable("gone"))})]:
+            ("a service that vanished", {"motion": explode(MotionNotAvailable("gone"))}),
+            ("a deliver that fails", {"run": fail_deliver})]:
         reset(**hooks)
         j = start()
         check(f"{label}: every clip falls back and the job says captions",
@@ -1770,6 +1804,58 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
         check(f"{label}: the note carries no path and no raw error",
               not any(p in j["finish_note"] for p in (*PATHISH, "ffmpeg", "gone")),
               j["finish_note"])
+        REASONS[label] = j["finish_note"]
+        if label == "a service that vanished":
+            check("once it is gone, the other clips are not prepared for it",
+                  len(prepared()) == 1 and len(MANIFESTS) == 1
+                  and "clips 1, 2 and 3" in j["finish_note"],
+                  f"{len(prepared())} {j['finish_note']}")
+
+    def too_fast(_path):
+        raise FrameRateUnsupported("above the limit")
+
+    def no_rate(_path):
+        raise CommandFailed("ffprobe could not read it")
+
+    _probe_fps, _build = finish.probe_fps, finish.build_manifest
+    for label, name, broken in [
+            ("a source above 120 fps", "probe_fps", too_fast),
+            ("an unreadable frame rate", "probe_fps", no_rate),
+            ("an option the template does not take", "build_manifest",
+             explode(FinishOptionInvalid("codec: SECRETVALUE")))]:
+        reset()
+        if name == "probe_fps":
+            finish.probe_fps = broken
+        else:
+            finish.build_manifest = lambda *a, _b=broken, **k: _b()
+        j = start()
+        finish.probe_fps, finish.build_manifest = _probe_fps, _build
+        check(f"{label}: falls back", j["state"] == "done" and len(captioned()) == 3,
+              f"{j['state']} {j['error']}")
+        REASONS[label] = j["finish_note"]
+    check("each kind of failure has its own reason",
+          len(set(REASONS.values())) == len(REASONS) == 6, str(REASONS))
+    check("and each reason is true of its failure",
+          "prepared" in REASONS["a source with no audio stream"]
+          and "put together" in REASONS["a deliver that fails"]
+          and "120" in REASONS["a source above 120 fps"]
+          and "frame rate" in REASONS["an unreadable frame rate"]
+          and "codec" in REASONS["an option the template does not take"], str(REASONS))
+    check("and none quotes an error or a value",
+          not any(x in n for n in REASONS.values()
+                  for x in (*PATHISH, "SECRET", "ffmpeg", "ffprobe")), str(REASONS))
+
+    def fail_both(cmd):
+        fail_deliver(cmd)
+        if any("ass=" in str(a) for a in cmd):
+            raise CommandFailed("disk")
+
+    reset(run=fail_both)
+    both = start()
+    check("a deliver and its fallback both failing leave nothing in the clips folder",
+          both["state"] == "failed"
+          and not list((FSETTINGS.data_dir / both["id"] / "clips").glob("*")),
+          both["state"])
 
     jstore.settings = dataclasses.replace(FSETTINGS, motion_root=(SCRATCH / "apart").resolve())
     reset()
@@ -1812,6 +1898,37 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
           ask=explode(RuntimeError("another")))
     check("an untyped SDK error is no more fatal than a typed one",
           start()["state"] == "done")
+
+    # our own bug is logged with its traceback; a provider's error is not
+    class FakeSDKError(Exception):
+        pass
+
+    FakeSDKError.__module__ = "openai._exceptions"
+    _flog, LOGGED = finish.log, []
+    finish.log = lambda message: LOGGED.append(message)
+    for which in ("spell", "ask"):
+        for exc, traced in [(TypeError("our own bug SECRETREPLY"), True),
+                            (FakeSDKError("401"), False),
+                            (ModelResponseError("not JSON"), False)]:
+            LOGGED.clear()
+            reset(**{which: explode(exc)})
+            j = start()
+            check(f"{which} raising {type(exc).__name__}: done, "
+                  f"{'with' if traced else 'without'} a traceback in the log",
+                  j["state"] == "done"
+                  and any("Traceback (most recent" in m for m in LOGGED) is traced,
+                  f"{j['state']} {j['error']}")
+            check(f"{which} raising {type(exc).__name__}: the note is a fixed phrase",
+                  (j["spelling"]["note"] + j["finish_note"]) != ""
+                  and "SECRET" not in j["spelling"]["note"] + j["finish_note"],
+                  f"{j['spelling']} {j['finish_note']!r}")
+    finish.log = _flog
+
+    seen: list = []
+    reset(ask=lambda: seen.extend(j.spelling for j in jstore.list() if j.running))
+    start()
+    check("the spelling report is on the record before the emphasis call starts",
+          seen == [{"fixed": 2, "refused": 1, "note": ""}], str(seen))
 
     _fixes, FIXES[:] = list(FIXES), []
     reset()

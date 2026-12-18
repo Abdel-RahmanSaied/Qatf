@@ -262,6 +262,13 @@ class FinishOptionInvalid(QatfError):
     status_code = 422
 
 
+class FrameRateUnsupported(CommandFailed):
+    """The source runs faster than the finished template renders. Its own class
+    so the job record can say that, rather than that a probe failed."""
+
+    status_code = 422
+
+
 class MotionNotAvailable(QatfError):
     """The motion service is not configured, not running, or refused the
     connection. A deployment fact, like `DetectorNotAvailable`: the caller can

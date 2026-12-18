@@ -10,13 +10,15 @@ export const CLOSE_FRAMES = 18;
 export const SNAP_FRAMES = 6;
 /** Most rows a big line is set in. */
 const BIG_ROWS = 3;
+/** A word ending in a tatweel is the mark of a cut-off stutter: never drawn, captions on or off. */
+const isStutter = (text: string) => text.trimEnd().endsWith("\u0640");
 
 export type BigWindow = {
   /** Seconds. */
   start: number;
   /** Seconds. */
   until: number;
-  /** Word indexes per row; words with `caption: false` are left out. */
+  /** Word indexes per row; cut-off stutters are left out. */
   rows: number[][];
   /** Every index the phrase covers, drawn or not: the captions leave them all to the big line. */
   covers: number[];
@@ -46,7 +48,8 @@ export const timeline = (m: Manifest): Timeline => {
   const big = bigLineWindows(m.emphasis, m.words, m.pauses)
     .map(({ from, to, start, until }) => {
       const covers = Array.from({ length: to - from + 1 }, (_, i) => from + i);
-      const shown = covers.filter((i) => m.words[i].caption);
+      // Not `caption`: that flag is about the captions, and a job with captions off still has big lines.
+      const shown = covers.filter((i) => !isStutter(m.words[i].text));
       return { start, until, covers, rows: spread(shown, Math.min(BIG_ROWS, shown.length)) };
     })
     .filter((b) => b.rows.length > 0);

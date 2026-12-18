@@ -150,7 +150,10 @@ class JobOptions(BaseModel):
                     "the product as it always was. `template` renders the "
                     "finished look (title card, big lines, handle) and needs "
                     "the motion service; when it is unavailable the job falls "
-                    "back to captions and says so in `finish_note`.",
+                    "back to captions and says so in `finish_note`. With "
+                    "`captions: false` the finished look keeps its title card, "
+                    "big lines, zooms and end card, and draws no word-by-word "
+                    "captions.",
     )
     template: Literal["saffron"] = Field(
         "saffron", description="which finished template, when `finish` is "
@@ -227,7 +230,10 @@ class JobOptions(BaseModel):
                     "as tofu.",
         examples=[None, "Tajawal", "Noto Sans Arabic", "Noto Kufi Arabic"],
     )
-    captions: bool = Field(True, description="burn captions into the video")
+    captions: bool = Field(
+        True, description="burn captions into the video. On a `finish: template` "
+                          "job, false removes the word-by-word captions only: "
+                          "the title, the big lines and the end card stay.")
     per_line: int = Field(CAPTION_MAX_WORDS, ge=1, le=8,
                           description="max words per caption line")
     caption_style: Literal["box", "pill", "marker", "youtube", "pop"] = Field(

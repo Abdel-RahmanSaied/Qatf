@@ -274,12 +274,10 @@ def prepare_texts(store: JobStore, job_id: str, clips: list[Clip],
     report = pipeline.finish.prepare_texts(
         baseline, clips, work=work, scope=job_id, settings=settings,
         reload_words=lambda: caption_words(
-            store.transcript_for(job), job.options, work, job_id)[0])
-    fields: dict = {"clips": clips_to_dicts(report.clips),
-                    "finish_note": ". ".join(report.notes)}
-    if report.spelling is not None:
-        fields["spelling"] = report.spelling
-    store.update(job_id, **fields)
+            store.transcript_for(job), job.options, work, job_id)[0],
+        on_spelling=lambda done: store.update(job_id, spelling=done))
+    store.update(job_id, clips=clips_to_dicts(report.clips),
+                 finish_note=". ".join(report.notes))
     return report
 
 
@@ -488,12 +486,10 @@ def render_plan(store: JobStore, job_id: str,
             words, clips = texts.words, texts.clips
             store.update(job_id, message=f"[5/5] rendering {len(clips)} clips")
             store.checkpoint(job_id)
-        # A "no" may be as old as the last time anyone looked, so it gets one
-        # real probe before the whole job gives up the look it asked for. This is
-        # a worker thread; the two seconds that can cost are on no request path.
-        motion = pipeline.motion
-        if not (motion.probe_ready(settings.motion_url)
-                or motion.prime_probe(settings.motion_url)):
+        # Asked now, not read from the cache `/healthz` serves: an old "no" would
+        # cost the job its look, and an old "yes" a prepare encode for nothing.
+        # This is a worker thread, so the two seconds it can take block no request.
+        if not pipeline.motion.prime_probe(settings.motion_url):
             template = False
             finish_note = ("the motion service is not ready" if settings.motion_url
                            else "the motion service is not set up on this server"
@@ -568,6 +564,7 @@ def render_plan(store: JobStore, job_id: str,
                 handle=opts.get("channel_handle"),
                 timing_source=store.transcript_for(job).timing_source,
                 tracks=tracks, src=src_dims, ten_bit=render_opts["ten_bit"],
+                captions=render_opts["captions"],
                 fallback=render_opts),
             **hooks)
         finish_note = report.note

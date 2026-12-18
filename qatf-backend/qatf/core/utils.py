@@ -13,7 +13,7 @@ from collections import deque
 from collections.abc import Callable
 from fractions import Fraction
 
-from .errors import CommandFailed, FFmpegNotFound
+from .errors import CommandFailed, FFmpegNotFound, FrameRateUnsupported
 
 #: Binaries whose location can be overridden, for hosts where ffmpeg is
 #: installed but not on PATH. `QATF_FFMPEG=/opt/ffmpeg/bin/ffmpeg` is safer than
@@ -143,7 +143,7 @@ def probe_fps(path) -> float:
         if rate is not None and rate <= _MAX_FPS:
             return rate
     if any(rate is not None for rate in rates):
-        raise CommandFailed(
+        raise FrameRateUnsupported(
             f"the source's frame rate is above the {_MAX_FPS} fps the finished "
             f"template supports")
     raise CommandFailed("ffprobe could not read the source's frame rate")

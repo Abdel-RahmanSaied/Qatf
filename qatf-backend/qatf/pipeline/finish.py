@@ -21,9 +21,11 @@ An orchestrating module, like `encode.py`: it may import other stages
 from __future__ import annotations
 
 import statistics
+import traceback
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -31,6 +33,7 @@ from ..core import constants as K
 from ..core.constants import END_CARD_LABELS, FACE_DEFAULT, FINISH_SCALES, FINISH_TEMPLATES
 from ..core.errors import (
     FinishOptionInvalid,
+    FrameRateUnsupported,
     ModelRefused,
     ModelResponseError,
     MotionFailed,
@@ -296,7 +299,7 @@ def _seconds(value: float, duration: float) -> float:
 def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Path,
                    fps: float, timing_source: str, pauses, face: dict,
                    end_card: dict | None, scale: float, codec: str, crf: int,
-                   preset: str, music: bool) -> dict:
+                   preset: str, music: bool, captions: bool = True) -> dict:
     """The JSON document the motion service renders one clip from.
 
     Pure apart from resolving paths. `words` are the corrected caption words
@@ -304,7 +307,10 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
     the captions path uses, blank words skipped, and re-timed clip-relative.
     `emphasis` indexes point into THIS manifest's `words` list: each stored
     phrase is matched again here (text is the authority), and one that no
-    longer matches is skipped and logged — never moved."""
+    longer matches is skipped and logged — never moved.
+
+    `captions=False` (the job's own option) marks every word as not captioned.
+    The words stay: the big lines are drawn from them, and are not captions."""
     if codec not in MOTION_CODECS:
         raise FinishOptionInvalid(
             f"codec: Finished clips render {' or '.join(MOTION_CODECS)}")
@@ -319,7 +325,8 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
         start = _seconds(w.start - clip.start, duration)
         rel.append(Word(w.text, start, max(start, _seconds(w.end - clip.start, duration))))
     out_words = [{"text": w.text, "start": w.start, "end": w.end,
-                  "caption": not w.text.rstrip().endswith(TATWEEL)} for w in rel]
+                  "caption": captions and not w.text.rstrip().endswith(TATWEEL)}
+                 for w in rel]
 
     spans: list[dict] = []
     for n, phrase in enumerate(clip.emphasis or []):
@@ -506,37 +513,53 @@ _MODEL_REASONS = (
 )
 
 
-def _model_reason(exc: Exception) -> str:
-    return next((reason for kind, reason in _MODEL_REASONS if isinstance(exc, kind)),
-                "the model call failed")
+#: Top-level packages whose exceptions are a provider's doing. Matched by name
+#: because an SDK is an optional extra and may not be importable here.
+_SDK_PACKAGES = frozenset({"anthropic", "openai", "httpx", "httpcore"})
+
+
+def _text_pass_failed(what: str, exc: Exception) -> str:
+    """Log a failed text pass and return its reason for the job record.
+
+    Anything that is neither ours nor an SDK's is a bug in this code. It still
+    must not cost the render, so the traceback in the log is all that says so."""
+    log(f"      {what} pass failed, the render goes on without it: "
+        f"{type(exc).__name__}: {exc}")
+    for kind, reason in _MODEL_REASONS:
+        if isinstance(exc, kind):
+            return reason
+    if isinstance(exc, QatfError) or any(
+            c.__module__.split(".")[0] in _SDK_PACKAGES for c in type(exc).__mro__):
+        return "the model call failed"
+    log("".join(traceback.format_exception(exc)))
+    return "it stopped on an unexpected error"
 
 
 def _spelling_pass(baseline: list[Word], work: Path, scope: str, settings) -> dict:
     """Ask for spelling fixes and store the ones the guard kept.
 
-    Any exception from the model call is a note: provider SDKs raise classes of
-    their own, and none of them is worth a render. A failed pass is NOT marked
+    Any exception is a note: provider SDKs raise classes of their own, and
+    nothing that goes wrong here is worth a render. A failed pass is NOT marked
     done, so the next render tries again. One that ran is, even with nothing
     kept — otherwise a fix a person undid would come back."""
     try:
         kept, refused = enhance.spell(baseline, settings=settings)
+        fixed = 0
+        if kept:
+            fixed = edits.add_spelling(
+                work, scope,
+                [edits.Edit(s.index, s.was, s.text, by="spelling") for s in kept],
+                mark_done=True)
+        else:
+            edits.mark_spelling_done(work, scope)
     except Exception as exc:                          # noqa: BLE001
-        log(f"      spelling pass failed, words stay as they are: "
-            f"{type(exc).__name__}: {exc}")
-        return {"fixed": 0, "refused": 0, "note": _model_reason(exc)}
-    fixed = 0
-    if kept:
-        fixed = edits.add_spelling(
-            work, scope,
-            [edits.Edit(s.index, s.was, s.text, by="spelling") for s in kept],
-            mark_done=True)
-    else:
-        edits.mark_spelling_done(work, scope)
+        return {"fixed": 0, "refused": 0, "note": _text_pass_failed("spelling", exc)}
     return {"fixed": fixed, "refused": len(refused), "note": ""}
 
 
 def prepare_texts(baseline: list[Word], clips: list[Clip], *, work: Path, scope: str,
-                  settings, reload_words: Callable[[], list[Word]]) -> TextsReport:
+                  settings, reload_words: Callable[[], list[Word]],
+                  on_spelling: Callable[[dict], None] | None = None) -> TextsReport:
     """The two text-only model passes of a Finished job: spelling, then emphasis.
 
     Two calls, so one failing cannot lose the other, and spelling first, so a
@@ -545,10 +568,15 @@ def prepare_texts(baseline: list[Word], clips: list[Clip], *, work: Path, scope:
     per `scope`, and only a clip whose `emphasis` is None is asked about. `[]`
     means asked and none, or cleared by a person, and stays.
 
-    `reload_words` gives the caption words with the new edits applied."""
+    `reload_words` gives the caption words with the new edits applied.
+    `on_spelling` gets the spelling report as soon as there is one. The pass is
+    already marked done by then and never runs again, so a caller that waited out
+    the emphasis call could lose the report to a restart."""
     spelling = None
     if not edits.spelling_done(work, scope):
         spelling = _spelling_pass(baseline, work, scope, settings)
+        if on_spelling:
+            on_spelling(spelling)
     words = reload_words()
     clips = list(clips)
     notes: list[str] = []
@@ -556,14 +584,13 @@ def prepare_texts(baseline: list[Word], clips: list[Clip], *, work: Path, scope:
     if unasked:
         try:
             picks = emphasis.ask([clips[i] for i in unasked], words, settings=settings)
+            # an accent a person typed outranks the model's
+            asked = {i: replace(clips[i], emphasis=pick.phrases,
+                                title_accent=clips[i].title_accent or pick.title_accent)
+                     for i, pick in zip(unasked, picks, strict=True)}
+            clips = [asked.get(i, c) for i, c in enumerate(clips)]
         except Exception as exc:                      # noqa: BLE001 — as for spelling
-            log(f"      emphasis pass failed, no big lines: {type(exc).__name__}: {exc}")
-            notes.append(f"no big lines were chosen: {_model_reason(exc)}")
-        else:
-            for i, pick in zip(unasked, picks, strict=True):
-                # an accent a person typed outranks the model's
-                clips[i] = replace(clips[i], emphasis=pick.phrases,
-                                   title_accent=clips[i].title_accent or pick.title_accent)
+            notes.append(f"no big lines were chosen: {_text_pass_failed('emphasis', exc)}")
     return TextsReport(spelling=spelling, clips=clips, words=words, notes=notes)
 
 
@@ -589,6 +616,7 @@ class FinishOptions:
     tracks: list[Track] | None
     src: tuple[int, int]
     ten_bit: bool
+    captions: bool
     fallback: dict
 
 
@@ -601,16 +629,35 @@ class FinishReport:
     note: str
 
 
+#: Why a clip fell back, for the errors whose class alone says it.
+_CLIP_REASONS = (
+    (MotionNotAvailable, "the motion service could not be reached"),
+    (MotionRootMismatch, "its files are outside the folder shared with the motion service"),
+    (MotionFailed, "the motion service could not render it"),
+    (FrameRateUnsupported, "the source has more than the 120 frames a second the "
+                           "template supports"),
+    (FinishOptionInvalid, "the template does not support the chosen codec, encoder "
+                          "preset or reframe"),
+)
+
+
+@contextmanager
+def _step(reason: str) -> Iterator[None]:
+    """Name the step an ffmpeg failure happened in. Its class is the same at every
+    step, and its message is a command line full of paths, fit for the log only."""
+    try:
+        yield
+    except QatfError as exc:
+        exc.finish_reason = reason
+        raise
+
+
 def _clip_reason(exc: QatfError) -> str:
-    """Why one clip fell back, in words for the job record. An ffmpeg failure's
-    message is a command line full of paths, so it goes to the log only."""
-    if isinstance(exc, MotionNotAvailable):
-        return "the motion service could not be reached"
-    if isinstance(exc, MotionRootMismatch):
-        return "its files are outside the folder shared with the motion service"
-    if isinstance(exc, MotionFailed):
-        return "the motion service could not render it"
-    return "its video or sound could not be prepared"
+    """Why one clip fell back, in words for the job record."""
+    for kind, reason in _CLIP_REASONS:
+        if isinstance(exc, kind):
+            return reason
+    return getattr(exc, "finish_reason", "the finished version could not be made")
 
 
 def _fell_back_note(reasons: dict[str, list[int]]) -> str:
@@ -643,17 +690,20 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
     """Stages 5d, 5e and 5f for one clip. Raises a typed error, or delivers."""
     # Both first: they cost nothing, and the prepare commands do.
     rel_to_root(paths.prep, root)
-    fps = probe_fps(video)
+    with _step("the source's frame rate could not be read"):
+        fps = probe_fps(video)
     cmd_path, x0 = None, None
     if opts.mode == "track":
         track = (opts.tracks[index - 1]
                  if opts.tracks and index <= len(opts.tracks) else None)
         cmd_path, x0 = encode._track_args(track, work / f"{paths.out.stem}.cmd", opts.src)
     size = (even(round(K.TARGET_W * scale)), even(round(K.TARGET_H * scale)))
-    # In order: the third reads what the first wrote.
-    for cmd in prepare_cmds(video, clip, paths, mode=opts.mode, out_size=size,
-                            cmd_path=cmd_path, x0=x0):
-        run(cmd)
+    with _step("its video or sound could not be prepared"):
+        # In order: the third reads what the first wrote.
+        for cmd in prepare_cmds(video, clip, paths, mode=opts.mode, out_size=size,
+                                cmd_path=cmd_path, x0=x0):
+            run(cmd)
+        pauses = audio.pauses(_speech_wav(work), clip.start, clip.end)
 
     reencode = opts.codec == "h265" and FINISH_H265_ROUTE == "reencode"
     card = end_card(direction(emphasis.clip_words(clip, words)),
@@ -661,17 +711,19 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
     manifest = build_manifest(
         clip, words, paths=paths, root=root, fps=fps,
         timing_source=opts.timing_source,
-        pauses=audio.pauses(_speech_wav(work), clip.start, clip.end),
+        pauses=pauses,
         face=face_centre(video, clip, work, mode=opts.mode, src=opts.src),
         end_card=card, scale=scale,
         codec="h264" if reencode else opts.codec,
         crf=K.REENCODE_CRF if reencode else opts.crf,
-        preset=opts.preset, music=opts.music)
+        preset=opts.preset, music=opts.music, captions=opts.captions)
     motion.render(url, manifest, on_progress=on_progress, should_stop=should_stop)
     paths.out.parent.mkdir(parents=True, exist_ok=True)
-    run(deliver_cmd(paths, duration=manifest["duration"] + (K.END_SECONDS if card else 0.0),
-                    codec=opts.codec, preset=opts.preset, crf=opts.crf,
-                    reencode=reencode, music=opts.music))
+    with _step("the finished video and its sound could not be put together"):
+        run(deliver_cmd(
+            paths, duration=manifest["duration"] + (K.END_SECONDS if card else 0.0),
+            codec=opts.codec, preset=opts.preset, crf=opts.crf,
+            reencode=reencode, music=opts.music))
 
 
 def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
@@ -688,6 +740,9 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
     between clips, inside `motion.render`, and once more before any fallback,
     and the loop then ends with the clips it has.
 
+    Once the service cannot be reached, the clips after it go straight to the
+    captions path: preparing each one costs an encode, for a service that is gone.
+
     `on_progress` seconds are held to the clip's own length. The service counts
     the end card too, and a caller's denominators are clip lengths."""
     scale, scale_note = finish_scale(opts.resolution)
@@ -695,6 +750,7 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
     outputs: list[Path] = []
     fell_back: list[int] = []
     reasons: dict[str, list[int]] = {}
+    gone: MotionNotAvailable | None = None
 
     def stopping() -> bool:
         return bool(should_stop and should_stop())
@@ -709,6 +765,8 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
                 on_progress(i, total, min(seconds, limit))
 
         try:
+            if gone is not None:
+                raise gone
             _finish_clip(i, clip, video, words, paths, work, root=root, url=url,
                          opts=opts, scale=scale, on_progress=clip_progress,
                          should_stop=should_stop)
@@ -717,8 +775,10 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
             break
         except QatfError as exc:
             log(f"      finish: clip {i} failed: {type(exc).__name__}: {exc}")
+            if isinstance(exc, MotionNotAvailable):
+                gone = exc
+            _drop(paths.out)                # half a delivery is not a clip
             if stopping():
-                _drop(paths.out)            # half a delivery is not a clip
                 break
             out = encode.render_clip(i, clip, video, words, out_dir, work, total=total,
                                      on_progress=on_progress, **opts.fallback)
