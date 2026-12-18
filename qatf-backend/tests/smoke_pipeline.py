@@ -14,6 +14,8 @@ import http.server
 import json as _json
 import os
 import re
+import select as _select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,7 +29,13 @@ from _harness import check, raises, report, section
 from qatf import pipeline
 from qatf.core import config, utils
 from qatf.core.config import Settings
-from qatf.core.constants import CAPTION_MAX_CHARS, DEFAULT_FONT, TARGET_H, TARGET_W
+from qatf.core.constants import (
+    CAPTION_MAX_CHARS,
+    DEFAULT_FONT,
+    TARGET_H,
+    TARGET_W,
+)
+from qatf.core.constants import MOTION_IDLE_LIMIT as IDLE_CONST
 from qatf.core.errors import (
     CaptionLanguageInvalid,
     DetectorNotAvailable,
@@ -3885,14 +3893,38 @@ class _Fake(http.server.BaseHTTPRequestHandler):
     busy_left = 0
     silent_gap = 3.0
     seen: dict = {}
+    posts = 0
+    raw = False
+    closed_at = 0.0
     closed = threading.Event()
 
     def log_message(self, *a):
         pass
 
+    def _hung_up(self):
+        """Poll our own socket for EOF, so a hang-up is seen when it happens and
+        not at the next write."""
+        r, _, _ = _select.select([self.connection], [], [], 0)
+        if not r:
+            return False
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def _nap(self, seconds):
+        end = _time.monotonic() + seconds
+        while _time.monotonic() < end:
+            if self._hung_up():
+                raise ConnectionResetError
+            _time.sleep(0.02)
+
     def _chunk(self, obj):
         data = (_json.dumps(obj) + "\n").encode() if not isinstance(obj, bytes) else obj
-        self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+        if self.raw:
+            self.wfile.write(data)
+        else:
+            self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
         self.wfile.flush()
 
     def _plain(self, status, body, extra=None):
@@ -3916,6 +3948,7 @@ class _Fake(http.server.BaseHTTPRequestHandler):
         cls = type(self)
         n = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(n)
+        cls.posts += 1
         cls.seen = {"path": self.path, "ctype": self.headers.get("Content-Type"),
                     "origin": self.headers.get("Origin"), "body": body}
         mode = cls.mode
@@ -3938,12 +3971,16 @@ class _Fake(http.server.BaseHTTPRequestHandler):
             mode = "ok"
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
-        self.send_header("Transfer-Encoding", "chunked")
+        self.raw = mode == "close_slow"
+        if self.raw:
+            self.send_header("Connection", "close")
+        else:
+            self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         try:
             if mode in ("ok", "busy", "silent"):
                 if mode == "silent":
-                    _time.sleep(cls.silent_gap)
+                    self._nap(cls.silent_gap)
                 for s in (0.5, 1.0, 1.5):
                     self._chunk({"type": "progress", "seconds": s})
                 self._chunk({"type": "done", "video": "out/a.mp4", "bed": None})
@@ -3960,17 +3997,15 @@ class _Fake(http.server.BaseHTTPRequestHandler):
                 self._chunk({"type": "progress", "seconds": 0.5})
             elif mode == "garbled":
                 self._chunk(b"this is not json\n")
-            elif mode in ("slow", "slow_silent"):
+            elif mode in ("slow", "slow_silent", "close_slow"):
                 if mode == "slow_silent":
-                    _time.sleep(cls.silent_gap)
+                    self._nap(cls.silent_gap)
                 while True:
                     self._chunk({"type": "progress", "seconds": 0.1})
-                    _time.sleep(0.05)
+                    self._nap(0.05)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            cls.closed_at = _time.monotonic()
             cls.closed.set()
-        else:
-            if mode in ("slow", "slow_silent"):
-                cls.closed.set()
         self.close_connection = True
 
 
@@ -4042,14 +4077,25 @@ raises("a non-http url raises MotionNotAvailable", MotionNotAvailable,
 seen: list[float] = []
 _Fake.mode = "slow"
 _Fake.closed.clear()
+_Fake.closed_at = 0.0
+_stop_t: list[float] = []
+
+
+def _stop1():
+    if seen and not _stop_t:
+        _stop_t.append(_time.monotonic())
+    return bool(seen)
+
+
 try:
-    motion.render(_url, {"clip": 1}, on_progress=seen.append,
-                  should_stop=lambda: bool(seen))
+    motion.render(_url, {"clip": 1}, on_progress=seen.append, should_stop=_stop1)
     stopped = False
 except MotionStopped:
     stopped = True
 check("should_stop raises MotionStopped", stopped)
-check("the server sees the connection close", _Fake.closed.wait(3.0))
+check("the server sees the connection close, promptly",
+      _Fake.closed.wait(3.0) and 0 <= _Fake.closed_at - _stop_t[0] < 0.5,
+      f"{(_Fake.closed_at - _stop_t[0]) if _stop_t else -1:.2f}s")
 
 # stop while the server is SILENT (Chrome starting): must not wait for a line
 _Fake.mode = "slow_silent"
@@ -4073,6 +4119,142 @@ r, ticks = _go("late_headers")
 motion._CONNECT_TIMEOUT = 5.0
 check("headers later than the connect timeout do not fail the render",
       r.video == "out/a.mp4" and len(ticks) == 3)
+
+# -- fix round 1 -----------------------------------------------------------
+_posts0 = _Fake.posts
+try:
+    motion.render(_url, {"clip": 1}, should_stop=lambda: True)
+except MotionStopped:
+    pass
+_time.sleep(0.5)
+check("a stop that is already true sends nothing", _Fake.posts == _posts0,
+      f"{_Fake.posts - _posts0} POST(s)")
+
+_real_cc = motion._create_connection
+
+
+def _slow_cc(*a, **k):
+    _time.sleep(0.6)
+    return _real_cc(*a, **k)
+
+
+motion._create_connection = _slow_cc
+try:
+    _posts0 = _Fake.posts
+    _t = _time.monotonic()
+    try:
+        motion.render(_url, {"clip": 1}, should_stop=lambda: _time.monotonic() - _t > 0.2)
+    except MotionStopped:
+        pass
+    _time.sleep(1.2)
+    check("a stop while connecting leaves no orphan render", _Fake.posts == _posts0,
+          f"{_Fake.posts - _posts0} POST(s)")
+    _posts0 = _Fake.posts
+    _Fake.mode = "ok"
+    raises("a timeout while connecting raises MotionFailed", MotionFailed,
+           motion.render, _url, {"clip": 1}, timeout=0.2)
+    _time.sleep(1.2)
+    check("a timeout while connecting leaves no orphan render", _Fake.posts == _posts0,
+          f"{_Fake.posts - _posts0} POST(s)")
+finally:
+    motion._create_connection = _real_cc
+
+# a `Connection: close` response drops conn.sock; the stop must still hang up
+_Fake.mode = "close_slow"
+_Fake.closed.clear()
+_Fake.closed_at = 0.0
+_seen2: list[float] = []
+_stop_at: list[float] = []
+
+
+def _stop2():
+    if _seen2 and not _stop_at:
+        _stop_at.append(_time.monotonic())
+    return bool(_seen2)
+
+
+try:
+    motion.render(_url, {"clip": 1}, on_progress=_seen2.append, should_stop=_stop2)
+except MotionStopped:
+    pass
+check("Connection: close — the server sees the hang-up promptly",
+      _Fake.closed.wait(2.0) and 0 <= _Fake.closed_at - _stop_at[0] < 0.5,
+      f"{(_Fake.closed_at - _stop_at[0]) if _stop_at else -1:.2f}s")
+
+for _bad, _label in (("http://a b/", "a host with a space"),
+                     ("http://host:abc/", "a non-numeric port"),
+                     ("http://" + "a" * 70 + ".example/", "an over-long host label"),
+                     ("http://[::1/", "an unclosed bracket"),
+                     ("", "an empty url")):
+    e = None
+    try:
+        motion.render(_bad, {"clip": 1})
+    except BaseException as exc:                              # noqa: BLE001
+        e = exc
+    check(f"{_label} raises MotionNotAvailable, quoting nothing",
+          isinstance(e, MotionNotAvailable) and "aaaa" not in str(e)
+          and "abc" not in str(e), repr(e)[:120])
+    check(f"ready() is false for {_label}", motion.ready(_bad, timeout=0.5) is False)
+
+for _bad, _label in (("http://127.0.0.1:1/render", "a path"),
+                     ("http://127.0.0.1:1/?q=SECRET", "a query"),
+                     ("http://user:SECRET@127.0.0.1:1", "userinfo"),
+                     ("http://127.0.0.1:1/#SECRET", "a fragment")):
+    e = None
+    try:
+        motion.render(_bad, {"clip": 1})
+    except BaseException as exc:                              # noqa: BLE001
+        e = exc
+    check(f"{_label} in the url is refused, naming the setting only",
+          isinstance(e, MotionNotAvailable) and "QATF_MOTION_URL" in str(e)
+          and "SECRET" not in str(e) and "127.0.0.1" not in str(e), repr(e)[:120])
+_Fake.mode = "ok"
+check("a bare trailing slash is fine", motion.render(_url + "/", {"clip": 1}).video
+      == "out/a.mp4")
+
+# M1: a `done` already received is not dropped by an expired deadline
+_Fake.mode = "ok"
+
+
+def _slowcb(_s):
+    _time.sleep(0.3)
+
+
+check("a done already received beats an expired deadline",
+      motion.render(_url, {"clip": 1}, on_progress=_slowcb, timeout=0.2).video
+      == "out/a.mp4")
+
+# M5: a silent service ends at the timeout, and at the idle limit before it
+_Fake.mode = "slow_silent"
+_Fake.silent_gap = 4.0
+_t = _time.monotonic()
+e = _fail("slow_silent", timeout=0.6)
+check("a silent server ends at the overall timeout",
+      isinstance(e, MotionFailed) and "timed out" in str(e)
+      and _time.monotonic() - _t < 2.0, repr(e))
+_old_idle = motion.IDLE_LIMIT
+motion.IDLE_LIMIT = 0.5
+try:
+    _t = _time.monotonic()
+    e = _fail("slow_silent", timeout=60)
+    check("a service that goes quiet ends at the idle limit",
+          isinstance(e, MotionFailed) and "quiet" in str(e)
+          and _time.monotonic() - _t < 2.0, repr(e))
+    _Fake.silent_gap = 0.0
+    _Fake.mode = "slow"
+    _Fake.closed.clear()
+    _n2: list[float] = []
+    try:
+        motion.render(_url, {"clip": 1}, on_progress=_n2.append,
+                      should_stop=lambda: len(_n2) > 30, timeout=60)
+    except MotionStopped:
+        pass
+    check("any line resets the idle clock", len(_n2) > 30)
+finally:
+    motion.IDLE_LIMIT = _old_idle
+check("the idle limit is a core constant", motion.IDLE_LIMIT == IDLE_CONST)
+_Fake.silent_gap = 3.0
+_Fake.mode = "ok"
 
 # a silent gap that ends normally must still deliver the result
 _Fake.silent_gap = 0.8

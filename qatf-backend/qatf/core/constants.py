@@ -443,3 +443,9 @@ DUCK = "sidechaincompress=threshold=0.03:ratio=5:attack=40:release=420"
 #: service write H.265 and deliver only re-tags it; `reencode` has it write
 #: H.264 that deliver re-encodes. Task 18 measures and may change this.
 FINISH_H265_ROUTE = "direct"
+#: How long the motion service may send nothing at all (no progress line, no
+#: result) before the client gives up on it. A CHOSEN value, not a measured one:
+#: Chrome's start and a clip's first frames take seconds, so 300 is generous.
+#: Without it a wedged Chrome holds the only worker for the whole render
+#: timeout, an hour by default.
+MOTION_IDLE_LIMIT = 300.0

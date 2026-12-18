@@ -34,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from ..core.constants import MOTION_IDLE_LIMIT
 from ..core.errors import MotionFailed, MotionNotAvailable, MotionStopped
 from ..core.utils import log
 
@@ -43,6 +44,11 @@ BUSY_RETRY_SECONDS = 2.0
 #: how often the caller's `should_stop` and the deadline are looked at.
 _POLL_SECONDS = 0.1
 _CONNECT_TIMEOUT = 5.0
+#: no line at all for this long and the service is called quiet. Patchable.
+IDLE_LIMIT = MOTION_IDLE_LIMIT
+#: patchable, so a test can make a connect slow
+_create_connection = socket.create_connection
+_HOST = re.compile(r"[A-Za-z0-9._:-]+")
 _MAX_LINE = 1 << 16
 _MAX_MESSAGE = 200
 _FIELD = re.compile(r"[A-Za-z0-9_.\[\]]{1,64}")
@@ -55,14 +61,24 @@ class MotionResult:
     bed: str | None
 
 
-def _target(url: str) -> tuple[str, int]:
+def _endpoint(url: str) -> tuple[str, int]:
+    """Host and port of a bare `http://host[:port]` address, or MotionNotAvailable.
+
+    A path, query, fragment or userinfo would be silently dropped by the
+    connection, so they are refused: a URL that quietly means something other
+    than what was typed is worse than an error. The message names the setting
+    and never the value, which may carry a credential."""
+    refusal = MotionNotAvailable(
+        "QATF_MOTION_URL must be a bare http://host:port address")
     try:
         parts = urlsplit(url)
         scheme, host, port = parts.scheme, parts.hostname, parts.port
+        bare = (parts.path in ("", "/") and not parts.query and not parts.fragment
+                and parts.username is None and parts.password is None)
     except ValueError:
-        scheme = host = port = None
-    if scheme != "http" or not host:
-        raise MotionNotAvailable("the motion service URL is not an http address")
+        raise refusal from None
+    if scheme != "http" or not bare or not host or not _HOST.fullmatch(host):
+        raise refusal
     return host, port or 80
 
 
@@ -70,36 +86,73 @@ def _clean(text: object) -> str:
     return _CONTROL.sub(" ", str(text))[:_MAX_MESSAGE].strip()
 
 
-def _shut(conn: http.client.HTTPConnection) -> None:
-    """Hang up from the caller's thread: `shutdown` sends the FIN at once, so
-    the service sees the close and cancels, and wakes the reader.
+class _Link:
+    """The socket of one attempt, shared between the caller and its thread.
 
-    Deliberately NOT `conn.close()`: that takes the buffered reader's lock,
-    which the reader thread holds while blocked in a read, so closing here
-    waits out the very silence a stop is meant to cut short (measured: a stop
-    during a 3s gap took 3s). The reader thread closes the connection itself
-    when its read returns."""
-    sock = conn.sock
-    try:
-        if sock is not None:
-            sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass
+    The caller may give up at any moment, including before the thread has
+    connected, and a render the caller no longer listens to is a full clip of
+    Chrome time and a 409 for the next job. So giving up is a flag under a lock:
+    `abandon` sets it and shuts any socket already published, and the thread
+    publishes its socket under the same lock and refuses to send a request once
+    the flag is set. Whichever happens first, no request goes out unheard.
+
+    It holds the socket itself because `getresponse()` clears `conn.sock` on a
+    `Connection: close` reply while the response keeps reading from it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sock: socket.socket | None = None
+        self._abandoned = False
+
+    def publish(self, sock: socket.socket) -> bool:
+        with self._lock:
+            if self._abandoned:
+                return False
+            self._sock = sock
+            return True
+
+    def abandon(self) -> None:
+        """Hang up from the caller's thread: `shutdown` sends the FIN at once,
+        so the service sees the close and cancels, and wakes the reader.
+
+        Deliberately NOT `close()`: that takes the buffered reader's lock, which
+        the reader thread holds while blocked in a read, so closing here waits
+        out the very silence a stop is meant to cut short (measured: a stop
+        during a 3s gap took 3s). The reader closes everything when it wakes."""
+        with self._lock:
+            self._abandoned = True
+            sock = self._sock
+        try:
+            if sock is not None:
+                sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        try:
+            if self._sock is not None:
+                self._sock.close()
+        except OSError:
+            pass
 
 
-def _attempt(conn: http.client.HTTPConnection, body: bytes, q: queue.Queue) -> None:
+def _attempt(link: _Link, host: str, port: int, body: bytes, q: queue.Queue) -> None:
     """One request on a thread. Everything it learns goes on `q`."""
+    conn = http.client.HTTPConnection(host, port)
     try:
         try:
-            conn.connect()
-        except OSError:
+            sock = _create_connection((host, port), _CONNECT_TIMEOUT)
+        except (OSError, UnicodeError):
             q.put(("unavailable",))
+            return
+        if not link.publish(sock):                   # the caller gave up meanwhile
+            sock.close()
             return
         # The connect is bounded; nothing after it is. The service sends no
         # headers until its first byte of output, and Chrome takes seconds to
         # start (a 5s timeout here failed a real render). The caller polls.
-        if conn.sock is not None:
-            conn.sock.settimeout(None)
+        sock.settimeout(None)
+        conn.sock = sock
         try:
             conn.request("POST", "/render", body=body,
                          headers={"Content-Type": "application/json"})
@@ -127,13 +180,14 @@ def _attempt(conn: http.client.HTTPConnection, body: bytes, q: queue.Queue) -> N
                 q.put(("line", obj))
                 if isinstance(obj, dict) and obj.get("type") in ("done", "error"):
                     return
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException, UnicodeError):
             q.put(("lost",))
     finally:
         try:
             conn.close()
         except OSError:
             pass
+        link.close()
         q.put(("end",))
 
 
@@ -154,7 +208,7 @@ def render(url: str, manifest: dict, *,
     `should_stop()` true hangs up (the service cancels and removes its partial
     files) and raises `MotionStopped`. `timeout` bounds the whole call,
     including any wait for a busy service."""
-    host, port = _target(url)
+    host, port = _endpoint(url)
     body = json.dumps(manifest).encode("utf-8")
     deadline = time.monotonic() + timeout
 
@@ -162,23 +216,37 @@ def render(url: str, manifest: dict, *,
         return bool(should_stop and should_stop())
 
     while True:
-        conn = http.client.HTTPConnection(host, port, timeout=_CONNECT_TIMEOUT)
+        # Before any thread exists: a stop or an expired deadline must not even
+        # start a request.
+        if stopping():
+            raise MotionStopped("the render was stopped")
+        if time.monotonic() >= deadline:
+            raise MotionFailed("the motion render timed out")
+        link = _Link()
         q: queue.Queue = queue.Queue()
-        threading.Thread(target=_attempt, args=(conn, body, q),
+        threading.Thread(target=_attempt, args=(link, host, port, body, q),
                          name="qatf-motion-read", daemon=True).start()
+        last_heard = time.monotonic()
         busy = False
         try:
             while True:
                 if stopping():
                     raise MotionStopped("the render was stopped")
-                if time.monotonic() >= deadline:
-                    raise MotionFailed("the motion render timed out")
                 try:
                     ev = q.get(timeout=_POLL_SECONDS)
                 except queue.Empty:
+                    # Only with nothing left to read: a `done` that has already
+                    # arrived is not discarded for being a moment late.
+                    now = time.monotonic()
+                    if now >= deadline:
+                        raise MotionFailed("the motion render timed out") from None
+                    if now - last_heard >= IDLE_LIMIT:
+                        raise MotionFailed(
+                            "the motion service went quiet and was abandoned") from None
                     continue
                 kind = ev[0]
                 if kind == "line":
+                    last_heard = time.monotonic()
                     obj = ev[1]
                     typ = obj.get("type") if isinstance(obj, dict) else None
                     if typ == "progress":
@@ -211,7 +279,7 @@ def render(url: str, manifest: dict, *,
                 elif kind in ("eof", "lost", "end"):
                     raise MotionFailed("the motion service ended the stream before finishing")
         finally:
-            _shut(conn)
+            link.abandon()
         if busy:
             wait_until = time.monotonic() + BUSY_RETRY_SECONDS
             while time.monotonic() < wait_until:
@@ -232,7 +300,7 @@ def ready(url: str | None, timeout: float = 2.0) -> bool:
     if not url:
         return False
     try:
-        host, port = _target(url)
+        host, port = _endpoint(url)
         conn = http.client.HTTPConnection(host, port, timeout=timeout)
         try:
             conn.request("GET", "/healthz")
@@ -241,7 +309,8 @@ def ready(url: str | None, timeout: float = 2.0) -> bool:
             return resp.status == 200 and isinstance(data, dict) and data.get("ready") is True
         finally:
             conn.close()
-    except (OSError, http.client.HTTPException, ValueError, MotionNotAvailable):
+    except (OSError, http.client.HTTPException, ValueError, UnicodeError,
+            MotionNotAvailable):
         return False
 
 
