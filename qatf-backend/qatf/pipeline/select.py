@@ -35,13 +35,18 @@ Pick the {n} strongest candidate clips. A strong clip:
 Do NOT pick a passage just because it sounds important. Pick passages that make
 sense to someone who dropped in cold.
 
+Write every title in the language the transcript is in, whatever language that
+is. These instructions being in English says nothing about the video: never
+translate a title into English or any other language. A technical name the
+speaker says in another language (PHP, Python) may stay as it is.
+
 Return ONLY JSON, no prose, no markdown fences:
 {{
   "clips": [
     {{
       "start_mmss": "MM:SS",
       "end_mmss": "MM:SS",
-      "title": "short punchy title, max 60 chars",
+      "title": "short punchy title in the transcript's language, max 60 chars",
       "hook": "the first sentence a viewer hears, quoted from the transcript",
       "why": "one sentence: why this works standalone",
       "score": 0.0

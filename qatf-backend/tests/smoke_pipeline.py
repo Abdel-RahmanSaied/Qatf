@@ -1612,6 +1612,16 @@ check("and the error shows WHAT came back, not just its type",
       "displayed in JSON format" in _msg, _msg[:120])
 check("while still naming the type it got", "str" in _msg, _msg[:120])
 
+# An Arabic video got English titles: the prompt is in English and named no
+# language for the title, so the model wrote the title in the prompt's.
+_pp = " ".join(select.build_prompt(words(20), 3, 20, 45).split())
+check("the prompt asks for titles in the language of the transcript",
+      "Write every title in the language the transcript is in" in _pp, _pp[:900])
+check("the title field itself repeats the rule, where the model fills it in",
+      '"title": "short punchy title in the transcript\'s language' in _pp, _pp[:1400])
+check("a general rule: the prompt names no language of its own choosing",
+      "Arabic" not in select.PROMPT)
+
 section("transcript blocks")
 blocks = select.build_transcript_blocks(words(100), block_seconds=12.0)
 lines = blocks.splitlines()
