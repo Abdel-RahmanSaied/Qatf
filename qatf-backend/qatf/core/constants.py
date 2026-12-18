@@ -401,4 +401,8 @@ HANDLE_PATTERN = r"^@[A-Za-z0-9._-]{1,30}$"
 # --- Finished clips: emphasis (stage 2g) -------------------------------------
 #: Most "big lines" a clip shows, and the word count a phrase must have.
 EMPHASIS_MAX_PHRASES = 2
+#: longest phrase and longest accent the wire model accepts. Shared with the
+#: sanitiser in `core/types.py`, so stored data can never fail the wire model.
+EMPHASIS_PHRASE_MAX = 120
+TITLE_ACCENT_MAX = 300
 EMPHASIS_WORDS = (2, 5)

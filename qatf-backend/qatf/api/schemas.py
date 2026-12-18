@@ -26,9 +26,11 @@ from ..core.constants import (
     DEFAULT_FONT,
     DEFAULT_TRACK_TIER,
     EMPHASIS_MAX_PHRASES,
+    EMPHASIS_PHRASE_MAX,
     HANDLE_PATTERN,
     LANGUAGE_TAG_PATTERN,
     PILL_FONT,
+    TITLE_ACCENT_MAX,
 )
 from ..jobs.model import RUNNING_STATE_VALUES, RUNNING_STATES, JobState
 
@@ -476,7 +478,7 @@ class ClipModel(BaseModel):
                     "line. The two are kept apart on purpose. Text only: it "
                     "never moves a cut.")
     title_accent: str | None = Field(
-        None, max_length=300,
+        None, max_length=TITLE_ACCENT_MAX,
         description="the part of `title` the finished template draws in the "
                     "accent colour.")
 
@@ -493,7 +495,7 @@ class ClipModel(BaseModel):
         if value is None:
             return None
         cleaned = [p.strip() for p in value]
-        if any(not 1 <= len(p) <= 120 for p in cleaned):
+        if any(not 1 <= len(p) <= EMPHASIS_PHRASE_MAX for p in cleaned):
             raise ValueError("each emphasis phrase must be 1 to 120 characters")
         return cleaned
 

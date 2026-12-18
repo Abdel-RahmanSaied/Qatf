@@ -54,8 +54,14 @@ def clip_models(clips: list[dict], options: dict) -> list[ClipModel]:
         # `Clip` has already sanitised these two against a hand-damaged record
         body["emphasis"] = clip.emphasis
         body["title_accent"] = clip.title_accent
-        models.append(ClipModel(**body,
-                                out_of_range=classify_duration(clip, lo, hi) or None))
+        label = classify_duration(clip, lo, hi) or None
+        try:
+            models.append(ClipModel(**body, out_of_range=label))
+        except ValidationError:
+            # Backstop: one clip's damaged text fields must not 500 every poll.
+            body["emphasis"] = None
+            body["title_accent"] = None
+            models.append(ClipModel(**body, out_of_range=label))
     return models
 
 

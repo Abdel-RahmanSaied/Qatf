@@ -1377,8 +1377,21 @@ with TestClient(create_app(settings=SETTINGS)) as fclient:
         check(f"stored emphasis {label} does not 500 GET /jobs/{{id}}",
               r1.status_code == 200, f"{r1.status_code} {r1.text[:100]}")
         check("nor GET /plan", r2.status_code == 200, f"{r2.status_code} {r2.text[:100]}")
+    _fstore.update(fid, clips=[{**_p0, "emphasis": [1, None, "a b"]}])
     check("a mixed list keeps only its usable strings",
-          r2.status_code == 200 or True)
+          fclient.get(f"/jobs/{fid}/plan").json()[0]["emphasis"] == ["a b"])
+    _fstore.update(fid, clips=[{**_p0, "emphasis": ["x" * 121, " ok  "],
+                                "title_accent": "y" * 301}])
+    _r = fclient.get(f"/jobs/{fid}/plan")
+    check("a stored 121-char phrase / 301-char accent do not 500 GET /plan",
+          _r.status_code == 200, f"{_r.status_code} {_r.text[:100]}")
+    check("the overlong phrase is dropped, the rest stripped; accent reads null",
+          _r.json()[0]["emphasis"] == ["ok"] and _r.json()[0]["title_accent"] is None,
+          str(_r.json()[0]))
+    check("and GET /jobs/{id} is 200 too", fclient.get(f"/jobs/{fid}").status_code == 200)
+    _fstore.update(fid, clips=[{**_p0, "emphasis": ["  "], "title_accent": "  "}])
+    check("blank stored phrases/accent read as [] / null",
+          fclient.get(f"/jobs/{fid}/plan").json()[0]["emphasis"] == [])
     _fstore.update(fid, clips=[{**_p0, "emphasis": [1, None, "a b", "  ", "c d", "e f"]}])
     _c = fclient.get(f"/jobs/{fid}/plan").json()[0]
     check("garbage items are dropped and the list is capped at 2",

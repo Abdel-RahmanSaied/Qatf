@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 
+from .constants import EMPHASIS_MAX_PHRASES, EMPHASIS_PHRASE_MAX, TITLE_ACCENT_MAX
+
 
 @dataclass
 class Word:
@@ -148,7 +150,15 @@ def _emphasis_from(raw) -> list[str] | None:
     None, non-string and blank items are dropped, and at most two survive."""
     if not isinstance(raw, list):
         return None
-    return [p for p in raw if isinstance(p, str) and p.strip()][:2]
+    kept = [p.strip() for p in raw if isinstance(p, str)]
+    return [p for p in kept if 1 <= len(p) <= EMPHASIS_PHRASE_MAX][:EMPHASIS_MAX_PHRASES]
+
+
+def _accent_from(raw) -> str | None:
+    """A stored accent the wire model would refuse reads as None."""
+    if not isinstance(raw, str) or not raw.strip() or len(raw) > TITLE_ACCENT_MAX:
+        return None
+    return raw
 
 
 def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
@@ -162,8 +172,7 @@ def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
             why=str(item.get("why", "")),
             score=float(item.get("score", 0.0)),
             emphasis=_emphasis_from(item.get("emphasis")),
-            title_accent=(item["title_accent"]
-                          if isinstance(item.get("title_accent"), str) else None),
+            title_accent=_accent_from(item.get("title_accent")),
         )
         for item in data
     ]
