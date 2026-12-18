@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { bedEvents, composeBed } from "../music/compose.mjs";
-import { bigLineWindows, endStart, expandAt, totalSeconds } from "../src/schedule.mjs";
+import { endStart, expandAt, keptEmphasis, totalSeconds } from "../src/schedule.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 
@@ -12,7 +12,7 @@ describe("music bed", () => {
     expect(ev.filter((e) => e.kind === "hit").map((e) => e.at)).toEqual(
       expect.arrayContaining([
         expandAt(sample.pauses, 24.4),
-        ...bigLineWindows(sample.emphasis, sample.words, sample.pauses, sample.duration, sample.fps).map((w) => w.start),
+        ...keptEmphasis(sample).map((p) => sample.words[p.from].start),
       ]),
     );
     const plucks = ev.filter((e) => e.kind === "pluck").map((e) => e.at);
@@ -28,11 +28,11 @@ describe("music bed", () => {
     expect(hits([{ from: 0, to: 2 }, sample.emphasis[1]])).toEqual([3.31, 20.28]);
   });
   it("hits as each big line arrives, and only then, however long the line holds", () => {
-    // Two lines close together, speech running straight on after both.
-    const words = Array.from({ length: 30 }, (_, i) => ({ start: 5 + i * 0.2 }));
-    const m = { ...sample, words, pauses: [[3.31, 3.86]], emphasis: [{ from: 3, to: 5 }, { from: 8, to: 10 }] };
+    // Speech running straight on after both lines.
+    const words = Array.from({ length: 40 }, (_, i) => ({ text: `w${i}`, start: 5 + i * 0.2, caption: true }));
+    const m = { ...sample, words, pauses: [[3.31, 3.86]], emphasis: [{ from: 3, to: 5 }, { from: 24, to: 26 }] };
     const hits = bedEvents(m).filter((e) => e.kind === "hit").map((e) => e.at);
-    expect(hits).toEqual([3.31, words[3].start, words[8].start]);
+    expect(hits).toEqual([3.31, words[3].start, words[24].start]);
   });
   it("composes a deterministic, peak-normalised stereo bed", () => {
     const bed = composeBed(sample);

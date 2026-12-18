@@ -4,8 +4,7 @@ import { zoomBlur } from "@remotion/effects/zoom-blur";
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
 import { coverOffset } from "./layout.mjs";
 import { clamp, IN_OUT, INK } from "./look";
-import { BIG_FADE, BIG_LEAD } from "./schedule.mjs";
-import { CLOSE_FRAMES, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./timeline";
+import { CLOSE_FRAMES, dimAt, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./timeline";
 
 // The opening window opens up during the first pause after two seconds, so the
 // move lands in silence. The end window closes as the last word finishes.
@@ -34,7 +33,7 @@ type Props = {
 
 export const Speaker = ({ t, face, video, lastFrame }: Props) => {
   const frame = useCurrentFrame();
-  const { fps, openAt, closeAt, shots } = t;
+  const { openAt, closeAt, shots } = t;
   const FULL: Box = { x: 0, y: 0, w: 1080, h: 1920, r: 0, fx: 1080 * face.x, fy: 1920 * face.y };
   const open = interpolate(frame, [openAt, openAt + OPEN_FRAMES], [0, 1], { ...clamp, easing: IN_OUT });
   // Without an end card the frame never closes (`closeAt` is Infinity, which interpolate refuses).
@@ -48,12 +47,7 @@ export const Speaker = ({ t, face, video, lastFrame }: Props) => {
   const push = shot ? Math.min((frame - shot.at) * 0.00035, 0.04) : 0;
   const zoom = shot ? before + (shot.zoom - before) * snap + push : 1;
 
-  // The darkest of them all, so two lines close together do not flash the picture between them.
-  const dim = t.big.reduce((most, b) => {
-    const up = interpolate(frame, [b.start * fps - BIG_LEAD, b.start * fps + 3], [0, DIM], clamp);
-    const down = interpolate(frame, [b.until * fps, b.until * fps + BIG_FADE], [DIM, 0], clamp);
-    return Math.max(most, Math.min(up, down));
-  }, 0);
+  const dim = DIM * dimAt(t, frame);
 
   const box = close > 0 ? mixBox(FULL, END_WINDOW, close) : mixBox(WINDOW, FULL, open);
   const k =

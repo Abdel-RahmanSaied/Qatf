@@ -3,7 +3,7 @@
 // at pauses, and a sweep into the end card with the closing phrase on it.
 // Mixing under the voice is stage 5f's job; this only writes the raw bed.
 import fs from "node:fs";
-import { bigLineWindows, endStart, expandAt, totalSeconds } from "../src/schedule.mjs";
+import { endStart, expandAt, keptEmphasis, totalSeconds } from "../src/schedule.mjs";
 import { makeSynth } from "./synth.mjs";
 
 const PLUCK_GAP = 1.2;
@@ -22,7 +22,7 @@ const CHORDS = [
 /**
  * @typedef {"swell" | "hit" | "pluck" | "sweep" | "close"} Kind
  * @typedef {{ at: number, kind: Kind }} BedEvent
- * @param {{ fps: number, duration: number, pauses: [number, number][], words: { start: number }[], emphasis: { from: number, to: number }[], end_card?: unknown }} m
+ * @param {{ fps: number, duration: number, pauses: [number, number][], words: { text: string, start: number, caption: boolean }[], emphasis: { from: number, to: number }[], end_card?: unknown }} m
  * @returns {BedEvent[]}
  */
 export const bedEvents = (m) => {
@@ -32,7 +32,7 @@ export const bedEvents = (m) => {
     { at: Math.max(0, open - SWELL_LEAD), kind: "swell" },
     { at: open, kind: "hit" },
   ];
-  for (const w of bigLineWindows(m.emphasis, m.words, m.pauses, m.duration, m.fps)) ev.push({ at: w.start, kind: "hit" });
+  for (const p of keptEmphasis(m)) ev.push({ at: m.words[p.from].start, kind: "hit" });
   const hits = ev.filter((e) => e.kind === "hit").map((e) => e.at);
   let last = -Infinity;
   for (const [a] of m.pauses) {

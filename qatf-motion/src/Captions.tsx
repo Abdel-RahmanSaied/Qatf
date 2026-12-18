@@ -1,24 +1,22 @@
 import { useMemo } from "react";
 import { interpolate, useCurrentFrame } from "remotion";
-import { breakCaptionLines } from "./layout.mjs";
 import { clamp, fontFamily, INK, OUT, SAFFRON, WHITE, widthOf } from "./look";
 import type { Manifest } from "./manifest.mjs";
-import { captionAt, captionTimes, OPEN_FRAMES, type CaptionTime, type Timeline } from "./timeline";
+import type { CaptionLine } from "./schedule.mjs";
+import { captionAt, OPEN_FRAMES, type Timeline } from "./timeline";
 
-const SIZE = 80, GAP = 32, PAD = 40, MAX = 840, HEIGHT = 160, PILL = 118;
+const SIZE = 80, GAP = 32, PAD = 40, HEIGHT = 160, PILL = 118;
 type Item = { text: string; start: number; x: number; w: number };
-type Line = { items: Item[]; width: number } & CaptionTime;
+type Line = { items: Item[]; width: number } & CaptionLine;
 
-const measure = (text: string) => widthOf(text, SIZE, 600);
+export const captionWidth = (text: string) => widthOf(text, SIZE, 600);
 
-/** Lines break where the speaker breathes first, and where they stop fitting second. */
+/** Where each word of each caption line sits in its box. */
 const layout = (m: Manifest, t: Timeline): Line[] => {
   const rtl = m.direction === "rtl";
-  const skip = new Set(t.big.flatMap((b) => b.covers));
-  const rows = breakCaptionLines(m.words, m.pauses, measure, MAX, skip);
-  const times = captionTimes(m, t, rows);
-  return rows.map((row, r) => {
-    const widths = row.map((i) => measure(m.words[i].text));
+  return t.captions.map((line) => {
+    const { row } = line;
+    const widths = row.map((i) => captionWidth(m.words[i].text));
     const width = widths.reduce((s, w) => s + w, 0) + GAP * (row.length - 1);
     // Words are laid out in reading order: from the right edge on RTL, from the left on LTR.
     let x = rtl ? width : 0;
@@ -29,7 +27,7 @@ const layout = (m: Manifest, t: Timeline): Line[] => {
       x += rtl ? -GAP : w + GAP;
       return item;
     });
-    return { items, width, ...times[r] };
+    return { items, width, ...line };
   });
 };
 
@@ -39,10 +37,10 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const { fps } = t;
   const rtl = m.direction === "rtl";
   const sec = frame / fps;
-  const i = captionAt(lines, t, frame);
+  const i = captionAt(t, frame);
   if (i < 0) return null;
   const line = lines[i];
-  const { from: start, follows } = line;
+  const { enter: start, follows } = line;
   const settle = interpolate(frame, [start, start + 7], [0, 1], { ...clamp, easing: OUT });
 
   const boxWidth = (follows ? lines[i - 1].width + (line.width - lines[i - 1].width) * settle : line.width) + PAD * 2;
@@ -54,8 +52,9 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const pillX = from.x + (now.x - from.x) * slide;
   const pillW = from.w + (now.w - from.w) * slide;
 
-  // In the opening the captions sit inside the window.
-  const top = frame < t.openAt + OPEN_FRAMES ? 1560 : 1270;
+  // In the opening the captions sit inside the window. A line kept up over the
+  // move stays where it is rather than jumping.
+  const top = line.from < t.openAt || frame < t.openAt + OPEN_FRAMES ? 1560 : 1270;
   const left = (boxWidth - line.width) / 2;
   const text = (color: string) =>
     line.items.map((w, n) => (

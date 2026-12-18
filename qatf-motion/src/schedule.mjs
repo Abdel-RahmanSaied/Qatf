@@ -1,4 +1,6 @@
-// When things happen. Pure: seconds in, seconds out, no frames and no React.
+// When things happen. Pure: no React and no font, so the music and the template
+// share it. Seconds, except the captions, which are laid out on whole frames.
+import { breakCaptionLines, breathBetween, CAPTION_WIDTH, MAX_WORDS, rowWidth } from "./layout.mjs";
 
 export const ZOOMS = [1, 1.17, 1.05, 1.24, 1.1];
 export const END_SECONDS = 3.2;
@@ -55,9 +57,8 @@ export const shots = (pauses, duration) => {
  * starts, or when the next word starts, whichever comes first; with neither,
  * 0.8s after the last word starts. But never before its last row has been fully
  * on screen for BIG_HOLD: speech often runs straight on, and the row would be
- * gone as it landed. The captions wait that long (`captionTimes`). Two things
- * cut it shorter still: the clip's own end, and a big line close behind, which
- * keeps its start.
+ * gone as it landed. The clip's own end and the next big line's start cut it
+ * short, and `layOut` does where the captions after it need the time.
  *
  * A caption track gives word STARTS only (an end is the next start), so word
  * ends are not used here.
@@ -82,6 +83,210 @@ export const bigLineWindows = (emphasis, words, pauses, duration, fps) => {
     const behind = i + 1 < kept.length ? words[kept[i + 1].from].start - BIG_LEAD / fps : Infinity;
     return { from, to, start: words[from].start, until: Math.min(Math.max(leave, read), behind, duration) };
   });
+};
+
+/** Seconds a caption line stays up at the least: about what it takes to read two to four words. */
+export const CAPTION_HOLD = 0.5;
+/**
+ * A caption's width in pixels without its font: a little over the average letter
+ * of real transcripts (46), so a phrase is not kept on a guess the font then breaks.
+ * Only `keptEmphasis` guesses; what is drawn is measured.
+ * @param {string} text
+ */
+const roughWidth = (text) => text.length * 50;
+/** The first frame at or after `x`, forgiving float noise. */
+export const frameAt = (/** @type {number} */ x) => Math.ceil(x - 1e-6);
+
+/** First frame a line whose first word starts at `start` may be up: a moment before it, as captions read best. */
+const leadIn = (/** @type {number} */ start, /** @type {number} */ fps) => Math.max(0, frameAt((start - 0.04) * fps));
+
+/**
+ * @typedef {{ from: number, to: number }} Span
+ * @typedef {{ fps: number, duration: number, words: { text: string, start: number, caption: boolean }[], pauses: Pause[], emphasis: Span[] }} Speech
+ * @typedef {{
+ *   row: number[],
+ *   from: number, to: number,
+ *   enter: number,
+ *   follows: boolean,
+ * }} CaptionLine `row`: word indexes. `from` to before `to`: the frames it is up.
+ *   `enter`: the frame its entrance starts on. `follows`: straight after another line,
+ *   so the box changes shape instead of arriving again.
+ */
+
+/** Frame on which the opening window starts to open. */
+export const openFrame = (/** @type {Speech} */ m) => Math.round(expandAt(m.pauses, m.duration) * m.fps) - 1;
+
+/**
+ * The frames each of `rows` is up, between `free` (the screen is theirs) and `end`.
+ *
+ * A line has the time its own words take, and never less than `least`: one that
+ * would be shorter keeps the screen, and the next start late until there is room
+ * to catch up. Where they run past `end` the last of them give time back, but
+ * never to less than their own words took, and none starts before its words.
+ * @param {Speech} m
+ * @param {number[][]} rows
+ * @param {number} free
+ * @param {number} end
+ * @param {number} least
+ */
+const place = ({ fps, words, pauses, duration }, rows, free, end, least) => {
+  const openAt = openFrame({ fps, words, pauses, duration, emphasis: [] });
+  let at = free;
+  const spans = rows.map((row, i) => {
+    const start = words[row[0]].start;
+    const last = words[row[row.length - 1]].start;
+    const breath = pauses.find(([p]) => p > last)?.[0] ?? duration;
+    const next = rows[i + 1] ? words[rows[i + 1][0]].start : duration;
+    let to = Math.min(frameAt(Math.min(next, breath + 0.25) * fps), end);
+    // The window is about to move: leave before it does.
+    if (start * fps < openAt) to = Math.min(to, openAt);
+    const earliest = Math.max(leadIn(start, fps), free);
+    const from = Math.max(earliest, at);
+    at = Math.max(to, from + least);
+    return { from, to: at, earliest };
+  });
+  let stop = end;
+  for (const span of [...spans].reverse()) {
+    span.to = Math.min(span.to, stop);
+    span.from = Math.max(Math.min(span.from, span.to - least), span.earliest);
+    stop = span.from;
+  }
+  return spans;
+};
+
+/**
+ * The same words in lines chosen for time: each can be up for `least` frames and
+ * all are gone by `end`. Of those, the lines that keep closest to the speech and
+ * to the speaker's breaths. Null when there are none.
+ * @param {Speech} m
+ * @param {number[]} list word indexes
+ * @param {(text: string) => number} measure
+ * @param {number} free
+ * @param {number} end
+ * @param {number} least
+ * @returns {number[][] | null}
+ */
+const regroup = ({ fps, words, pauses }, list, measure, free, end, least) => {
+  /** @typedef {{ at: number, cost: number, rows: number[][] }} Way */
+  // ways[n]: the ways to set the first n words, none both later and worse than another.
+  /** @type {Way[][]} */
+  const ways = [[{ at: free, cost: 0, rows: [] }], ...list.map(() => [])];
+  list.forEach((first, i) => {
+    const start = words[first].start;
+    for (let n = 1; n <= MAX_WORDS && i + n <= list.length; n++) {
+      const row = list.slice(i, i + n);
+      if (n > 1 && rowWidth(words, row, measure) > CAPTION_WIDTH) break;
+      const breaths = row.slice(1).filter((w, k) => w !== row[k] + 1 || breathBetween(words, pauses, row[k], w)).length;
+      for (const way of ways[i]) {
+        const from = Math.max(leadIn(start, fps), way.at);
+        const at = from + least;
+        if (at > end) continue;
+        // Seconds late, then what a breath run over or a word on its own is worth against that.
+        const cost = way.cost + Math.max(0, from / fps - start) + breaths * 0.3 + (n === 1 ? 0.2 : 0.05);
+        const to = ways[i + n];
+        if (to.some((w) => w.at <= at && w.cost <= cost)) continue;
+        ways[i + n] = [...to.filter((w) => w.at < at || w.cost < cost), { at, cost, rows: [...way.rows, row] }];
+      }
+    }
+  });
+  return ways[list.length].sort((x, y) => x.cost - y.cost)[0]?.rows ?? null;
+};
+
+/**
+ * Big lines and captions taking turns on the screen, for the phrases given.
+ *
+ * Between two big lines the captions break where they always do, if every line of
+ * them can be read for CAPTION_HOLD. If not, the words there are regrouped by
+ * time; then the big line before them gives up its hold, a frame at a time.
+ * @param {Speech} m
+ * @param {Span[]} phrases
+ * @param {(text: string) => number} measure
+ */
+const layOut = (m, phrases, measure) => {
+  const { fps, words, pauses, duration } = m;
+  const big = bigLineWindows(phrases, words, pauses, duration, fps);
+  const covered = new Set(big.flatMap((b) => Array.from({ length: b.to - b.from + 1 }, (_, i) => b.from + i)));
+  const lines = breakCaptionLines(words, pauses, measure, CAPTION_WIDTH, covered);
+  const least = frameAt(CAPTION_HOLD * fps);
+  /** @type {CaptionLine[]} */
+  const captions = [];
+  for (let s = 0; s <= big.length; s++) {
+    const before = s > 0 ? big[s - 1] : undefined;
+    const after = s < big.length ? big[s] : undefined;
+    const usual = lines.filter((row) => (!before || row[0] > before.to) && (!after || row[0] < after.from));
+    if (!usual.length) continue;
+    const end = after
+      ? Math.min(frameAt((after.start - 0.1) * fps), frameAt(after.start * fps - BIG_LEAD))
+      : frameAt(duration * fps);
+    const held = before ? frameAt(before.until * fps + BIG_FADE) : 0;
+    const landed = before ? Math.min(held, frameAt(words[before.to].start * fps + BIG_ENTRANCE + BIG_FADE)) : 0;
+    let rows = usual;
+    let free = held;
+    let spans = place(m, rows, free, end, least);
+    const readable = () => spans.every((x) => x.to - x.from >= least);
+    for (let at = held; at >= landed && !readable(); at--) {
+      for (const way of [usual, regroup(m, usual.flat(), measure, at, end, least)]) {
+        if (!way || readable()) continue;
+        [rows, free, spans] = [way, at, place(m, way, at, end, least)];
+      }
+    }
+    if (!readable()) [rows, free, spans] = [usual, held, place(m, usual, held, end, least)];
+    if (before && free < held) before.until = (free - BIG_FADE) / fps;
+    rows.forEach((row, i) => {
+      const { from, to } = spans[i];
+      const start = words[row[0]].start;
+      const prev = spans[i - 1];
+      captions.push({
+        row, from, to,
+        enter: from > frameAt(start * fps) ? from : Math.round(start * fps) - 1,
+        follows: prev !== undefined && prev.to > prev.from && from <= prev.to + 1,
+      });
+    });
+  }
+  return { big, captions, least };
+};
+
+/** Words in a caption line that is up for less than CAPTION_HOLD. */
+const unread = (/** @type {ReturnType<typeof layOut>} */ { captions, least }) =>
+  new Set(captions.flatMap((l) => (l.to - l.from < least ? l.row : [])));
+
+/**
+ * The phrases that get a big line, in the order they are spoken. The words around
+ * it outrank it: a phrase is dropped, back into the captions, where its big line
+ * would leave any of them too little time to be read, or an earlier big line too
+ * little time for its hold. The template, its dimming and the music all follow this.
+ * @param {Speech} m
+ * @returns {Span[]}
+ */
+export const keptEmphasis = (m) => {
+  const open = expandAt(m.pauses, m.duration);
+  const asked = m.emphasis.filter((p) => m.words[p.from].start >= open).sort((a, b) => a.from - b.from);
+  /** @type {Span[]} */
+  const kept = [];
+  let now = layOut(m, kept, roughWidth);
+  // Speech can be too quick to read with no big line at all: that is not a phrase's fault.
+  const anyway = unread(now);
+  for (const p of asked) {
+    const next = layOut(m, [...kept, p], roughWidth);
+    const held = now.big.every((b, i) => {
+      const read = m.words[b.to].start + BIG_ENTRANCE / m.fps + BIG_HOLD;
+      return next.big[i].until >= Math.min(read, b.until) - 1e-6;
+    });
+    if (!held || [...unread(next)].some((i) => !anyway.has(i))) continue;
+    kept.push(p);
+    now = next;
+  }
+  return kept;
+};
+
+/**
+ * What is on screen when: the big lines kept, and every caption line.
+ * @param {Speech} m
+ * @param {(text: string) => number} measure
+ */
+export const screenPlan = (m, measure) => {
+  const { big, captions } = layOut(m, keptEmphasis(m), measure);
+  return { big, captions };
 };
 
 /** @param {Timed} m */

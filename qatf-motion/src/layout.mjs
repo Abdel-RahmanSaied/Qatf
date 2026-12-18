@@ -2,7 +2,9 @@
 // in Node with a fake and in the template with one built from the real font.
 
 const CAPTION_GAP = 32;
-const MAX_WORDS = 4;
+/** Widest a caption line may be, in pixels. */
+export const CAPTION_WIDTH = 840;
+export const MAX_WORDS = 4;
 const BREATH_SLACK = 0.12;
 const MAX_TITLE_LINES = 3;
 
@@ -50,6 +52,25 @@ const fit = (list, width, maxWidth, maxItems = Infinity) => {
 };
 
 /**
+ * Whether the speaker takes a breath between words `a` and `b`.
+ * @param {{ start: number }[]} words
+ * @param {[number, number][]} pauses
+ * @param {number} a
+ * @param {number} b
+ */
+export const breathBetween = (words, pauses, a, b) =>
+  pauses.some(([from, to]) => words[a].start < from && words[b].start >= to - BREATH_SLACK);
+
+/**
+ * Width of a caption line, the gaps between its words included.
+ * @param {{ text: string }[]} words
+ * @param {number[]} row
+ * @param {(text: string) => number} measure
+ */
+export const rowWidth = (words, row, measure) =>
+  row.reduce((s, i) => s + measure(words[i].text), 0) + CAPTION_GAP * (row.length - 1);
+
+/**
  * Caption lines as groups of word indexes: the speaker's pauses split first,
  * then measured width, shared out evenly. Words with `caption: false` and any
  * index in `skip` are left out (and break the line they sit in).
@@ -66,13 +87,12 @@ export const breakCaptionLines = (words, pauses, measure, maxWidth, skip = new S
   let prev = -2;
   words.forEach((w, i) => {
     if (!w.caption || skip.has(i)) return;
-    const breath = prev >= 0 && pauses.some(([a, b]) => words[prev].start < a && w.start >= b - BREATH_SLACK);
+    const breath = prev >= 0 && breathBetween(words, pauses, prev, i);
     if (prev !== i - 1 || breath) groups.push([]);
     groups[groups.length - 1].push(i);
     prev = i;
   });
-  const width = (/** @type {number[]} */ row) =>
-    row.reduce((s, i) => s + measure(words[i].text), 0) + CAPTION_GAP * (row.length - 1);
+  const width = (/** @type {number[]} */ row) => rowWidth(words, row, measure);
   return groups.flatMap((g) => fit(g, width, maxWidth, MAX_WORDS));
 };
 
@@ -110,6 +130,35 @@ export const titleLines = (title, accent, measure, maxWidth) => {
     total--;
   }
   return segs.flatMap((s, n) => split[n].map((row) => ({ text: row.join(" "), accent: s.accent })));
+};
+
+/** A title's line pitch, in ems. */
+export const TITLE_LEADING = 1.46;
+/** How far the accent's bar reaches past its ink on every side, in ems. */
+export const BAR_MARGIN = 0.14;
+/** Clear space between the bar and the ink of the lines beside it, in ems. */
+const BAR_GAP = 0.06;
+
+/**
+ * Where a title's baselines sit, and the accent's bar, in ems from the top of the
+ * first line's box. The accent is the card's own colour, so any ink outside its
+ * bar disappears: the bar is drawn round the line's real ink, and lines move
+ * apart where it would otherwise touch one of them.
+ * @param {{ ascent: number, descent: number, accent: boolean }[]} lines ink above and below the baseline
+ * @param {{ ascent: number, descent: number }} font
+ * @returns {{ rows: { baseline: number, bar?: { top: number, bottom: number } }[], bottom: number }}
+ */
+export const titleStack = (lines, font) => {
+  let baseline = (TITLE_LEADING - font.ascent - font.descent) / 2 + font.ascent - TITLE_LEADING;
+  let above = -Infinity;
+  const rows = lines.map(({ ascent, descent, accent }, i) => {
+    const margin = accent ? BAR_MARGIN : 0;
+    baseline += TITLE_LEADING;
+    if (accent || lines[i - 1]?.accent) baseline = Math.max(baseline, above + BAR_GAP + margin + ascent);
+    above = baseline + descent + margin;
+    return { baseline, ...(accent ? { bar: { top: baseline - ascent - margin, bottom: above } } : {}) };
+  });
+  return { rows, bottom: above };
 };
 
 /**
