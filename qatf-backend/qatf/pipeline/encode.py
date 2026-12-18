@@ -347,6 +347,45 @@ def _track_args(track: Track | None, cmd_path: Path,
     return write_sendcmd(track, cmd_path, *src), x0
 
 
+def render_clip(index: int, clip: Clip, video: Path, words: list[Word],
+                out_dir: Path, work: Path, *, total: int = 1,
+                mode: str = "crop", font: str | None = None,
+                captions: bool = True, per_line: int = CAPTION_MAX_WORDS,
+                caption_style: str = DEFAULT_CAPTION_STYLE,
+                crf: int = 20, fps: float | None = None,
+                width: int = TARGET_W, height: int = TARGET_H,
+                codec: str = DEFAULT_CODEC, ten_bit: bool = False,
+                preset: str = DEFAULT_PRESET,
+                tracks: list[Track] | None = None,
+                src: tuple[int, int] | None = None,
+                on_progress: Callable[[int, int, float], None] | None = None,
+                ) -> Path:
+    """Render clip `index` (1-based) of a plan of `total`: its captions, its
+    crop path under `track` mode, and the encode. The body of `render_all`'s
+    loop, so a caller that drives clips one at a time (the Finished path) gets
+    exactly what a whole-plan render gets.
+
+    `tracks` is the plan's list, positional like `render_all`'s: this clip's
+    is `tracks[index - 1]`, and a missing one degrades to a centre crop."""
+    if mode == "track" and src is None:
+        raise ReframeNotConfigured(
+            "track mode needs the source dimensions as src=(w, h) — stage 4c "
+            "solves in normalised units and this is where they become pixels")
+    stem = clip_stem(index, clip)
+    ass = (build_ass(clip, words, work / f"{stem}.ass", per_line=per_line,
+                     font=font, style=caption_style)
+           if captions else None)
+    track = tracks[index - 1] if tracks and index <= len(tracks) else None
+    cmd_path, x0 = (_track_args(track, work / f"{stem}.cmd", src)
+                    if mode == "track" else (None, None))
+    clip_progress = ((lambda s: on_progress(index, total, s))
+                     if on_progress else None)
+    return render(video, clip, ass, out_dir / f"{stem}.mp4", mode,
+                  crf=crf, fps=fps, width=width, height=height,
+                  codec=codec, ten_bit=ten_bit, preset=preset,
+                  cmd_path=cmd_path, x0=x0, on_progress=clip_progress)
+
+
 def render_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
                work: Path, *, mode: str = "crop", font: str | None = None,
                captions: bool = True, per_line: int = CAPTION_MAX_WORDS,
@@ -393,19 +432,13 @@ def render_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
     for i, clip in enumerate(clips, 1):
         if should_stop and should_stop():
             break
-        stem = clip_stem(i, clip)
-        ass = (build_ass(clip, words, work / f"{stem}.ass", per_line=per_line,
-                         font=font, style=caption_style)
-               if captions else None)
-        cmd_path, x0 = (_track_args(tracks[i - 1] if tracks and i <= len(tracks) else None,
-                                    work / f"{stem}.cmd", src)
-                        if mode == "track" else (None, None))
-        clip_progress = ((lambda s, _i=i: on_progress(_i, total, s))
-                         if on_progress else None)
-        out = render(video, clip, ass, out_dir / f"{stem}.mp4", mode,
-                     crf=crf, fps=fps, width=width, height=height,
-                     codec=codec, ten_bit=ten_bit, preset=preset,
-                     cmd_path=cmd_path, x0=x0, on_progress=clip_progress)
+        out = render_clip(i, clip, video, words, out_dir, work, total=total,
+                          mode=mode, font=font, captions=captions,
+                          per_line=per_line, caption_style=caption_style,
+                          crf=crf, fps=fps, width=width, height=height,
+                          codec=codec, ten_bit=ten_bit, preset=preset,
+                          tracks=tracks,
+                          src=src, on_progress=on_progress)
         outputs.append(out)
         if on_clip:
             on_clip(i, total, clip, out)

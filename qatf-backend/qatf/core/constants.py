@@ -424,3 +424,22 @@ FINISH_SCALES = {"1080p": 1.0, "1440p": 4 / 3, "4k": 2.0}
 #: The largest scale a Finished render may use. The service refuses above 2.
 #: Task 18's 4K measurement may lower this to 4 / 3.
 FINISH_MAX_SCALE = 2.0
+
+# --- Finished clips: prepare and deliver (stages 5d, 5f) ---------------------
+#: The prepared video is cut at this multiple of the output size, so the
+#: template's zooms (up to 1.24x) stay sharp: 1296x2304 for 1080p.
+PREP_SCALE = 1.2
+#: x264 CRF and GOP for it. A short GOP because Remotion seeks to arbitrary
+#: frames, and a long one makes every seek decode from far back.
+PREP_CRF = 14
+PREP_GOP = 15
+#: The voice is normalised to -16 LUFS, true peak -1.5 dBTP, before it is mixed.
+VOICE_LOUDNORM = "loudnorm=I=-16:TP=-1.5"
+#: Music bed gain and ducking, both from the approved test clip (the bed sits
+#: about 7 LU under the voice). UNMEASURED beyond that one clip.
+BED_GAIN = 0.5
+DUCK = "sidechaincompress=threshold=0.03:ratio=5:attack=40:release=420"
+#: How an H.265 Finished clip reaches the iPhone: `direct` has the motion
+#: service write H.265 and deliver only re-tags it; `reencode` has it write
+#: H.264 that deliver re-encodes. Task 18 measures and may change this.
+FINISH_H265_ROUTE = "direct"

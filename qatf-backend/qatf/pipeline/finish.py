@@ -31,7 +31,7 @@ from ..core.types import Clip, Detection, Word
 from ..core.utils import log
 from . import detect, emphasis, framing
 from .captions import is_rtl
-from .encode import REFRAME_MODES
+from .encode import CODECS, PRESETS, REFRAME_MODES, even, filtergraph
 
 #: A module global that `finish_scale` reads at call time, so a test can patch
 #: it here. The value itself is set in `core/constants.py`.
@@ -353,3 +353,109 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
         "bed": rel_to_root(paths.bed, root),
     })
     return manifest
+
+
+# -- stages 5d and 5f: prepare and deliver ---------------------------------------
+
+def prepare_cmds(video: Path, clip: Clip, paths: ClipPaths, *, mode: str,
+                 out_size: tuple[int, int], cmd_path: Path | None = None,
+                 x0: int | None = None) -> list[list[str]]:
+    """The three ffmpeg commands of stage 5d, in the order they run.
+
+    1. the clip cut and reframed at `PREP_SCALE` x `out_size` (1296x2304 for
+       1080x1920), no captions, muted: the template draws those. H.264 at a
+       short GOP because Remotion seeks. The source's frame rate is kept
+       (never `-r`), and `-ss` sits before `-i` as everywhere else.
+    2. the voice alone as a 48 kHz WAV, loudness-normalised.
+    3. the prepared video's last frame as a JPEG, which the end card holds.
+       It reads command 1's output, so it must run after it.
+
+    `cmd_path` and `x0` are `track` mode's, passed to `filtergraph` as `render`
+    does. Every command ends with its output path."""
+    w, h = out_size
+    size = (even(round(w * K.PREP_SCALE)), even(round(h * K.PREP_SCALE)))
+    cut = ["-ss", f"{clip.start:.3f}", "-i", str(video), "-t", f"{clip.duration:.3f}"]
+    for p in (paths.prep, paths.voice, paths.last):
+        Path(p).parent.mkdir(parents=True, exist_ok=True)
+    video_cmd = [
+        "ffmpeg", "-y", *cut,
+        "-filter_complex", filtergraph(mode, None, *size, cmd_path=cmd_path, x0=x0),
+        "-map", "[v]", "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(K.PREP_CRF),
+        "-g", str(K.PREP_GOP), "-pix_fmt", "yuv420p",
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-movflags", "+faststart", str(paths.prep),
+    ]
+    voice_cmd = [
+        "ffmpeg", "-y", *cut, "-vn", "-map", "0:a:0",
+        "-af", K.VOICE_LOUDNORM, "-ar", "48000", "-c:a", "pcm_s16le", str(paths.voice),
+    ]
+    # `-update 1` without a frame limit writes every frame of the last 0.2 s
+    # over one file, so what is left is the true last frame.
+    last_cmd = [
+        "ffmpeg", "-y", "-sseof", "-0.2", "-i", str(paths.prep),
+        "-q:v", "2", "-update", "1", str(paths.last),
+    ]
+    return [video_cmd, voice_cmd, last_cmd]
+
+
+def deliver_cmd(paths: ClipPaths, *, duration: float, codec: str, preset: str,
+                crf: int, reencode: bool, music: bool) -> list[str]:
+    """Stage 5f: the motion video plus the sound, tagged for iPhone.
+
+    `duration` is the length of `paths.motion`: the clip's duration PLUS the end
+    card's seconds when there is one (`qatf-motion`'s `totalSeconds`). The caller
+    passes it; it is not derivable here.
+
+    The video is stream-copied, or re-encoded with `CODECS[codec]` at
+    `preset`/`crf` when `reencode` (the H.264-then-re-encode H.265 route).
+    The voice is padded with silence to exactly `duration` (`apad=whole_dur`),
+    so the voice is never cut and the audio never outruns the video; `-t` pins
+    the file to `duration` as well. That holds with `music=False` too: the voice
+    alone is padded the same way, so the file's audio always ends with its video.
+    With `music` the bed (`BED_GAIN`) is ducked by the voice (`DUCK`) and mixed
+    under it; `normalize=0` keeps the voice at the level `loudnorm` set.
+
+    H.265 is tagged `hvc1` whether copied or re-encoded: without it QuickTime,
+    Safari and iOS refuse a valid file. BT.709 colour is tagged always. The
+    output path is last."""
+    if codec not in CODECS:
+        raise ValueError(f"unknown codec, expected one of {tuple(CODECS)}")
+    if preset not in PRESETS:
+        raise ValueError(f"unknown preset, expected one of {PRESETS}")
+    d = f"{duration:.3f}"
+    cmd = ["ffmpeg", "-y", "-i", str(paths.motion), "-i", str(paths.voice)]
+    voice = f"apad=whole_dur={d},aformat=channel_layouts=stereo"
+    if music:
+        cmd += ["-i", str(paths.bed)]
+        graph = (f"[1:a]{voice},asplit=2[vsc][vmix];"
+                 f"[2:a]volume={K.BED_GAIN}[bed];"
+                 f"[bed][vsc]{K.DUCK}[ducked];"
+                 "[vmix][ducked]amix=inputs=2:normalize=0:duration=first[a]")
+    else:
+        graph = f"[1:a]{voice}[a]"
+    if reencode:
+        # An encoder writes the colour tags of the FRAMES it is given, and the
+        # motion video's carry none, so the output flags alone leave the
+        # primaries and transfer "unknown". Setting them on the frames is what
+        # reaches the stream. A stream copy has no frames: its flags land as is.
+        graph = ("[0:v:0]setparams=color_primaries=bt709:color_trc=bt709:"
+                 "colorspace=bt709[v];" + graph)
+        cmd += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]"]
+    else:
+        cmd += ["-filter_complex", graph, "-map", "0:v:0", "-map", "[a]"]
+    if reencode:
+        spec = CODECS[codec]
+        cmd += ["-c:v", spec["encoder"], "-preset", preset, "-crf", str(crf),
+                "-pix_fmt", spec["pix_fmt"], "-profile:v", spec["profile"]]
+        cmd += [a for a in spec["extra"] if a != "-tag:v" and a != "hvc1"]
+    else:
+        cmd += ["-c:v", "copy"]
+    if codec == "h265":
+        cmd += ["-tag:v", "hvc1"]
+    cmd += [
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+        "-t", d, "-movflags", "+faststart", str(paths.out),
+    ]
+    return cmd

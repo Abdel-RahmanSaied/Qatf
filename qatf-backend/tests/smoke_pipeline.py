@@ -3733,4 +3733,126 @@ finally:
     utils.subprocess = _real_sub
 check("a VFR timebase falls back to the average rate", _vfr == 30000 / 1001)
 
+section("finished clips — prepare and deliver")
+from qatf.core import constants as _K13  # noqa: E402
+
+_PX = finish.clip_paths(ROOT / "job" / ".work", ROOT / "job" / "clips", "01-t")
+_vid = Path("in.mov")
+_clip = Clip(10.0, 14.0, "t")
+_prep = finish.prepare_cmds(_vid, _clip, _PX, mode="crop", out_size=(1080, 1920))
+check("prepare is three commands", len(_prep) == 3)
+_c1, _c2, _c3 = _prep
+check("the video command has no audio map and is muted",
+      "-an" in _c1 and "0:a?" not in _c1 and "0:a:0" not in _c1)
+check("the video command is crf 14, GOP 15, x264 veryfast",
+      _c1[_c1.index("-crf") + 1] == "14" and _c1[_c1.index("-g") + 1] == "15"
+      and "libx264" in _c1 and _c1[_c1.index("-preset") + 1] == "veryfast")
+check("the prepared size is 1.2x, even",
+      "scale=1296:2304" in _c1[_c1.index("-filter_complex") + 1])
+check("the prepared video carries no captions",
+      "ass=" not in _c1[_c1.index("-filter_complex") + 1])
+check("-ss goes before -i and the frame rate is never forced",
+      _c1.index("-ss") < _c1.index("-i") and "-r" not in _c1 and "-r" not in _c2)
+check("the voice is loudness-normalised, 48 kHz, video dropped",
+      "loudnorm=I=-16:TP=-1.5" in _c2 and "-vn" in _c2 and _c2[_c2.index("-ar") + 1] == "48000"
+      and _c2[-1] == str(_PX.voice))
+check("the last frame reads the prepared video and writes the jpeg",
+      str(_PX.prep) in _c3 and _c3[-1] == str(_PX.last))
+check("each prepare command ends with its output",
+      [c[-1] for c in _prep] == [str(_PX.prep), str(_PX.voice), str(_PX.last)])
+_odd = finish.prepare_cmds(_vid, _clip, _PX, mode="blur", out_size=(1216, 2160))
+check("an odd product is rounded to even",
+      "scale=1458:2592:" in _odd[0][_odd[0].index("-filter_complex") + 1])
+_trk = finish.prepare_cmds(_vid, _clip, _PX, mode="track", out_size=(1080, 1920),
+                           cmd_path=Path("w/01.cmd"), x0=438)
+check("track mode passes its crop path and start through",
+      "sendcmd=f='w/01.cmd'" in _trk[0][_trk[0].index("-filter_complex") + 1]
+      and "x=438" in _trk[0][_trk[0].index("-filter_complex") + 1])
+raises("an unknown reframe is refused", ValueError, finish.prepare_cmds,
+       _vid, _clip, _PX, mode="zoom", out_size=(1080, 1920))
+
+_kw = dict(duration=9.2, codec="h265", preset="slow", crf=22, reencode=False, music=True)
+_d = finish.deliver_cmd(_PX, **_kw)
+_dj = " ".join(_d)
+check("deliver copies the video for a direct H.265", _d[_d.index("-c:v") + 1] == "copy")
+check("deliver tags H.265 hvc1 and BT.709", "-tag:v hvc1" in _dj and _dj.count("bt709") == 3)
+check("deliver ends with the output path", _d[-1] == str(_PX.out))
+check("deliver reads the motion video, the voice and the bed",
+      [_d[i + 1] for i, a in enumerate(_d) if a == "-i"]
+      == [str(_PX.motion), str(_PX.voice), str(_PX.bed)])
+check("the bed is ducked by the voice under the pad-to-length voice",
+      "sidechaincompress" in _dj and "volume=0.5" in _dj and "apad=whole_dur=9.200" in _dj
+      and "amix=inputs=2:normalize=0" in _dj)
+check("the file is pinned to the video's length", _d[_d.index("-t") + 1] == "9.200")
+_nm = finish.deliver_cmd(_PX, **{**_kw, "music": False})
+check("without music there is no bed input and no sidechain",
+      "sidechaincompress" not in " ".join(_nm) and str(_PX.bed) not in _nm
+      and _nm.count("-i") == 2)
+check("without music the voice is still padded to the video",
+      "apad=whole_dur=9.200" in " ".join(_nm))
+_re = finish.deliver_cmd(_PX, **{**_kw, "reencode": True})
+check("a re-encode names the codec and the job's preset and crf",
+      "libx265" in _re and _re[_re.index("-preset") + 1] == "slow"
+      and _re[_re.index("-crf") + 1] == "22" and "copy" not in _re)
+check("a re-encoded H.265 is tagged hvc1 exactly once", _re.count("hvc1") == 1)
+check("a re-encode sets BT.709 on the frames, which is what the encoder writes",
+      "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709" in " ".join(_re)
+      and "setparams" not in _dj)
+_h264 = finish.deliver_cmd(_PX, **{**_kw, "codec": "h264", "reencode": True})
+check("H.264 is not tagged hvc1", "hvc1" not in _h264 and "libx264" in _h264)
+raises("an unknown codec is refused", ValueError,
+       finish.deliver_cmd, _PX, **{**_kw, "codec": "vp9"})
+raises("an unknown preset is refused", ValueError,
+       finish.deliver_cmd, _PX, **{**_kw, "preset": "zz"})
+check("the constants are the brief's values",
+      (_K13.PREP_SCALE, _K13.PREP_CRF, _K13.PREP_GOP, _K13.BED_GAIN, _K13.FINISH_H265_ROUTE)
+      == (1.2, 14, 15, 0.5, "direct")
+      and _K13.VOICE_LOUDNORM == "loudnorm=I=-16:TP=-1.5"
+      and _K13.DUCK == "sidechaincompress=threshold=0.03:ratio=5:attack=40:release=420")
+
+# render_all must produce what it did before render_clip was extracted. The
+# expected lists were captured from the pre-extraction code on these fixtures.
+import json as _j13  # noqa: E402
+
+_EXPECT = _j13.loads((Path(__file__).resolve().parent / "fixtures"
+                      / "render_all_pre_extraction.json").read_text(encoding="utf-8"))
+_cap: list[list[str]] = []
+
+
+def _norm(cmd):
+    return [re.sub(r"'[^']*pinwork/", "'W/", c.replace("\\\\", "/").replace("\\", "/"))
+            for c in cmd]
+
+
+_real_run13 = pipeline.encode.run
+pipeline.encode.run = lambda cmd, quiet=True, on_output=None: _cap.append(list(cmd))
+_w13 = [Word(f"w{i}", i * 0.5, i * 0.5 + 0.4) for i in range(40)]
+_c13 = [Clip(1, 6, "alpha"), Clip(8, 13, "beta")]
+_work13 = Path(tempfile.mkdtemp()) / "pinwork"
+try:
+    for _mode in ("crop", "blur", "track"):
+        _cap.clear()
+        _k = dict(mode=_mode, caption_style="pop", crf=18, preset="fast", codec="h265")
+        if _mode == "track":
+            _k["src"] = (1280, 720)
+        encode.render_all(Path("in.mov"), _c13, _w13, Path("OUT"), _work13, **_k)
+        check(f"render_all commands are unchanged: {_mode}",
+              [_norm(c) for c in _cap] == _EXPECT[_mode])
+    _cap.clear()
+    encode.render_all(Path("in.mov"), _c13, _w13, Path("OUT"), _work13, captions=False,
+                      codec="h264", ten_bit=True, fps=25.0, on_progress=lambda *a: None)
+    check("render_all commands are unchanged: plain 10-bit h264 at a fixed rate",
+          [_norm(c) for c in _cap] == _EXPECT["plain"])
+finally:
+    pipeline.encode.run = _real_run13
+_cap.clear()
+pipeline.encode.run = lambda cmd, quiet=True, on_output=None: _cap.append(list(cmd))
+try:
+    encode.render_clip(2, _c13[1], Path("in.mov"), _w13, Path("OUT"), _work13,
+                       total=2, caption_style="pop", crf=18, preset="fast", codec="h265")
+finally:
+    pipeline.encode.run = _real_run13
+check("render_clip alone makes the command render_all makes for that clip",
+      [_norm(c) for c in _cap] == [_EXPECT["crop"][1]])
+
 raise SystemExit(report())
