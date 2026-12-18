@@ -185,7 +185,7 @@ export const en = {
     finishTitle: "Look",
     finishCaptions: "Captions only (fast)",
     finishCaptionsHelp: "The moment from your video, with captions on it.",
-    finishTemplate: "Finished (about 3x slower)",
+    finishTemplate: "Finished (about 4x slower)",
     finishTemplateHelp: "Also adds an opening title, up to two big lines of text, gentle zooms and a closing card.",
     finishDown: "Finished isn't available: the part of the server that makes it isn't running.",
     finishDownPicked: "The part of the server that makes Finished clips isn't running. You can still start. If it isn't back in time, you get clips with captions only, and the video page tells you.",

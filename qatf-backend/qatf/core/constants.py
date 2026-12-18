@@ -428,8 +428,9 @@ END_SECONDS = 3.2
 #: `source` and a custom WxH are not in this table and render at 1080p.
 FINISH_SCALES = {"1080p": 1.0, "1440p": 4 / 3, "4k": 2.0}
 #: The largest scale a Finished render may use. The service refuses above 2.
-#: 4K is allowed because it costs about 4.5x a captions-only 4K render, but it
-#: needs over 14 GiB of memory (docs/quality.md): lower this on a smaller host.
+#: 4K stays allowed on its measured time; its memory peak is in docs/quality.md.
+#: Where that does not fit, Chrome or the whole service is killed mid-render and
+#: the clip is delivered with captions only, with a note saying so.
 FINISH_MAX_SCALE = 2.0
 
 # --- Finished clips: prepare and deliver (stages 5d, 5f) ---------------------
