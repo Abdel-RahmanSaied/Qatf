@@ -144,7 +144,7 @@ def find_phrase(words: list[Word], phrase: str) -> tuple[int, int] | None:
     if not want:
         return None
     cand = [(i, token_key(w.text)) for i, w in enumerate(words)
-            if w.text.strip() and not w.text.endswith(TATWEEL)]
+            if w.text.strip() and not w.text.rstrip().endswith(TATWEEL)]
     cand = [(i, k) for i, k in cand if k]
     n = len(want)
     for s in range(len(cand) - n + 1):

@@ -3449,9 +3449,20 @@ if _link is not None:
         ROOT,
     )
 check(
-    "a tie between Arabic and English words reads left to right",
-    finish.direction([Word("هل", 0, 1), Word("hi", 1, 2)]) == "ltr",
+    "a tie goes to the first word that votes",
+    finish.direction([Word("هل", 0, 1), Word("hi", 1, 2)]) == "rtl"
+    and finish.direction([Word("hi", 0, 1), Word("هل", 1, 2)]) == "ltr",
 )
+check(
+    "numbers and English terms do not turn Arabic tech talk left to right",
+    finish.direction([Word(t, 0, 1) for t in ["هل", "2024", "في", "AI", "API"]]) == "rtl",
+)
+check(
+    "digits and punctuation alone cast no vote",
+    finish.direction([Word("هل", 0, 1), Word("2024", 1, 2), Word("...", 2, 3)]) == "rtl",
+)
+check("a clip with no letters reads left to right",
+      finish.direction([Word("42", 0, 1)]) == "ltr")
 check(
     "blank words do not vote",
     finish.direction([Word("هل", 0, 1), Word(" ", 1, 2), Word("", 2, 3)]) == "rtl",
@@ -3579,7 +3590,8 @@ check(
     "no face inside the clip is None",
     finish.face_from(_dets[3:], _clip, mode="crop", src=(1920, 1080)) is None,
 )
-_fc = finish.face_centre(ROOT / "missing.mp4", _clip, ROOT / "fw")
+_fc = finish.face_centre(
+    ROOT / "missing.mp4", _clip, ROOT / "fw", mode="crop", src=(1920, 1080))
 check(
     "no cache and no usable detector: the default point, never an exception",
     _fc == {"x": 0.5, "y": 0.35, "source": "default"},
@@ -3593,15 +3605,132 @@ detect.write_cache(
     [(8.0, 22.0)],
     [_Det(t=11.0, cx=0.5, cy=0.3, w=0.1, h=0.1)],
 )
-_real_probe = finish.probe_video
-finish.probe_video = lambda _p: {"width": 1920, "height": 1080}
-try:
-    _fc2 = finish.face_centre(_vid, _clip, ROOT / "fw")
-finally:
-    finish.probe_video = _real_probe
+_fc2 = finish.face_centre(_vid, _clip, ROOT / "fw", mode="crop", src=(1920, 1080))
 check(
     "cached detections from any tier are used and say so",
     _fc2 == {"x": 0.5, "y": 0.3, "source": "cached"},
 )
+_long = Clip(10.0, 60.0, "t")
+detect.write_cache(
+    ROOT / "fw2",
+    detect.cache_key(_vid, "yunet", "best"),
+    [(10.0, 11.0)],
+    [_Det(t=10.5, cx=0.9, cy=0.9, w=0.1, h=0.1)],
+)
+_fc3 = finish.face_centre(_vid, _long, ROOT / "fw2", mode="crop", src=(1920, 1080))
+check(
+    "a cache covering 1s of a 50s clip is not reported as cached",
+    _fc3["source"] != "cached" and _fc3 == {"x": 0.5, "y": 0.35, "source": "default"},
+)
+raises(
+    "mode is required: no silent crop default",
+    TypeError,
+    finish.face_centre,
+    _vid,
+    _clip,
+    ROOT / "fw",
+    src=(1920, 1080),
+)
+raises(
+    "src is required too",
+    TypeError,
+    finish.face_centre,
+    _vid,
+    _clip,
+    ROOT / "fw",
+    mode="blur",
+)
+raises(
+    "an unknown reframe mode is refused, not treated as crop",
+    FinishOptionInvalid,
+    finish.face_centre,
+    _vid,
+    _clip,
+    ROOT / "fw",
+    mode="zoom",
+    src=(1920, 1080),
+)
+_blur_c = finish.face_centre(_vid, _clip, ROOT / "fw", mode="blur", src=(1920, 1080))
+check(
+    "the same cached face lands lower in a blur frame than in a crop",
+    _blur_c["source"] == "cached" and _blur_c["y"] > _fc2["y"],
+)
+check(
+    "a word ending in a tatweel then a space is still not captioned",
+    finish.build_manifest(
+        Clip(10.0, 11.0, "t"),
+        [Word("كـ ", 10.0, 10.2), Word("هل", 10.2, 10.5)],
+        **_kw,
+        codec="h264",
+        preset="medium",
+    )["words"][0]["caption"]
+    is False,
+)
+check(
+    "emphasis reads across a tatweel word with a trailing space, like captions",
+    emphasis.find_phrase([Word("هل", 0, 1), Word("كـ ", 1, 2), Word("سعي", 2, 3)], "هل سعي")
+    == (0, 2),
+)
+_logged: list[str] = []
+_real_log = finish.log
+finish.log = _logged.append
+try:
+    finish.build_manifest(
+        Clip(10.0, 11.0, "secret title", emphasis=["غير موجود"]),
+        W,
+        **dict(_kw, paths=finish.clip_paths(ROOT / "w", ROOT / "o", "07-secret-title")),
+        codec="h264",
+        preset="medium",
+    )
+finally:
+    finish.log = _real_log
+check(
+    "a skipped phrase is logged by clip number, never by title or phrase",
+    len(_logged) == 1
+    and "clip 07" in _logged[0]
+    and "secret" not in _logged[0]
+    and "موجود" not in _logged[0],
+)
+_real_sub = utils.subprocess
+_secret = str(ROOT / "my-secret-video.mp4")
+
+
+def _fake_probe(out: str, code: int = 0, err: str = ""):
+    return types.SimpleNamespace(
+        run=lambda *a, **k: types.SimpleNamespace(returncode=code, stdout=out, stderr=err))
+
+
+def _fps_error(fake) -> str:
+    utils.subprocess = fake
+    try:
+        utils.probe_fps(_secret)
+    except CommandFailed as exc:
+        return str(exc)
+    finally:
+        utils.subprocess = _real_sub
+    return ""
+
+
+_e1 = _fps_error(_fake_probe("", 1, f"{_secret}: No such file or directory"))
+check(
+    "an ffprobe failure says so without the path or ffprobe's stderr",
+    _e1 == "ffprobe could not read the source's frame rate" and "secret" not in _e1,
+)
+_e2 = _fps_error(_fake_probe("r_frame_rate=240/1\navg_frame_rate=240/1\n"))
+check(
+    "a 240 fps source is named as above the template's limit, not as unreadable",
+    "above the 120 fps" in _e2 and "240" not in _e2 and "secret" not in _e2,
+)
+_e3 = _fps_error(_fake_probe("r_frame_rate=0/0\navg_frame_rate=0/0\n"))
+check(
+    "an unreadable rate says so without the path",
+    _e3 == "ffprobe could not read the source's frame rate",
+)
+utils.subprocess = _fake_probe("r_frame_rate=90000/1\navg_frame_rate=30000/1001\n")
+try:
+    _vfr = utils.probe_fps(_secret)
+finally:
+    utils.subprocess = _real_sub
+check("a VFR timebase falls back to the average rate", _vfr == 30000 / 1001)
 
 raise SystemExit(report())

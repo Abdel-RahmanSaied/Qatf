@@ -124,7 +124,10 @@ def probe_fps(path) -> float:
     `r_frame_rate` first. Variable-rate phone footage can report a timebase
     there (`90000/1`) or nothing (`0/0`); `avg_frame_rate` is then the honest
     answer. Raises `CommandFailed` when neither is usable — a Finished render
-    must never fall back to a guessed 30."""
+    must never fall back to a guessed 30.
+
+    No message here carries the path or ffprobe's stderr: both quote the
+    caller's file name into the job record."""
     out = subprocess.run(
         [binary("ffprobe"), "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=r_frame_rate,avg_frame_rate",
@@ -132,13 +135,18 @@ def probe_fps(path) -> float:
         capture_output=True, text=True,
     )
     if out.returncode != 0:
-        raise CommandFailed(f"ffprobe failed on {path}: {(out.stderr or '').strip()}")
-    fields = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
-    for key in ("r_frame_rate", "avg_frame_rate"):
-        rate = parse_rate(fields.get(key, ""))
+        raise CommandFailed("ffprobe could not read the source's frame rate")
+    fields = dict(line.split("=", 1) for line in (out.stdout or "").splitlines()
+                  if "=" in line)
+    rates = [parse_rate(fields.get(key, "")) for key in ("r_frame_rate", "avg_frame_rate")]
+    for rate in rates:
         if rate is not None and rate <= _MAX_FPS:
             return rate
-    raise CommandFailed(f"could not read a frame rate from {path}")
+    if any(rate is not None for rate in rates):
+        raise CommandFailed(
+            f"the source's frame rate is above the {_MAX_FPS} fps the finished "
+            f"template supports")
+    raise CommandFailed("ffprobe could not read the source's frame rate")
 
 
 def probe_duration(path) -> float | None:

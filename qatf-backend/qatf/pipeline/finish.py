@@ -19,6 +19,7 @@ An orchestrating module, like `encode.py`: it may import other stages
 from __future__ import annotations
 
 import statistics
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,9 +28,10 @@ from ..core import constants as K
 from ..core.constants import END_CARD_LABELS, FACE_DEFAULT, FINISH_SCALES, FINISH_TEMPLATES
 from ..core.errors import FinishOptionInvalid, MotionRootMismatch, QatfError
 from ..core.types import Clip, Detection, Word
-from ..core.utils import log, probe_video
+from ..core.utils import log
 from . import detect, emphasis, framing
 from .captions import is_rtl
+from .encode import REFRAME_MODES
 
 #: A module global that `finish_scale` reads at call time, so a test can patch
 #: it here. The value itself is set in `core/constants.py`.
@@ -105,14 +107,32 @@ def rel_to_root(path: Path, root: Path) -> str:
 
 # -- what the template is told ----------------------------------------------
 
-def direction(words: list[Word]) -> str:
-    """`rtl` when more non-blank words carry right-to-left text than do not.
+def _strong(text: str) -> str | None:
+    """`rtl` / `ltr` for a word holding a strong-direction letter, else None.
 
-    Counted, not read off the first character: one English brand name opening
-    an Arabic clip must not flip the whole layout. A tie reads left to right."""
-    texts = [w.text for w in words if w.text.strip()]
-    rtl = sum(1 for t in texts if is_rtl(t))
-    return "rtl" if rtl > len(texts) - rtl else "ltr"
+    Digits and punctuation have no direction of their own, so `2024` or `؟`
+    alone casts no vote — otherwise an Arabic talk full of years would read
+    left to right."""
+    if is_rtl(text):
+        return "rtl"
+    if any(unicodedata.bidirectional(ch) == "L" for ch in text):
+        return "ltr"
+    return None
+
+
+def direction(words: list[Word]) -> str:
+    """The clip's reading direction, by counting words, not by its first letter.
+
+    Only words with a strong-direction letter vote: one English brand name
+    opening an Arabic clip must not flip the whole layout, and neither must its
+    numbers. A tie goes to the first word that voted — Unicode's own rule for a
+    paragraph — and a clip with no letters at all reads left to right."""
+    votes = [v for v in (_strong(w.text) for w in words) if v is not None]
+    rtl = votes.count("rtl")
+    ltr = len(votes) - rtl
+    if rtl != ltr:
+        return "rtl" if rtl > ltr else "ltr"
+    return votes[0] if votes else "ltr"
 
 
 def end_card(direction: str, source_title: str, handle: str | None) -> dict | None:
@@ -162,7 +182,13 @@ def face_from(dets: list[Detection], clip: Clip, *, mode: str,
 
     One subject per sampled instant (`framing.subject`: the speaker when known,
     else the largest face), then the median over the clip — robust to the odd
-    instant that picked the listener. Held inside the frame."""
+    instant that picked the listener. Held inside the frame.
+
+    Stage 5d prepares the video at 1.2x the output size, a uniform scale at the
+    same 9:16 aspect, so a share of the output frame is the same share of the
+    prepared one: no adjustment is needed for it."""
+    if mode not in REFRAME_MODES:
+        raise FinishOptionInvalid(f"reframe: one of {', '.join(REFRAME_MODES)}")
     by_time: dict[float, list[Detection]] = defaultdict(list)
     for d in dets:
         if clip.start <= d.t <= clip.end:
@@ -186,17 +212,23 @@ def face_from(dets: list[Detection], clip: Clip, *, mode: str,
 
 
 def _cached(video: Path, clip: Clip, work: Path) -> list[Detection]:
-    """Detections already in the cache for this clip, from any tier."""
-    found: list[Detection] = []
-    for tier in K.TRACK_TIERS:
+    """Cached detections for this clip, from the densest tier whose cache
+    covers the WHOLE clip, or [].
+
+    Coverage, not mere presence: a neighbouring clip's detection margin can
+    reach a second or two into this one, and a face found there says nothing
+    about the rest of it. A partly covered clip goes to the detector instead."""
+    wanted = [(clip.start, clip.end)]
+    for tier in reversed(K.TRACK_TIERS):
         key = detect.cache_key(video, detect.TIER_DETECTOR[tier], tier)
-        _, dets = detect.read_cache(work, key)
-        found += [d for d in dets if clip.start <= d.t <= clip.end]
-    return found
+        covered, dets = detect.read_cache(work, key)
+        if covered and not detect.missing(covered, wanted):
+            return [d for d in dets if clip.start <= d.t <= clip.end]
+    return []
 
 
-def face_centre(video: Path, clip: Clip, work: Path, *, mode: str = "crop",
-                src: tuple[int, int] | None = None) -> dict:
+def face_centre(video: Path, clip: Clip, work: Path, *, mode: str,
+                src: tuple[int, int]) -> dict:
     """`{x, y, source}` for the template's zooms, never an exception for a
     missing detector.
 
@@ -204,8 +236,14 @@ def face_centre(video: Path, clip: Clip, work: Path, *, mode: str = "crop",
     the `fast` tier when OpenCV loads (`"detected"`); else `FACE_DEFAULT`
     (`"default"`). A missing OpenCV, ffmpeg or ffprobe, or an undecodable
     video, all land on the default — a zoom around a fixed point is a worse
-    clip, not a failed one. `mode` and `src` say how the source is reframed;
-    `src` is probed when not given."""
+    clip, not a failed one.
+
+    `mode` (the job's reframe) and `src` (the source's width and height) are
+    required: the same face sits at a different point of the frame under
+    `crop` and `blur`, and a silent default would zoom every blur clip on the
+    wrong place. An unknown `mode` raises rather than defaulting."""
+    if mode not in REFRAME_MODES:
+        raise FinishOptionInvalid(f"reframe: one of {', '.join(REFRAME_MODES)}")
     default = {"x": FACE_DEFAULT[0], "y": FACE_DEFAULT[1], "source": "default"}
     try:
         dets, source = _cached(video, clip, work), "cached"
@@ -214,9 +252,6 @@ def face_centre(video: Path, clip: Clip, work: Path, *, mode: str = "crop",
             dets, source = found, "detected"
         if not dets:
             return default
-        if src is None:
-            meta = probe_video(video)
-            src = (int(meta["width"]), int(meta["height"]))
         point = face_from(dets, clip, mode=mode, src=src)
     except (QatfError, OSError, ValueError) as exc:
         log(f"      finish: face centre falls back to the default point "
@@ -228,6 +263,13 @@ def face_centre(video: Path, clip: Clip, work: Path, *, mode: str = "crop",
 
 
 # -- the manifest --------------------------------------------------------------
+
+def _clip_no(paths: ClipPaths) -> str:
+    """The clip's number from its file stem (`encode.clip_stem`: `NN-slug`).
+    The slug is the title's, so only the number is logged."""
+    head = paths.out.stem.split("-", 1)[0]
+    return head if head.isdigit() else "?"
+
 
 def _seconds(value: float, duration: float) -> float:
     return round(min(max(value, 0.0), duration), 3)
@@ -259,16 +301,16 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
         start = _seconds(w.start - clip.start, duration)
         rel.append(Word(w.text, start, max(start, _seconds(w.end - clip.start, duration))))
     out_words = [{"text": w.text, "start": w.start, "end": w.end,
-                  "caption": not w.text.endswith(TATWEEL)} for w in rel]
+                  "caption": not w.text.rstrip().endswith(TATWEEL)} for w in rel]
 
     spans: list[dict] = []
     for n, phrase in enumerate(clip.emphasis or []):
         span = emphasis.find_phrase(rel, phrase)
         if span is None:
-            log(f"      finish: {paths.out.stem}: emphasis phrase {n} is no longer "
+            log(f"      finish: clip {_clip_no(paths)}: emphasis phrase {n} is no longer "
                 f"in the clip's words; skipped")
         elif any(span[0] <= s["to"] and s["from"] <= span[1] for s in spans):
-            log(f"      finish: {paths.out.stem}: emphasis phrase {n} overlaps a "
+            log(f"      finish: clip {_clip_no(paths)}: emphasis phrase {n} overlaps a "
                 f"kept one; skipped")
         else:
             spans.append({"from": span[0], "to": span[1]})
