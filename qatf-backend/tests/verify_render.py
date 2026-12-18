@@ -9,7 +9,7 @@ NOT one of the dependency-free suites. `smoke_pipeline.py`, `smoke_llm.py` and
 a filtergraph must be verified by rendering a clip and looking at a frame — this
 automates the looking, so the check survives into the next refactor.
 
-Four fixtures, deliberately different in what they can prove:
+Five fixtures, deliberately different in what they can prove:
 
   A. synthetic   a red bar on a known path, detections hand-built.
                  Exercises framing + sendcmd + the filtergraph with NO detector,
@@ -24,6 +24,9 @@ Four fixtures, deliberately different in what they can prove:
                  that can fail the exact same invisible way.
   D. punctuation  a full stop at the end of an Arabic line. Measures which side
                  of the text it was drawn on; needs no fontconfig or uharfbuzz.
+  E. finished    a Finished clip through the motion service: its tags, length and
+                 frame rate, the caption pill's sweep and the zoom on a pause.
+                 Skipped unless `QATF_MOTION_URL` answers ready.
 
 Fixtures A and B both render `crop` alongside `track` as a control, and both
 ASSERT THE CONTROL FAILS to hold the subject. That is not decoration: the first
@@ -35,6 +38,8 @@ Fixture C's control is the `pop` style, which draws no capsule at all — if
 `pill_centre` finds one there, it is matching something else.
 Fixture D's control is the same caption file with its direction marks removed,
 which must put the full stop back on the wrong side.
+Fixture E's control is the captions-only render of the same clip, which must
+fail the zoom check and show no pill.
 
 Measure position, never pixel equality — see the RTL section in CLAUDE.md for
 what byte-for-byte frame diffs did to a caption test.
@@ -43,22 +48,25 @@ what byte-for-byte frame diffs did to a caption test.
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import shutil
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 import score_transcript
 from _harness import check, report, section
 
-from qatf.core.constants import DEFAULT_FONT, PILL_FILL
+from qatf.core.config import Settings
+from qatf.core.constants import DEFAULT_FONT, END_SECONDS, FACE_DEFAULT, PILL_FILL
 from qatf.core.errors import CommandFailed, FFmpegNotFound
 from qatf.core.types import Clip, Detection, Word
 from qatf.core.utils import binary, check_ffmpeg
-from qatf.pipeline import captions, detect, encode, framing
+from qatf.pipeline import audio, captions, detect, encode, finish, framing, motion
 
 WORK = Path(__file__).resolve().parent / ".render-check"
 SRC_W, SRC_H = 1280, 720
@@ -650,6 +658,180 @@ for d_style in ("box", "pop"):
               sides[0] == "left", str(sides[0]))
         check(f"{d_style}: {d_label} — CONTROL without direction marks draws it "
               "to the right of its word", sides[1] in ("right", "middle"), str(sides[1]))
+
+# ---------------------------------------------------------------- fixture E
+section("fixture E — a Finished clip: tags, length, caption sweep, zoom")
+#: The template's saffron (`SAFFRON` in `qatf-motion/src/look.ts`) as (r, g, b).
+_SAFFRON = (245, 169, 30)
+E_FPS = "30000/1001"
+E_DUR = 6.0
+#: The fixture's own pauses, in the tone as well as here: the opening window
+#: opens in the first, the camera punches in during the second.
+E_PAUSES = ((2.2, 2.6), (3.8, 4.2))
+#: In the full frame, before and after the second pause.
+E_ZOOM_PROBES = (3.5, 4.7)
+#: One caption line after the second pause. The pill takes 4 frames to arrive,
+#: so each word is probed 0.3s in.
+E_LINE = ((4.3, 4.8), (4.8, 5.3), (5.3, 5.8))
+E_PILL_PROBES = tuple(s + 0.3 for s, _ in E_LINE)
+
+
+def saffron_pill(video: Path, t: float) -> float | None:
+    """Horizontal centre of the caption pill, 0..1 of frame width, or None.
+
+    Only the rows the template's caption box sits in, and only runs of at least
+    `PILL_MIN_RUN`: the word is drawn dark ON the pill, so the capsule's own
+    flat areas are what is counted, never a glyph edge (see `PILL_MIN_RUN`)."""
+    raw = raw_frame(video, t)
+    if raw is None:
+        return None
+    r0, g0, b0 = _SAFFRON
+    total = weighted = 0
+    for y in range(1270, 1430, 2):
+        row = y * OUT_W * 3
+        run = 0
+        for x in range(OUT_W + 1):
+            i = row + x * 3
+            if (x < OUT_W and abs(raw[i + 2] - r0) <= 30 and abs(raw[i + 1] - g0) <= 30
+                    and abs(raw[i] - b0) <= 45):
+                run += 1
+                continue
+            if run >= PILL_MIN_RUN:
+                total += run
+                weighted += (2 * x - run - 1) * run // 2
+            run = 0
+    return None if total < PILL_MIN_PIXELS else weighted / total / OUT_W
+
+
+def green_area(video: Path, t: float) -> float:
+    """Share of the frame the fixture's face box covers.
+
+    By ratio, not by level: the template's vignette darkens the box but keeps
+    its hue, and everything else in the frame is grey, saffron or near-black."""
+    raw = raw_frame(video, t)
+    if raw is None:
+        return 0.0
+    n = 0
+    for y in range(0, OUT_H, 4):
+        row = y * OUT_W * 3
+        for i in range(row, row + OUT_W * 3, 12):
+            blue, green, red = raw[i], raw[i + 1], raw[i + 2]
+            n += green > 60 and green > 1.6 * red and green > 1.6 * blue
+    return n / ((OUT_H // 4) * (OUT_W // 4))
+
+
+def zooms_in(video: Path) -> tuple[bool, float]:
+    """Whether the box grows across the second pause, and by how much.
+
+    The template goes from 1.0x to 1.17x there, so the area from 1 to about
+    1.37; its slow push alone moves it by under 3%."""
+    before, after = (green_area(video, t) for t in E_ZOOM_PROBES)
+    ratio = after / before if before else 0.0
+    return 1.2 < ratio < 1.6, ratio
+
+
+def stream(video: Path, kind: str, *fields: str) -> list[str]:
+    out = subprocess.run(
+        [binary("ffprobe"), "-v", "error", "-select_streams", f"{kind}:0",
+         "-show_entries", f"stream={','.join(fields)}", "-of", "json", str(video)],
+        capture_output=True, text=True, check=True).stdout
+    got = (json.loads(out).get("streams") or [{}])[0]
+    return [str(got.get(f, "")) for f in fields]
+
+
+_motion = Settings.from_env()
+if not _motion.motion_url:
+    print("  SKIP  QATF_MOTION_URL is not set; start the motion service to run this")
+elif not motion.ready(_motion.motion_url):
+    print("  SKIP  the motion service at QATF_MOTION_URL is not ready")
+elif _motion.motion_root is None:
+    print("  SKIP  QATF_MOTION_ROOT is not set; it names the folder the service shares")
+else:
+    # Inside the shared folder, because the service reads and writes there. The
+    # clips are copied to WORK and this folder is removed, whatever happens.
+    e_work = _motion.motion_root / f".render-check-{uuid.uuid4().hex[:12]}"
+    e_work.mkdir()
+    try:
+        # testsrc2 with its colour removed, so the box is the only green thing in
+        # frame and the pill the only saffron one. The box sits where the
+        # template zooms when no face is found (FACE_DEFAULT), so it grows in place.
+        e_src = e_work / "src.mp4"
+        e_gate = "+".join(f"between(t,{a},{b})" for a, b in E_PAUSES)
+        e_x = round(SRC_W / 2 + (FACE_DEFAULT[0] - 0.5) * SRC_H * 9 / 16) - 60
+        e_y = round(SRC_H * FACE_DEFAULT[1]) - 60
+        ff("-f", "lavfi", "-i", f"testsrc2=s={SRC_W}x{SRC_H}:r={E_FPS}:d={E_DUR}",
+           "-f", "lavfi", "-i", f"sine=f=220:r=48000:d={E_DUR}",
+           "-filter_complex",
+           f"[0:v]hue=s=0,drawbox=x={e_x}:y={e_y}:w=120:h=120:color=0x00c040:t=fill[v];"
+           f"[1:a]volume=enable='{e_gate}':volume=0[a]",
+           "-map", "[v]", "-map", "[a]", "-t", str(E_DUR),
+           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", str(e_src))
+        audio.extract_audio(e_src, audio.audio_path(e_work))
+        clip_e = Clip(0.0, E_DUR, "finished", emphasis=[])
+
+        def finished(words: list[Word], name: str) -> Path:
+            """One clip through stages 5d-5f, delivered as H.265."""
+            got = finish.finish_all(
+                e_src, [clip_e], words, e_work / name, e_work,
+                root=_motion.motion_root, url=_motion.motion_url,
+                opts=finish.FinishOptions(
+                    mode="crop", codec="h265", preset="veryfast", crf=20,
+                    resolution="1080p", music=True, source_title="Fixture",
+                    handle=None, timing_source="whisper", tracks=None,
+                    src=(SRC_W, SRC_H), ten_bit=False, captions=True,
+                    fallback={"codec": "h265", "preset": "veryfast"}))
+            # Without this every check below would be measuring the captions path.
+            check(f"{name}: the template rendered it, no fallback",
+                  not got.fell_back and len(got.outputs) == 1, got.note)
+            return Path(shutil.copy(got.outputs[0], WORK / f"{name}.mp4"))
+
+        e_spans = ((0.3, 1.0), (1.2, 2.0), *E_LINE)
+        ar_words = spoken(("أهلا", "وسهلا", "الطقس", "اليوم", "جميل"), e_spans)
+        en_words = spoken(("hello", "there", "yellow", "pizza", "rocket"), e_spans)
+        ar_e = finished(ar_words, "e-ar")
+        en_e = finished(en_words, "e-en")
+        ctl_e = encode.render_clip(1, clip_e, e_src, en_words, e_work / "control", e_work,
+                                   codec="h265", preset="veryfast")
+        ctl_e = Path(shutil.copy(ctl_e, WORK / "e-control.mp4"))
+
+        e_want = E_DUR + END_SECONDS
+        w_h = stream(ar_e, "v", "width", "height")
+        check("finished clip is 1080x1920", w_h == ["1080", "1920"], str(w_h))
+        rates = stream(ar_e, "v", "r_frame_rate", "avg_frame_rate")
+        check("finished clip keeps the source's 30000/1001", set(rates) == {E_FPS}, str(rates))
+        tag = stream(ar_e, "v", "codec_name", "codec_tag_string")
+        check("finished clip is H.265 tagged hvc1", tag == ["hevc", "hvc1"], str(tag))
+        # The raw stream, not the .mp4: the container can carry the colour tags
+        # while the bitstream says nothing, and a player may read either.
+        e_raw = WORK / "e-ar.hevc"
+        ff("-i", str(ar_e), "-map", "0:v:0", "-c", "copy", "-f", "hevc", str(e_raw))
+        colour = stream(e_raw, "v", "color_space", "color_transfer", "color_primaries",
+                        "color_range")
+        check("BT.709 is in the H.265 stream itself, not only the container",
+              colour == ["bt709", "bt709", "bt709", "tv"], str(colour))
+        for kind, what in (("v", "picture"), ("a", "sound")):
+            length = float(stream(ar_e, kind, "duration")[0] or 0)
+            check(f"finished {what} lasts the clip plus the end card",
+                  abs(length - e_want) < 0.06, f"{length:.3f}s, wanted {e_want:.3f}s")
+
+        ar_pill = [saffron_pill(ar_e, t) for t in E_PILL_PROBES]
+        en_pill = [saffron_pill(en_e, t) for t in E_PILL_PROBES]
+        check("arabic: the finished pill sweeps RIGHT TO LEFT",
+              None not in ar_pill and ar_pill[0] > ar_pill[1] > ar_pill[2], str(ar_pill))
+        check("english: the finished pill sweeps left to right",
+              None not in en_pill and en_pill[0] < en_pill[1] < en_pill[2], str(en_pill))
+        ctl_pill = [saffron_pill(ctl_e, t) for t in E_PILL_PROBES]
+        check("CONTROL — the captions-only render has no saffron pill to find",
+              ctl_pill == [None] * 3, str(ctl_pill))
+
+        grew, ratio = zooms_in(ar_e)
+        check("the face box grows across the pause", grew, f"area x{ratio:.3f}")
+        grew, ratio = zooms_in(ctl_e)
+        check("CONTROL — the captions-only render FAILS the zoom check, and its box "
+              "stays the same size", not grew and abs(ratio - 1) < 0.02, f"area x{ratio:.3f}")
+    finally:
+        shutil.rmtree(e_work, ignore_errors=True)
 
 print(f"\nartifacts left in {WORK} — open the two .mp4 pairs to look at them")
 sys.exit(report())

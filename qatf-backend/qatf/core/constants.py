@@ -410,7 +410,9 @@ EMPHASIS_WORDS = (2, 5)
 # --- Finished clips: the manifest (stages 5d-5f) -----------------------------
 #: Pause detection: ffmpeg `silencedetect` noise floor (dB) and the shortest
 #: gap (s) that counts. UNMEASURED starting values, from the one approved test
-#: clip; the opening's expand and the shot changes land on these pauses.
+#: clip; the opening's expand and the shot changes land on these pauses. A noisy
+#: recording can sit above -34 dB throughout (docs/quality.md), so
+#: `finish.with_word_gaps` adds Whisper's own gaps where no silence was heard.
 PAUSE_DB = -34
 PAUSE_MIN = 0.18
 #: Where the template zooms when no face was found: centred, a third down —
@@ -426,7 +428,8 @@ END_SECONDS = 3.2
 #: `source` and a custom WxH are not in this table and render at 1080p.
 FINISH_SCALES = {"1080p": 1.0, "1440p": 4 / 3, "4k": 2.0}
 #: The largest scale a Finished render may use. The service refuses above 2.
-#: Task 18's 4K measurement may lower this to 4 / 3.
+#: 4K is allowed because it costs about 4.5x a captions-only 4K render, but it
+#: needs over 14 GiB of memory (docs/quality.md): lower this on a smaller host.
 FINISH_MAX_SCALE = 2.0
 
 # --- Finished clips: prepare and deliver (stages 5d, 5f) ---------------------
@@ -439,13 +442,14 @@ PREP_CRF = 14
 PREP_GOP = 15
 #: The voice is normalised to -16 LUFS, true peak -1.5 dBTP, before it is mixed.
 VOICE_LOUDNORM = "loudnorm=I=-16:TP=-1.5"
-#: Music bed gain and ducking, both from the approved test clip (the bed sits
-#: about 7 LU under the voice). UNMEASURED beyond that one clip.
+#: Music bed gain and ducking, both from the approved test clip. How far under
+#: the voice they put the bed on a real clip is in docs/quality.md.
 BED_GAIN = 0.5
 DUCK = "sidechaincompress=threshold=0.03:ratio=5:attack=40:release=420"
 #: How an H.265 Finished clip reaches the iPhone: `direct` has the motion
 #: service write H.265 and deliver only re-tags it; `reencode` has it write
-#: H.264 that deliver re-encodes. Task 18 measures and may change this.
+#: H.264 that deliver re-encodes. `direct` measured faster, with a picture no
+#: worse and a file no bigger (docs/quality.md).
 FINISH_H265_ROUTE = "direct"
 #: x264 CRF for the service's H.264 on the `reencode` route: high enough quality
 #: that encoding it a second time is the only loss that counts.

@@ -661,6 +661,63 @@ rendering without it, falling back to `pop` with a logged reason — see
 
 ---
 
+## Finished clips
+
+Measured 2026-12-18 on real Arabic speech recorded in a car, through the Docker
+containers: i5-14400F (16 threads), 32 GB; Docker Desktop with 16 CPUs and
+15.5 GiB, no per-container limit. Chrome draws in software there. H.265,
+`--preset medium`, CRF 20, warm, nothing else running. A Finished clip is 3.2 s
+longer than its captions-only twin (the end card).
+
+```text
+1080p, 36.8 s clip                      run 1     run 2    vs captions-only
+captions only                          93.1 s    93.3 s
+Finished, H.265 from the template     332.1 s   336.8 s    3.6x   <- shipped
+Finished, H.264 then re-encoded       412.1 s   417.3 s    4.4-4.5x
+
+4K, 24.3 s clip
+captions only                         216.6 s   229.6 s
+Finished, H.265 from the template     974.9 s  1010.9 s    4.4-4.5x
+```
+
+The shipped route was run twice more after the camera moves below were fixed:
+336.6 s and 338.2 s, still 3.6x. **About 96% of a Finished clip is the template
+drawing frames**, so `--preset` is not the lever here. The multiple is
+against H.265; captions-only H.264 is ~3x quicker, so against that it is larger.
+Not timed.
+
+**One encode is also the better picture**, against a near-lossless render of the
+same frames: VMAF 97.6 / SSIM 0.9925 for the shipped route, 97.2 / 0.9921 for the
+re-encode, at the same size (16.6 and 16.5 MB).
+
+**4K needs the memory.** Peaks: 7.7 GiB for the motion container at 1080p,
+**14.3 GiB at 4K** (plus up to 4.0 GiB in the backend at another moment), on a
+15.5 GiB machine. It finished both times. A smaller host should expect it not to.
+
+**Longest silence between progress lines:** 2.0 s at 1080p, 15.4 s at 4K, against
+the 300 s after which the client gives up.
+
+**Loudness.** The three delivered clips are -15.8, -15.8 and -16.2 LUFS, true
+peak -1.7 dB at most. While someone speaks the music sits about **20 LU under the
+voice**; it comes up by about 10 LU for the end card, then fades out without a
+click.
+
+**Silence detection hears no pauses in a car.** Background noise stays around
+-28 dB, above `PAUSE_DB` (-34), so a four-minute recording had **none**, and a
+template that moves on pauses never moved. `finish.with_word_gaps` now adds the
+gaps between Whisper's words: 5, 2 and 2 pauses on the three clips. Captions
+taken from YouTube carry no word ends, so a noisy YouTube job still gets few.
+
+**Spelling pass:** 21 words changed across 511, 0 refused. Read one by one, 21
+right and 0 wrong, all hamza, madda or tanween (`فعلا` → `فعلًا`, `الان` →
+`الآن`). It cannot fix a misheard word: `السوابت` for `الثوابت` stayed.
+
+**Not measured:** H.264 and 1440p Finished timings, `track` and `blur` Finished
+timings, a GPU drawing the template, two Finished jobs at once, a Latin-language
+recording, a hand-tuned `PAUSE_DB`, and the spelling pass on any other speaker.
+
+---
+
 ## Transcript enhancement — safe, and so far unproven
 
 Measured 2026-08-22 on the real 511-word Arabic transcript
@@ -860,5 +917,6 @@ quality and not just captions. Clip edges are the thing to inspect.
 **Arabic selection quality on any non-Claude provider.** See
 [providers.md](providers.md#open-question-arabic-selection-quality).
 
-**Loudness.** No normalisation at all. `loudnorm` is a one-line filter add and
-the highest value-per-effort item left in the project.
+**Loudness of captions-only clips.** No normalisation at all. `loudnorm` is a
+one-line filter add and the highest value-per-effort item left in the project.
+Finished clips are normalised; see [Finished clips](#finished-clips).
