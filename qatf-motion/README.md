@@ -18,8 +18,9 @@ companies of up to 3 people; a company of 4 or more needs a Remotion company
 licence. Read <https://www.remotion.dev/license> before using this commercially.
 
 `REMOTION_LICENSE_KEY` carries a company key. Unset or empty means no key. A
-company key makes every render report usage to Remotion over the network, so the
-container then needs outbound access. Never commit a key; pass it through the
+company key makes every render report usage to Remotion over the network. That
+is the one exception to "the render needs no internet": with a key, the
+container needs outbound access. Never commit a key; pass it through the
 environment (`docker compose` forwards `REMOTION_LICENSE_KEY` from your shell or
 `.env`).
 
@@ -42,7 +43,8 @@ docker compose exec qatf python -c "import urllib.request;print(urllib.request.u
 ```
 
 The image downloads Chrome headless shell and bundles the template at build
-time, and the font is a bundled file, so a render fetches nothing.
+time, and the font is a bundled file, so a render fetches nothing, with one exception: a company licence key makes
+each render report usage to Remotion over the network (see Licence).
 
 ## Without Docker
 
