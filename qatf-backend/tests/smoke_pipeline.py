@@ -3578,6 +3578,19 @@ check(
         for a in _cmds[0]
     ),
 )
+# A recording made in a car: the noise under the speech is above PAUSE_DB, so
+# silencedetect hears no pause at all. Whisper still times the gaps.
+_gw = [Word("a", 10.0, 10.8), Word("b", 11.2, 11.5), Word("c", 11.6, 13.0),
+       Word("d", 13.5, 14.0), Word("e", 21.0, 21.5)]
+_gc = Clip(10.0, 20.0, "t")
+check("a gap between Whisper's words is a pause when no silence was measured there",
+      finish.with_word_gaps([], _gc, _gw, "asr") == [(0.8, 1.2), (3.0, 3.5)],
+      str(finish.with_word_gaps([], _gc, _gw, "asr")))
+check("a measured silence is kept as measured, and the gap under it is not added twice",
+      finish.with_word_gaps([(3.1, 3.4), (6.0, 6.5)], _gc, _gw, "asr")
+      == [(0.8, 1.2), (3.1, 3.4), (6.0, 6.5)])
+check("a caption track has no measured word ends, so its gaps are not pauses",
+      finish.with_word_gaps([(3.1, 3.4)], _gc, _gw, "captions") == [(3.1, 3.4)])
 _clip = Clip(10.0, 20.0, "t")
 _dets = [
     _Det(t=11.0, cx=0.5, cy=0.4, w=0.1, h=0.1),

@@ -7,6 +7,19 @@ const BREATH_SLACK = 0.12;
 const MAX_TITLE_LINES = 3;
 
 /**
+ * Where to put the start of a picture `size` long inside a window `win` long, so
+ * that its `focus` (0..1 of the picture) sits at `at`. Held so the picture always
+ * reaches both ends of the window: a face off to one side would otherwise leave
+ * a bare strip down the other.
+ * @param {number} win
+ * @param {number} size
+ * @param {number} at
+ * @param {number} focus
+ */
+export const coverOffset = (win, size, at, focus) =>
+  Math.min(0, Math.max(win - size, at - size * focus));
+
+/**
  * Share `list` out evenly over `rows` rows, so a phrase never ends on one stray item.
  * @template T
  * @param {T[]} list

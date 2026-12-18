@@ -2,6 +2,7 @@ import { Video } from "@remotion/media";
 import { vignette } from "@remotion/effects/vignette";
 import { zoomBlur } from "@remotion/effects/zoom-blur";
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
+import { coverOffset } from "./layout.mjs";
 import { clamp, IN_OUT, INK } from "./look";
 import { bigAt, CLOSE_FRAMES, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./timeline";
 
@@ -73,7 +74,7 @@ export const Speaker = ({ t, face, video, lastFrame }: Props) => {
       <div
         style={{
           position: "absolute", width: 1080, height: 1920, transformOrigin: "0 0",
-          translate: `${box.fx - 1080 * face.x * k}px ${box.fy - 1920 * face.y * k}px`, scale: `${k}`,
+          translate: `${coverOffset(box.w, 1080 * k, box.fx, face.x)}px ${coverOffset(box.h, 1920 * k, box.fy, face.y)}px`, scale: `${k}`,
         }}
       >
         {frame < closeAt ? (

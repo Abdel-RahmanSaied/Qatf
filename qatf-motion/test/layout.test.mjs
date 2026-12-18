@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { balanceLines, breakCaptionLines, titleLines } from "../src/layout.mjs";
+import { balanceLines, breakCaptionLines, coverOffset, titleLines } from "../src/layout.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 /** @type {(s: string) => number} */
@@ -26,6 +26,17 @@ describe("layout", () => {
     for (const l of lines) {
       const w = l.reduce((/** @type {number} */ s, /** @type {number} */ i) => s + m(sample.words[i].text), 0) + 32 * (l.length - 1);
       expect(w <= 840 || l.length === 1).toBe(true);
+    }
+  });
+  it("puts the focus where it is asked to be, unless that would uncover the window", () => {
+    // The opening window: 920 wide, the video 1080 at 0.93, the face wanted at 460.
+    const size = 1080 * 0.93;
+    expect(coverOffset(920, size, 460, 0.5)).toBeCloseTo(460 - size * 0.5);
+    // A face well right of centre: the video's right edge stops at the window's.
+    for (const face of [0, 0.2, 0.458, 0.539, 0.6, 0.8, 1]) {
+      const x = coverOffset(920, size, 460, face);
+      expect(x).toBeLessThanOrEqual(0);
+      expect(x + size).toBeGreaterThanOrEqual(920 - 1e-9);
     }
   });
   it("balances a title so its widest line is as narrow as it can be", () => {

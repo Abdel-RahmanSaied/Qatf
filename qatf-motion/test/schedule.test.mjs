@@ -11,6 +11,19 @@ describe("schedule", () => {
     expect(expandAt([], 24.4)).toBe(2.5);
     expect(expandAt([], 1.8)).toBe(0.9);
   });
+  it("does not hold the title for a pause that comes late", () => {
+    // A noisy recording: the first pause after 2s was 26s in.
+    expect(expandAt([[26.2, 27.1]], 37.6)).toBe(2.5);
+    expect(expandAt([[5, 5.4]], 37.6)).toBe(5);
+    expect(expandAt([[5.1, 5.4]], 37.6)).toBe(2.5);
+  });
+  it("still zooms on the later pauses when the window opened without one", () => {
+    expect(shots([[0.8, 1.2], [6.5, 7.3], [10.5, 11.1]], 36.8)).toEqual([
+      { at: 0, zoom: 1 },
+      { at: 7.3, zoom: 1.17 },
+      { at: 11.1, zoom: 1.05 },
+    ]);
+  });
   it("cycles the zooms, one shot with no pause", () => {
     expect(shots(P, 24.4).map((s) => s.zoom).slice(0, 5)).toEqual([1, 1.17, 1.05, 1.24, 1.1]);
     expect(ZOOMS).toEqual([1, 1.17, 1.05, 1.24, 1.1]);

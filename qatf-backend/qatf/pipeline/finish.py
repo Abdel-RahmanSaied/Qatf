@@ -380,6 +380,27 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
     return manifest
 
 
+def with_word_gaps(pauses: list[tuple[float, float]], clip: Clip, words: list[Word],
+                   timing_source: str) -> list[tuple[float, float]]:
+    """The measured silences, plus Whisper's gaps where none was measured.
+
+    `silencedetect` needs the room to fall below `PAUSE_DB`. Speech recorded in a
+    moving car never does: a real four-minute recording had no pause at all, and
+    a template that moves on pauses then never zooms. A gap of `PAUSE_MIN` between
+    one word's end and the next one's start is the same beat, and as much a
+    measurement as any word edge `snap` uses. A measured silence wins where the
+    two overlap. A caption track has no word ends (each is the next word's start),
+    so it has no gaps to offer. Clip-relative, like `audio.pauses`."""
+    if timing_source == "captions":
+        return pauses
+    kept = emphasis.clip_words(clip, words)
+    gaps = [(round(a.end - clip.start, 3), round(b.start - clip.start, 3))
+            for a, b in zip(kept, kept[1:], strict=False)
+            if b.start - a.end >= K.PAUSE_MIN]
+    return sorted([*pauses, *(g for g in gaps
+                              if not any(g[0] < b and a < g[1] for a, b in pauses))])
+
+
 # -- stages 5d and 5f: prepare and deliver ---------------------------------------
 
 def prepare_cmds(video: Path, clip: Clip, paths: ClipPaths, *, mode: str,
@@ -703,7 +724,8 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
         for cmd in prepare_cmds(video, clip, paths, mode=opts.mode, out_size=size,
                                 cmd_path=cmd_path, x0=x0):
             run(cmd)
-        pauses = audio.pauses(_speech_wav(work), clip.start, clip.end)
+        pauses = with_word_gaps(audio.pauses(_speech_wav(work), clip.start, clip.end),
+                                clip, words, opts.timing_source)
 
     reencode = opts.codec == "h265" and FINISH_H265_ROUTE == "reencode"
     card = end_card(direction(emphasis.clip_words(clip, words)),

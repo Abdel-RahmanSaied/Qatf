@@ -3,6 +3,12 @@
 export const ZOOMS = [1, 1.17, 1.05, 1.24, 1.1];
 export const END_SECONDS = 3.2;
 const BIG_TAIL = 0.8;
+/**
+ * A pause that starts later than this is too late to open on: the title would
+ * sit over the speaker for as long as they talk without a break (26s on a real
+ * clip). A chosen value; the approved clip opened at 3.31s.
+ */
+const OPEN_BY = 5;
 
 /**
  * @typedef {{ duration: number, end_card?: unknown }} Timed
@@ -10,7 +16,7 @@ const BIG_TAIL = 0.8;
  */
 
 /** The opening window opens during the first pause after 2s, so the move lands in silence. */
-const opening = (/** @type {Pause[]} */ pauses) => pauses.find(([a]) => a > 2);
+const opening = (/** @type {Pause[]} */ pauses) => pauses.find(([a]) => a > 2 && a <= OPEN_BY);
 
 /**
  * Second at which the opening window starts to open.
@@ -21,18 +27,16 @@ export const expandAt = (pauses, duration) => opening(pauses)?.[0] ?? Math.min(2
 
 /**
  * Camera shots: one per pause from the opening on, each starting as the pause ends.
+ * With no pause to open on, the first shot starts with the clip.
  * @param {Pause[]} pauses
  * @param {number} duration
  * @returns {{ at: number, zoom: number }[]}
  */
 export const shots = (pauses, duration) => {
-  const open = opening(pauses);
-  const list = open
-    ? pauses
-        .filter(([a, b]) => a >= open[0] && b < duration)
-        .map(([, b], i) => ({ at: b, zoom: ZOOMS[i % ZOOMS.length] }))
-    : [];
-  return list.length ? list : [{ at: 0, zoom: 1 }];
+  const open = expandAt(pauses, duration);
+  const starts = pauses.filter(([a, b]) => a >= open && b < duration).map(([, b]) => b);
+  if (!opening(pauses) || !starts.length) starts.unshift(0);
+  return starts.map((at, i) => ({ at, zoom: ZOOMS[i % ZOOMS.length] }));
 };
 
 /**
