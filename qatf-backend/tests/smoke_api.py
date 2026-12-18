@@ -468,6 +468,18 @@ with TestClient(app) as client:
     same[41]["text"] = "word41"
     client.put(f"/jobs/{jid}/transcript", json={"words": same})
 
+    from qatf.core import db as _db_by
+    with _db_by.transaction(_wd / "qatf.db") as _c:
+        _c.execute("INSERT INTO word_edits (scope, idx, was, text, made_by) "
+                   "VALUES (?,?,?,?,'x')", (jid, 50, "word50", "ODD"))
+    _db_by.close(_wd / "qatf.db")
+    r = client.get(f"/jobs/{jid}/transcript")
+    check("an unknown stored made_by reads as hand, not a 500",
+          r.status_code == 200
+          and [e["by"] for e in r.json()["edits"] if e["index"] == 50] == ["hand"],
+          r.text[:200])
+    client.put(f"/jobs/{jid}/transcript", json={"words": same})
+
     section("transcript correction — a PUT before any GET marks the scope (finding 2)")
     # `edits.save` never wrote the `imported` marker before this fix — only the
     # legacy-import path did — and `put_transcript` never calls `load` first.

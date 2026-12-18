@@ -275,8 +275,9 @@ check("the old row reads back as a hand edit",
 check("the old row's text survives",
       con6.execute("SELECT text FROM word_edits").fetchone()[0] == "b")
 check("the once-per-job marker needs no column: imported takes kind='spelling'",
-      con6.execute("INSERT INTO imported (scope, kind) VALUES ('s', 'spelling')")
-      is not None)
+      (con6.execute("INSERT INTO imported (scope, kind) VALUES ('s', 'spelling')"),
+       con6.execute("SELECT kind FROM imported WHERE scope='s' AND kind='spelling'")
+       .fetchone())[1] is not None)
 db.close(p6)
 
 db.close_all()

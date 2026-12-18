@@ -225,7 +225,8 @@ def load(work: str | Path, scope: str) -> list[Edit]:
         rows = con.execute(
             "SELECT idx, was, text, made_by FROM word_edits WHERE scope=? "
             "ORDER BY idx", (scope,))
-        return [Edit(index=r["idx"], was=r["was"], text=r["text"], by=r["made_by"])
+        return [Edit(index=r["idx"], was=r["was"], text=r["text"],
+                     by=r["made_by"] if r["made_by"] in BY_VALUES else "hand")
                 for r in rows]
     finally:
         db.close(_db_path(work))
