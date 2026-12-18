@@ -3094,4 +3094,70 @@ check("a change that only adds punctuation is refused", _k1 == [] and len(_d1) =
 _k2, _d2 = enhance.validate_spelling([_SS(1, "كفايه.", "كفاية.")], _PW)
 check("a fix that carries the stop is kept", [k.index for k in _k2] == [1] and _d2 == [])
 
+section("spelling — the first passing fix per index wins")
+_c1, _c1d = enhance.validate_spelling(
+    [_SS(0, "كفايه", "كفايه."), _SS(0, "كفايه", "كفاية")], _SW)
+check("a refused fix does not claim the index; the later good one does",
+      [(k.index, k.text) for k in _c1] == [(0, "كفاية")] and len(_c1d) == 1)
+_c2, _c2d = enhance.validate_spelling(
+    [_SS(0, "كفايه", "كفاية"), _SS(0, "كفايه", "كفايه")], _SW)
+check("two good fixes for one index keep only the first",
+      [k.text for k in _c2] == ["كفاية"] and len(_c2d) == 1)
+_c5, _c5d = enhance.validate_spelling(
+    [_SS(0, "كفايه", "كفاية"), _SS(0, "كفايه", "كفايةً")], _SW)
+check("the second fix is refused with the second-fix reason",
+      any("second fix" in r for r in _c5d) and len(_c5) == 1)
+
+section("spelling — marks")
+check("an added shadda is refused",
+      enhance.validate_spelling([_SS(3, "من", "منّ")], _SW)[0] == [])
+check("an added sukun is refused",
+      enhance.validate_spelling([_SS(3, "من", "منْ")], _SW)[0] == [])
+check("swapping one vowel mark for another is refused",
+      adds_vowel_marks("مِن", "مُن"))
+check("removing a mark is allowed", not adds_vowel_marks("مِن", "من"))
+check("NFD alef + hamza above shares the key of the precomposed form",
+      spelling_key("ا\u0654حمد") == spelling_key("أحمد"))
+
+section("spelling — the call")
+import json as _json2  # noqa: E402
+
+
+class _SpellProv:
+    def __init__(self, text, truncated=False):
+        self.text, self.truncated, self.prompt, self.schema = text, truncated, None, None
+
+    def complete_json(self, prompt, schema, *, max_tokens=0):
+        self.prompt, self.schema = prompt, schema
+        return types.SimpleNamespace(text=self.text, truncated=self.truncated)
+
+
+_SPSET = types.SimpleNamespace(llm_provider="x", llm_model=None, llm_base_url=None,
+                               llm_effort=None, llm_thinking=False, llm_timeout=1,
+                               llm_max_tokens=100)
+_spw = [Word("كفايه", 0, .4), Word("من", .5, .7)]
+_spp = _SpellProv(_json2.dumps({"suggestions": [
+    {"index": 0, "was": "كفايه", "text": "كفاية", "why": ""},
+    {"index": 1, "was": "من", "text": "مين", "why": ""}]}))
+_orig_bp2 = enhance.build_provider
+enhance.build_provider = lambda *a, **k: _spp
+try:
+    _spk, _spd = enhance.spell(_spw, _SPSET)
+    check("spell keeps the spelling fix and refuses the different word",
+          [k.index for k in _spk] == [0] and len(_spd) == 1)
+    check("spell uses the shared schema", _spp.schema is enhance.SUGGEST_SCHEMA)
+    _spp.truncated = True
+    raises("a truncated completion raises ModelResponseError", ModelResponseError,
+           enhance.spell, _spw, _SPSET)
+finally:
+    enhance.build_provider = _orig_bp2
+
+section("spelling — the marker rides with the fixes")
+_mw = Path(tempfile.mkdtemp())
+edits.add_spelling(_mw, "m", [edits.Edit(0, "a", "b", by="spelling")], mark_done=True)
+check("add_spelling(mark_done=True) stores the fix and the marker",
+      [e.index for e in edits.load(_mw, "m")] == [0] and edits.spelling_done(_mw, "m"))
+edits.add_spelling(_mw, "n", [edits.Edit(0, "a", "b", by="spelling")])
+check("without mark_done the marker stays unset", not edits.spelling_done(_mw, "n"))
+
 raise SystemExit(report())

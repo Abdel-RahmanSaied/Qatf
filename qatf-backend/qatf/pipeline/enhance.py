@@ -143,6 +143,52 @@ def build_prompt(words: list[Word], terms: list[str]) -> str:
     return PROMPT.format(terms=" ".join(terms), transcript=numbered)
 
 
+SPELLING_PROMPT = """You are proofreading the SPELLING of an automatic transcript of
+Arabic speech. Each line below is one word, numbered.
+
+Propose a fix only where a word is spelled in a non-standard way and you are sure
+what the standard spelling of THAT SAME WORD is: a taa marbuta written as haa
+(كفايه -> كفاية), a hamza or alef variant (إتعلمت -> اتعلمت or the reverse), a
+Latin term with the wrong case (python -> Python).
+
+A different word is NOT a spelling fix. You cannot hear the audio, so do not
+change what was said: من -> مين is a different word and must not be proposed,
+however likely it seems from context. Likewise never replace a word by a
+synonym, a dialect form or a "more correct" word.
+
+Rules:
+- Spelling only. Return one word for one word.
+- Do not add vowel marks. The one exception is tanween fath (ً), which may be
+  added where it is ordinarily written (دايما -> دايمًا).
+- Never add or remove punctuation. If the word ends in a full stop or comma, the
+  fix ends in the same one.
+- Never merge two words into one and never split a word into two.
+- Never return an empty string.
+- Leave a word alone when in doubt. Returning nothing is a perfectly good answer.
+
+Return ONLY JSON, no prose, no markdown fences:
+{{
+  "suggestions": [
+    {{"index": 412,
+      "was": "the word exactly as it appears below",
+      "text": "the same word, spelled correctly",
+      "why": "a few words"}}
+  ]
+}}
+
+Echo `was` exactly as printed. It is checked against the transcript, and any
+mismatch discards that suggestion.
+
+TRANSCRIPT:
+{transcript}"""
+
+
+def build_spelling_prompt(words: list[Word]) -> str:
+    """Numbered non-blank tokens, indices matching positions in `words`."""
+    numbered = "\n".join(f"{i}\t{w.text}" for i, w in enumerate(words) if w.text)
+    return SPELLING_PROMPT.format(transcript=numbered)
+
+
 def parse_suggestions(raw: str) -> list[Suggestion]:
     """Provider text -> suggestions.
 
@@ -297,3 +343,25 @@ def suggest(words: list[Word], terms: list[str],
             f"response hit the {settings.llm_max_tokens} token cap before the "
             f"JSON closed — raise QATF_LLM_MAX_TOKENS")
     return validate(parse_suggestions(result.text), words, terms)
+
+
+def spell(words: list[Word], settings=None) -> tuple[list[Suggestion], list[str]]:
+    """The automatic spelling pass: ask the provider, keep what the guard allows.
+
+    Same provider, settings and truncation rule as `suggest`. Returns
+    `(kept, dropped_reasons)` and writes nothing — the worker stores the fixes.
+    Raises the typed errors `suggest` raises; the caller decides that a failed
+    spelling pass must not fail the job."""
+    settings = settings or get_settings()
+    provider = build_provider(
+        settings.llm_provider, model=settings.llm_model,
+        base_url=settings.llm_base_url, effort=settings.llm_effort,
+        thinking=settings.llm_thinking, timeout=settings.llm_timeout,
+    )
+    result = provider.complete_json(build_spelling_prompt(words), SUGGEST_SCHEMA,
+                                    max_tokens=settings.llm_max_tokens)
+    if result.truncated:
+        raise ModelResponseError(
+            f"response hit the {settings.llm_max_tokens} token cap before the "
+            f"JSON closed — raise QATF_LLM_MAX_TOKENS")
+    return validate_spelling(parse_suggestions(result.text), words)

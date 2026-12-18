@@ -337,4 +337,35 @@ except InvalidBaseURL as exc:
     check("the refusal does not echo the rejected url back",
           "evil.example.com" not in str(exc), str(exc))
 
+section("spelling call — request shape")
+import types as _types  # noqa: E402
+
+from qatf.pipeline import enhance  # noqa: E402
+
+_SP_WORDS = [Word("كفايه", 0, .4), Word("", .5, .6), Word("من", .7, .9)]
+_SP_SET = _types.SimpleNamespace(
+    llm_provider="anthropic", llm_model="claude-opus-5", llm_base_url=None,
+    llm_effort="medium", llm_thinking=True, llm_timeout=30, llm_max_tokens=4000)
+_sp_fake = FakeAnthropic(json.dumps({"suggestions": [
+    {"index": 0, "was": "كفايه", "text": "كفاية", "why": ""}]}))
+_sp_prov = bind(ClaudeProvider("claude-opus-5", api_key="x"), _sp_fake)
+_orig_bp = enhance.build_provider
+enhance.build_provider = lambda *a, **k: _sp_prov
+try:
+    _sp_kept, _sp_drop = enhance.spell(_SP_WORDS, _SP_SET)
+finally:
+    enhance.build_provider = _orig_bp
+_sp_sent = _sp_fake.captured
+_sp_text = _sp_sent["messages"][0]["content"]
+check("spell sends the suggestions schema",
+      _sp_sent["output_config"]["format"]["schema"] == enhance.SUGGEST_SCHEMA)
+check("spell numbers tokens and skips blanks without renumbering",
+      "0\tكفايه" in _sp_text and "2\tمن" in _sp_text and "\n1\t" not in _sp_text)
+check("spell sends no sampling parameter",
+      not {"temperature", "top_p", "top_k"} & set(_sp_sent))
+check("spell honours the configured token cap", _sp_sent["max_tokens"] == 4000)
+check("spell returns the kept fix", [k.index for k in _sp_kept] == [0] and _sp_drop == [])
+check("the spelling prompt gives the من/مين example and forbids another word",
+      "مين" in enhance.SPELLING_PROMPT and "different word" in enhance.SPELLING_PROMPT)
+
 raise SystemExit(report())

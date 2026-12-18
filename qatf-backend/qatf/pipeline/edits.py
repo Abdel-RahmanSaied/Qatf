@@ -285,11 +285,16 @@ def carry_by(new: list[Edit], old: list[Edit]) -> list[Edit]:
             if (e.index, e.was, e.text) in spelling else e for e in new]
 
 
-def add_spelling(work: str | Path, scope: str, fixes: list[Edit]) -> int:
+def add_spelling(work: str | Path, scope: str, fixes: list[Edit], *,
+                 mark_done: bool = False) -> int:
     """Merge automatic fixes into the stored overlay and return how many were
     added. An index that already has an edit — by anyone — is skipped, so a
     hand correction always wins and a fix a person undid is not re-proposed
-    over a hand edit. One transaction."""
+    over a hand edit. One transaction.
+
+    `mark_done` writes the once-marker in that SAME transaction: two separate
+    ones leave a crash window where the fixes are stored and the pass still
+    reruns, re-proposing a fix a person undid."""
     try:
         with db.transaction(_db_path(work)) as con:
             have = {r["idx"] for r in con.execute(
@@ -304,6 +309,11 @@ def add_spelling(work: str | Path, scope: str, fixes: list[Edit]) -> int:
                     (scope, fix.index, fix.was, fix.text))
                 have.add(fix.index)
                 added += 1
+            if mark_done:
+                con.execute(
+                    "INSERT INTO imported (scope, kind, mtime) "
+                    "VALUES (?, 'spelling', NULL) "
+                    "ON CONFLICT(scope, kind) DO NOTHING", (scope,))
             return added
     finally:
         db.close(_db_path(work))
