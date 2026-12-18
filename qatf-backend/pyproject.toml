@@ -45,6 +45,10 @@ classifiers = [
 # library is an extra. Installing every SDK to use one of them is waste.
 dependencies = [
     "faster-whisper>=1.0",
+    # faster-whisper 1.2.1 calls `av.open(metadata_errors=...)`, which PyAV 19
+    # removed, so every transcription fails on it. Drop this once a faster-whisper
+    # release stops passing that argument.
+    "av<19",
 ]
 
 [project.optional-dependencies]
