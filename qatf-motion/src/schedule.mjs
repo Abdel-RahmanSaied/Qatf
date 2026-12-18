@@ -113,6 +113,16 @@ const leadIn = (/** @type {number} */ start, /** @type {number} */ fps) => Math.
  *   so the box changes shape instead of arriving again.
  */
 
+/**
+ * The speaker's breaths by word: when the next one starts, and whether one comes
+ * before the following word. Asked many times over, so worked out once.
+ * @param {Speech} m
+ */
+const breathsOf = ({ words, pauses, duration }) => ({
+  next: words.map((w) => pauses.find(([p]) => p > w.start)?.[0] ?? duration),
+  after: words.map((_, i) => i + 1 < words.length && breathBetween(words, pauses, i, i + 1)),
+});
+
 /** Frame on which the opening window starts to open. */
 export const openFrame = (/** @type {Speech} */ m) => Math.round(expandAt(m.pauses, m.duration) * m.fps) - 1;
 
@@ -124,18 +134,18 @@ export const openFrame = (/** @type {Speech} */ m) => Math.round(expandAt(m.paus
  * to catch up. Where they run past `end` the last of them give time back, but
  * never to less than their own words took, and none starts before its words.
  * @param {Speech} m
+ * @param {ReturnType<typeof breathsOf>} breaths
  * @param {number[][]} rows
  * @param {number} free
  * @param {number} end
  * @param {number} least
  */
-const place = ({ fps, words, pauses, duration }, rows, free, end, least) => {
+const place = ({ fps, words, pauses, duration }, breaths, rows, free, end, least) => {
   const openAt = openFrame({ fps, words, pauses, duration, emphasis: [] });
   let at = free;
   const spans = rows.map((row, i) => {
     const start = words[row[0]].start;
-    const last = words[row[row.length - 1]].start;
-    const breath = pauses.find(([p]) => p > last)?.[0] ?? duration;
+    const breath = breaths.next[row[row.length - 1]];
     const next = rows[i + 1] ? words[rows[i + 1][0]].start : duration;
     let to = Math.min(frameAt(Math.min(next, breath + 0.25) * fps), end);
     // The window is about to move: leave before it does.
@@ -159,6 +169,7 @@ const place = ({ fps, words, pauses, duration }, rows, free, end, least) => {
  * all are gone by `end`. Of those, the lines that keep closest to the speech and
  * to the speaker's breaths. Null when there are none.
  * @param {Speech} m
+ * @param {ReturnType<typeof breathsOf>} breaths
  * @param {number[]} list word indexes
  * @param {(text: string) => number} measure
  * @param {number} free
@@ -166,30 +177,38 @@ const place = ({ fps, words, pauses, duration }, rows, free, end, least) => {
  * @param {number} least
  * @returns {number[][] | null}
  */
-const regroup = ({ fps, words, pauses }, list, measure, free, end, least) => {
-  /** @typedef {{ at: number, cost: number, rows: number[][] }} Way */
+const regroup = ({ fps, words }, breaths, list, measure, free, end, least) => {
+  // Not enough screen time however they are grouped: no need to try.
+  if (free + Math.ceil(list.length / MAX_WORDS) * least > end) return null;
+  /** @typedef {{ at: number, cost: number, row: number[], before: Way | null }} Way */
   // ways[n]: the ways to set the first n words, none both later and worse than another.
   /** @type {Way[][]} */
-  const ways = [[{ at: free, cost: 0, rows: [] }], ...list.map(() => [])];
+  const ways = [[{ at: free, cost: 0, row: [], before: null }], ...list.map(() => [])];
   list.forEach((first, i) => {
     const start = words[first].start;
     for (let n = 1; n <= MAX_WORDS && i + n <= list.length; n++) {
       const row = list.slice(i, i + n);
       if (n > 1 && rowWidth(words, row, measure) > CAPTION_WIDTH) break;
-      const breaths = row.slice(1).filter((w, k) => w !== row[k] + 1 || breathBetween(words, pauses, row[k], w)).length;
+      const crossed = row.slice(1).filter((w, k) => w !== row[k] + 1 || breaths.after[row[k]]).length;
       for (const way of ways[i]) {
         const from = Math.max(leadIn(start, fps), way.at);
-        const at = from + least;
-        if (at > end) continue;
+        if (from + least > end) continue;
+        // Nothing can follow before the next word is spoken, so ways that are done by then are equals.
+        const at = i + n < list.length ? Math.max(from + least, leadIn(words[list[i + n]].start, fps)) : from + least;
         // Seconds late, then what a breath run over or a word on its own is worth against that.
-        const cost = way.cost + Math.max(0, from / fps - start) + breaths * 0.3 + (n === 1 ? 0.2 : 0.05);
+        const cost = way.cost + Math.max(0, from / fps - start) + crossed * 0.3 + (n === 1 ? 0.2 : 0.05);
         const to = ways[i + n];
         if (to.some((w) => w.at <= at && w.cost <= cost)) continue;
-        ways[i + n] = [...to.filter((w) => w.at < at || w.cost < cost), { at, cost, rows: [...way.rows, row] }];
+        ways[i + n] = [...to.filter((w) => w.at < at || w.cost < cost), { at, cost, row, before: way }];
       }
     }
   });
-  return ways[list.length].sort((x, y) => x.cost - y.cost)[0]?.rows ?? null;
+  /** @type {Way | null | undefined} */
+  let way = ways[list.length].sort((x, y) => x.cost - y.cost)[0];
+  if (!way) return null;
+  const rows = [];
+  for (; way?.before; way = way.before) rows.push(way.row);
+  return rows.reverse();
 };
 
 /**
@@ -208,6 +227,7 @@ const layOut = (m, phrases, measure) => {
   const covered = new Set(big.flatMap((b) => Array.from({ length: b.to - b.from + 1 }, (_, i) => b.from + i)));
   const lines = breakCaptionLines(words, pauses, measure, CAPTION_WIDTH, covered);
   const least = frameAt(CAPTION_HOLD * fps);
+  const breaths = breathsOf(m);
   /** @type {CaptionLine[]} */
   const captions = [];
   for (let s = 0; s <= big.length; s++) {
@@ -219,18 +239,30 @@ const layOut = (m, phrases, measure) => {
       ? Math.min(frameAt((after.start - 0.1) * fps), frameAt(after.start * fps - BIG_LEAD))
       : frameAt(duration * fps);
     const held = before ? frameAt(before.until * fps + BIG_FADE) : 0;
-    const landed = before ? Math.min(held, frameAt(words[before.to].start * fps + BIG_ENTRANCE + BIG_FADE)) : 0;
+    // The hold is all there is to give up, so the search is never longer than it.
+    const landed = before
+      ? Math.max(0, held - frameAt(BIG_HOLD * fps), Math.min(held, frameAt(words[before.to].start * fps + BIG_ENTRANCE + BIG_FADE)))
+      : 0;
     let rows = usual;
     let free = held;
-    let spans = place(m, rows, free, end, least);
+    let spans = place(m, breaths, rows, free, end, least);
     const readable = () => spans.every((x) => x.to - x.from >= least);
-    for (let at = held; at >= landed && !readable(); at--) {
-      for (const way of [usual, regroup(m, usual.flat(), measure, at, end, least)]) {
+    const list = usual.flat();
+    const regrouped = (/** @type {number} */ at) => regroup(m, breaths, list, measure, at, end, least);
+    if (!readable() && regrouped(landed)) {
+      // The latest frame that works: more time never makes it harder, so halve the range.
+      let [works, most] = [landed, held];
+      while (works < most) {
+        const at = Math.ceil((works + most) / 2);
+        if (regrouped(at)) works = at;
+        else most = at - 1;
+      }
+      for (const way of [usual, regrouped(works)]) {
         if (!way || readable()) continue;
-        [rows, free, spans] = [way, at, place(m, way, at, end, least)];
+        [rows, free, spans] = [way, works, place(m, breaths, way, works, end, least)];
       }
     }
-    if (!readable()) [rows, free, spans] = [usual, held, place(m, usual, held, end, least)];
+    if (!readable()) [rows, free, spans] = [usual, held, place(m, breaths, usual, held, end, least)];
     if (before && free < held) before.until = (free - BIG_FADE) / fps;
     rows.forEach((row, i) => {
       const { from, to } = spans[i];

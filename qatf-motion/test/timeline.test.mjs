@@ -36,6 +36,37 @@ describe("a manifest with captions off", () => {
   });
 });
 
+describe("working out the screen is bounded", () => {
+  /** How often a word's start is read: the work done, whatever machine does it. Gives up past `limit`. */
+  const reads = (/** @type {import("../src/manifest.mjs").Manifest} */ m, /** @type {number} */ limit) => {
+    let n = 0;
+    const words = m.words.map(({ start, ...w }) => ({
+      ...w,
+      get start() {
+        if (++n > limit) throw new Error("searched for too long");
+        return start;
+      },
+    }));
+    timeline({ ...m, words }, measure);
+    return n;
+  };
+  const talk = (/** @type {number} */ seconds, /** @type {number} */ rate) => {
+    const words = Array.from({ length: seconds * rate }, (_, i) => ({ text: "كلمتين", start: i / rate, end: (i + 1) / rate, caption: true }));
+    const pauses = /** @type {[number, number][]} */ (Array.from({ length: seconds / 5 }, (_, i) => [3 + i * 5, 3.3 + i * 5]));
+    return { ...sample(), duration: seconds, words, pauses, emphasis: [{ from: 6 * rate, to: 6 * rate + 3 }, { from: 30 * rate, to: 30 * rate + 3 }] };
+  };
+  it("even with a word timed far before the clip, which validation refuses first", () => {
+    // Too quick to read, so no moment the search tries is ever good enough.
+    const m = talk(60, 12);
+    m.words[75] = { ...m.words[75], start: -1e9 };
+    expect(reads(m, 3e6)).toBeLessThan(3e6);
+  });
+  it("and grows with the clip, not with how long a line is held", () => {
+    expect(reads(talk(90, 6), 3e6)).toBeLessThan(3e6);
+    expect(reads({ ...talk(600, 5), fps: 120 }, 2e7)).toBeLessThan(2e7);
+  });
+});
+
 describe("a big line and the captions take turns", () => {
   /** Words 0.2s apart from 3s on, with no pause to breathe at. */
   const run = (/** @type {number} */ n, /** @type {number} */ step = 0.2) =>

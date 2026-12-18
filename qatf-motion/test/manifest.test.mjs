@@ -44,6 +44,29 @@ describe("validateManifest", () => {
     expect(() => validateManifest({ ...sample, duration: 600.5 })).toThrow(/duration/);
     expect(() => validateManifest({ ...sample, duration: 0 })).toThrow(/duration/);
   });
+  it("keeps every time inside the clip, so one request cannot ask for an endless search", () => {
+    const word = (/** @type {object} */ over) => ({
+      ...sample, words: sample.words.map((/** @type {object} */ w, /** @type {number} */ i) => (i === 9 ? { ...w, ...over } : w)),
+    });
+    const far = sample.duration + 60;
+    for (const over of [{ start: -1e12 }, { start: -1 }, { start: far, end: far }, { end: far }, { start: 1e300, end: 1e300 }]) {
+      expect(() => validateManifest(word(over))).toThrow(/"words"/);
+    }
+    for (const pause of [[-1e12, 1], [-1, 1], [1, far], [far, far]]) {
+      expect(() => validateManifest({ ...sample, pauses: [pause] })).toThrow(/"pauses"/);
+    }
+  });
+  it("accepts the first and last moments of the clip, which is where the backend clamps to", () => {
+    const { duration } = sample;
+    const words = [{ text: "a", start: 0, end: 0, caption: true }, { text: "b", start: duration, end: duration, caption: true }];
+    expect(validateManifest({ ...sample, words, pauses: [[0, duration], [duration, duration]], emphasis: [] }).words).toEqual(words);
+  });
+  it("bounds how many words, pauses and phrases one clip has", () => {
+    const many = (/** @type {number} */ n, /** @type {unknown} */ x) => Array.from({ length: n }, () => x);
+    expect(() => validateManifest({ ...sample, words: many(6001, sample.words[0]) })).toThrow(/"words"/);
+    expect(() => validateManifest({ ...sample, pauses: many(6001, [1, 2]) })).toThrow(/"pauses"/);
+    expect(() => validateManifest({ ...sample, emphasis: many(21, { from: 1, to: 2 }) })).toThrow(/"emphasis"/);
+  });
   it("refuses a word whose emphasis index is out of range", () => {
     expect(() => validateManifest({ ...sample, emphasis: [{ from: 0, to: 999 }] })).toThrow(/emphasis/);
   });

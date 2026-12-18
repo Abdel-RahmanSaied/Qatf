@@ -28,6 +28,12 @@ const TEMPLATES = ["saffron"];
 const MAX_FPS = 120;
 /** Seconds. Clips are under a minute; ten covers any end card with room to spare. */
 const MAX_DURATION = 600;
+/** Words, and pauses, in one clip: ten a second for the longest one. Working out the captions goes over them many times. */
+const MAX_WORDS = 6000;
+/** Big lines in one clip. The backend sends two at most. */
+const MAX_PHRASES = 20;
+/** Seconds a time may fall outside the clip. The backend clamps to the clip and rounds to a millisecond. */
+const TIME_SLACK = 0.01;
 const isObj = (/** @type {unknown} */ x) => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (/** @type {unknown} */ x) => typeof x === "number" && Number.isFinite(x);
 const str = (/** @type {unknown} */ x) => typeof x === "string";
@@ -68,18 +74,24 @@ export const validateManifest = (x) => {
   need(str(m.title), "title");
   need(str(m.title_accent), "title_accent");
   need(isDirection(m.title_direction), "title_direction");
+  // Order is not checked: the backend keeps the transcript's, and nothing there sorts it.
+  const inClip = (/** @type {unknown} */ t) => num(t) && Number(t) >= -TIME_SLACK && Number(t) <= m.duration + TIME_SLACK;
   need(
     Array.isArray(m.words) &&
-      m.words.every((w) => isObj(w) && str(w.text) && num(w.start) && num(w.end) && w.end >= w.start && typeof w.caption === "boolean"),
+      m.words.length <= MAX_WORDS &&
+      m.words.every((w) => isObj(w) && str(w.text) && inClip(w.start) && inClip(w.end) && w.end >= w.start && typeof w.caption === "boolean"),
     "words",
   );
   need(
-    Array.isArray(m.pauses) && m.pauses.every((p) => Array.isArray(p) && p.length === 2 && num(p[0]) && num(p[1]) && p[1] >= p[0]),
+    Array.isArray(m.pauses) &&
+      m.pauses.length <= MAX_WORDS &&
+      m.pauses.every((p) => Array.isArray(p) && p.length === 2 && inClip(p[0]) && inClip(p[1]) && p[1] >= p[0]),
     "pauses",
   );
   need(isObj(m.face) && num(m.face.x) && num(m.face.y), "face");
   need(
     Array.isArray(m.emphasis) &&
+      m.emphasis.length <= MAX_PHRASES &&
       m.emphasis.every(
         (e) => isObj(e) && Number.isInteger(e.from) && Number.isInteger(e.to) && e.from >= 0 && e.from <= e.to && e.to < m.words.length,
       ),
