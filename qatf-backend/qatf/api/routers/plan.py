@@ -33,7 +33,7 @@ router = APIRouter(prefix="/jobs/{job_id}", tags=["plan"])
 
 
 def _payload(transcript, words: list[Word], applied: int,
-             stale: int) -> TranscriptResponse:
+             stale: int, edits: list | None = None) -> TranscriptResponse:
     return TranscriptResponse(
         language=transcript.language,
         language_probability=transcript.language_probability,
@@ -41,6 +41,7 @@ def _payload(transcript, words: list[Word], applied: int,
         word_count=len(words),
         edits_applied=applied,
         edits_stale=stale,
+        edits=[e.__dict__ for e in edits or []],
         words=[w.__dict__ for w in words],
     )
 
@@ -50,9 +51,11 @@ def _read(store: JobStore, job) -> TranscriptResponse:
     transcript = store.transcript_for(job)
     if transcript is None:
         raise NoTranscript("no transcript yet")
+    work = job.work_dir(store.root)
     words, _blanked, applied, stale = caption_words(transcript, job.options,
-                                                     job.work_dir(store.root), job.id)
-    return _payload(transcript, words, applied, stale)
+                                                     work, job.id)
+    return _payload(transcript, words, applied, stale,
+                    pipeline.edits.load(work, job.id))
 
 
 @router.get(
@@ -192,9 +195,10 @@ def put_transcript(job_id: str, body: TranscriptUpdate,
 
     baseline, _blanked = baseline_words(transcript, job.options)
     submitted = words_from_dicts([w.model_dump() for w in body.words])
-    corrections = pipeline.edits.diff(baseline, submitted)
-
     work = job.work_dir(store.root)
+    corrections = pipeline.edits.carry_by(
+        pipeline.edits.diff(baseline, submitted),
+        pipeline.edits.load(work, job_id))
     pipeline.edits.save(work, job_id, corrections)
 
     fields: dict = {"message": f"transcript corrected ({len(corrections)} word(s))"
@@ -211,7 +215,7 @@ def put_transcript(job_id: str, body: TranscriptUpdate,
     # would use. On a 3-hour transcript the second parse was ~16ms and a 1.6 MB
     # file read, for a result we could already derive.
     words, applied, stale = pipeline.edits.apply(baseline, corrections)
-    return _payload(transcript, words, applied, len(stale))
+    return _payload(transcript, words, applied, len(stale), corrections)
 
 
 @router.get(

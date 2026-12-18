@@ -487,6 +487,18 @@ class WordModel(BaseModel):
                        description="seconds into the source video")
 
 
+class EditModel(BaseModel):
+    """One per-word correction in effect, and who made it."""
+
+    index: int = Field(..., ge=0, description="position in the word list")
+    was: str = Field(..., description="the word the transcript had there")
+    text: str = Field(..., description="what the caption reads instead")
+    by: Literal["hand", "spelling"] = Field(
+        ..., description="`hand` — a person made it and it always wins. "
+                         "`spelling` — the automatic spelling pass; submitting "
+                         "the raw word back undoes it and it stays undone.")
+
+
 class TranscriptResponse(BaseModel):
     """The transcript as it will be captioned — fixups and per-word corrections
     already applied, so what you read here is what gets burned in.
@@ -529,6 +541,10 @@ class TranscriptResponse(BaseModel):
                     "at a different whisper size, or denoise toggled. Re-submit "
                     "the transcript to rebuild them.",
     )
+    edits: list[EditModel] = Field(
+        default_factory=list,
+        description="the per-word corrections stored for this job, with who "
+                    "made each one")
     words: list[WordModel]
 
 

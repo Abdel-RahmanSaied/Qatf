@@ -70,6 +70,12 @@ class Edit:
     index: int
     was: str
     text: str
+    #: who made it: "hand" (a person) or "spelling" (the automatic pass). A hand
+    #: edit always wins, and an undone spelling fix stays undone.
+    by: str = "hand"
+
+
+BY_VALUES = ("hand", "spelling")
 
 
 def to_dicts(edits: list[Edit]) -> list[dict]:
@@ -88,7 +94,9 @@ def from_dicts(data: object) -> list[Edit]:
         try:
             out.append(Edit(index=int(item["index"]),
                             was=str(item.get("was", "")),
-                            text=str(item["text"])))
+                            text=str(item["text"]),
+                            by=item.get("by") if item.get("by") in BY_VALUES
+                            else "hand"))
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -114,8 +122,11 @@ def _load_legacy(path: Path) -> list[Edit]:
 
 def _import_legacy(work: str | Path, scope: str, edits: list[Edit],
                    mtime: float | None) -> None:
-    """REPLACE a scope's rows with a legacy file's content, and record the
+    """REPLACE a scope's HAND rows with a legacy file's content, and record the
     file's mtime, in ONE transaction.
+
+    A `spelling` row survives unless the file names its index, in which case the
+    file's row wins and is stored as `hand`: a person wrote it.
 
     Called on the first import AND on every re-import `load` decides to do
     (the file's mtime has moved since the recorded one) — see `load`. REPLACE,
@@ -146,9 +157,14 @@ def _import_legacy(work: str | Path, scope: str, edits: list[Edit],
     Closes its own connection before returning — see `load`."""
     try:
         with db.transaction(_db_path(work)) as con:
-            con.execute("DELETE FROM word_edits WHERE scope=?", (scope,))
+            con.execute("DELETE FROM word_edits WHERE scope=? AND made_by='hand'",
+                        (scope,))
             con.executemany(
-                "INSERT INTO word_edits (scope, idx, was, text) VALUES (?,?,?,?)",
+                "DELETE FROM word_edits WHERE scope=? AND idx=?",
+                [(scope, e.index) for e in edits])
+            con.executemany(
+                "INSERT INTO word_edits (scope, idx, was, text, made_by) "
+                "VALUES (?,?,?,?,'hand')",
                 [(scope, e.index, e.was, e.text) for e in edits])
             con.execute(
                 "INSERT INTO imported (scope, kind, mtime) VALUES (?, 'word_edits', ?) "
@@ -203,11 +219,14 @@ def load(work: str | Path, scope: str) -> list[Edit]:
         if needs_import:
             imported = _load_legacy(legacy)
             _import_legacy(work, scope, imported, current_mtime)  # file left in place
-            return imported
+            # return what is STORED, so surviving spelling rows are included.
+            # `_import_legacy` closed this thread's connection; take a new one.
+            con = db.connect(_db_path(work))
         rows = con.execute(
-            "SELECT idx, was, text FROM word_edits WHERE scope=? ORDER BY idx",
-            (scope,))
-        return [Edit(index=r["idx"], was=r["was"], text=r["text"]) for r in rows]
+            "SELECT idx, was, text, made_by FROM word_edits WHERE scope=? "
+            "ORDER BY idx", (scope,))
+        return [Edit(index=r["idx"], was=r["was"], text=r["text"], by=r["made_by"])
+                for r in rows]
     finally:
         db.close(_db_path(work))
 
@@ -243,12 +262,69 @@ def save(work: str | Path, scope: str, edits: list[Edit]) -> None:
         with db.transaction(_db_path(work)) as con:
             con.execute("DELETE FROM word_edits WHERE scope=?", (scope,))
             con.executemany(
-                "INSERT INTO word_edits (scope, idx, was, text) VALUES (?,?,?,?)",
-                [(scope, e.index, e.was, e.text) for e in edits])
+                "INSERT INTO word_edits (scope, idx, was, text, made_by) "
+                "VALUES (?,?,?,?,?)",
+                [(scope, e.index, e.was, e.text,
+                  e.by if e.by in BY_VALUES else "hand") for e in edits])
             con.execute(
                 "INSERT INTO imported (scope, kind, mtime) VALUES (?, 'word_edits', ?) "
                 "ON CONFLICT(scope, kind) DO UPDATE SET mtime=excluded.mtime",
                 (scope, mtime))
+    finally:
+        db.close(_db_path(work))
+
+
+def carry_by(new: list[Edit], old: list[Edit]) -> list[Edit]:
+    """Keep `by="spelling"` on an edit that is exactly the stored spelling fix
+    (same index, `was` and `text`). `diff` yields every edit as `hand`, so a
+    PUT of the transcript as the reader saw it would otherwise turn each
+    automatic fix into a person's — and a person's edit is never overwritten."""
+    spelling = {(e.index, e.was, e.text) for e in old if e.by == "spelling"}
+    return [Edit(e.index, e.was, e.text, "spelling")
+            if (e.index, e.was, e.text) in spelling else e for e in new]
+
+
+def add_spelling(work: str | Path, scope: str, fixes: list[Edit]) -> int:
+    """Merge automatic fixes into the stored overlay and return how many were
+    added. An index that already has an edit — by anyone — is skipped, so a
+    hand correction always wins and a fix a person undid is not re-proposed
+    over a hand edit. One transaction."""
+    try:
+        with db.transaction(_db_path(work)) as con:
+            have = {r["idx"] for r in con.execute(
+                "SELECT idx FROM word_edits WHERE scope=?", (scope,))}
+            added = 0
+            for fix in fixes:
+                if fix.index in have:
+                    continue
+                con.execute(
+                    "INSERT INTO word_edits (scope, idx, was, text, made_by) "
+                    "VALUES (?,?,?,?,'spelling')",
+                    (scope, fix.index, fix.was, fix.text))
+                have.add(fix.index)
+                added += 1
+            return added
+    finally:
+        db.close(_db_path(work))
+
+
+def spelling_done(work: str | Path, scope: str) -> bool:
+    """Has the automatic spelling pass run for this scope? Once per job."""
+    try:
+        con = db.connect(_db_path(work))
+        return con.execute(
+            "SELECT 1 FROM imported WHERE scope=? AND kind='spelling'",
+            (scope,)).fetchone() is not None
+    finally:
+        db.close(_db_path(work))
+
+
+def mark_spelling_done(work: str | Path, scope: str) -> None:
+    try:
+        with db.transaction(_db_path(work)) as con:
+            con.execute(
+                "INSERT INTO imported (scope, kind, mtime) VALUES (?, 'spelling', NULL) "
+                "ON CONFLICT(scope, kind) DO NOTHING", (scope,))
     finally:
         db.close(_db_path(work))
 

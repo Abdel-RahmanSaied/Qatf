@@ -2290,6 +2290,50 @@ check("A save() WITH NO PRIOR load() STILL MARKS THE SCOPE — a PUT that never 
       "followed a GET does not leave the clear reverting itself on the next "
       "read", _after_clear == [], str(_after_clear))
 
+section("per-word overlay — spelling fixes")
+_sw = Path(tempfile.mkdtemp(prefix="qatf-sp-"))
+edits.save(_sw, "s", [edits.Edit(0, "a", "A")])
+_added = edits.add_spelling(_sw, "s", [edits.Edit(0, "a", "Z", by="spelling"),
+                                       edits.Edit(1, "كفايه", "كفاية", by="spelling")])
+check("a hand edit is never overwritten",
+      _added == 1 and edits.load(_sw, "s")[0].text == "A")
+check("the spelling fix is stored as spelling", edits.load(_sw, "s")[1].by == "spelling")
+check("a hand edit loads as hand", edits.load(_sw, "s")[0].by == "hand")
+check("carry_by keeps an unchanged spelling fix",
+      edits.carry_by([edits.Edit(1, "كفايه", "كفاية")], edits.load(_sw, "s"))[0].by
+      == "spelling")
+check("carry_by does not keep a spelling mark on a different text",
+      edits.carry_by([edits.Edit(1, "كفايه", "other")], edits.load(_sw, "s"))[0].by
+      == "hand")
+check("the by field survives to_dicts/from_dicts",
+      edits.from_dicts(edits.to_dicts([edits.Edit(1, "a", "b", by="spelling")]))[0].by
+      == "spelling")
+check("the once-marker starts unset", not edits.spelling_done(_sw, "s"))
+edits.mark_spelling_done(_sw, "s")
+edits.mark_spelling_done(_sw, "s")
+check("the once-marker sticks", edits.spelling_done(_sw, "s"))
+check("the once-marker is per scope", not edits.spelling_done(_sw, "other"))
+edits.save(_sw, "s", [])
+check("a spelling fix a person undid is gone from the overlay",
+      edits.load(_sw, "s") == [])
+
+# a legacy file replaces hand rows only; a spelling row survives unless named
+_lw3 = Path(tempfile.mkdtemp(prefix="qatf-sp-leg-"))
+edits.save(_lw3, "s", [edits.Edit(0, "h", "H")])
+edits.add_spelling(_lw3, "s", [edits.Edit(1, "x", "X1", by="spelling"),
+                               edits.Edit(2, "y", "Y2", by="spelling")])
+_leg3 = _lw3 / edits.FILENAME
+_leg3.write_text(json.dumps({"edits": [{"index": 1, "was": "x", "text": "FILE"}]}),
+                 encoding="utf-8")
+_bump3 = _leg3.stat().st_mtime + 5
+os.utime(_leg3, (_bump3, _bump3))
+_re3 = {e.index: e for e in edits.load(_lw3, "s")}
+check("re-import drops the old hand row the file no longer names", 0 not in _re3)
+check("the file wins at an index it names, and is hand",
+      _re3[1].text == "FILE" and _re3[1].by == "hand")
+check("a spelling row the file does not name survives, and load returns it",
+      2 in _re3 and _re3[2].by == "spelling")
+
 section("face cache — SQLite")
 _dw = Path(tempfile.mkdtemp(prefix="qatf-fc-"))
 _dk = detect.cache_key(Path(__file__), "yunet", "balanced")

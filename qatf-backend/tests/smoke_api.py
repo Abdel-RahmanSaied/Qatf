@@ -441,6 +441,33 @@ with TestClient(app) as client:
           r.json()["edits_applied"] == 0 and r.json()["words"][30]["text"] == "word30")
     check("cleared overlay is removed, not left empty", _overlay_rows(jid) == 0)
 
+    section("transcript edits say who made them")
+    check("GET lists edits, each with a by",
+          all("by" in e for e in client.get(f"/jobs/{jid}/transcript").json()["edits"]))
+    _wd = SETTINGS.data_dir / jid / ".work"
+    pipeline.edits.add_spelling(_wd, jid, [pipeline.edits.Edit(
+        40, "word40", "SPELLED", by="spelling")])
+    g = client.get(f"/jobs/{jid}/transcript").json()
+    check("a spelling fix is listed as spelling",
+          [(e["index"], e["by"]) for e in g["edits"]] == [(40, "spelling")], str(g["edits"]))
+    check("and it reads in the served words", g["words"][40]["text"] == "SPELLED")
+    same = [dict(w) for w in g["words"]]
+    r = client.put(f"/jobs/{jid}/transcript", json={"words": same})
+    check("PUT of the unchanged transcript keeps a spelling edit's by",
+          [(e["index"], e["by"]) for e in r.json()["edits"]] == [(40, "spelling")],
+          r.text[:300])
+    same[41]["text"] = "BYHAND"
+    r = client.put(f"/jobs/{jid}/transcript", json={"words": same})
+    check("a person's edit beside it is hand",
+          {e["index"]: e["by"] for e in r.json()["edits"]} == {40: "spelling", 41: "hand"})
+    same[40]["text"] = "word40"
+    r = client.put(f"/jobs/{jid}/transcript", json={"words": same})
+    check("PUT restoring the raw word removes the spelling edit",
+          [e["index"] for e in r.json()["edits"]] == [41]
+          and r.json()["words"][40]["text"] == "word40", r.text[:300])
+    same[41]["text"] = "word41"
+    client.put(f"/jobs/{jid}/transcript", json={"words": same})
+
     section("transcript correction — a PUT before any GET marks the scope (finding 2)")
     # `edits.save` never wrote the `imported` marker before this fix — only the
     # legacy-import path did — and `put_transcript` never calls `load` first.

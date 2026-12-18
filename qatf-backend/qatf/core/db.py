@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 #: Bumped whenever `_MIGRATIONS` grows. Stored in `PRAGMA user_version`.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 #: Milliseconds a writer waits for a competing writer before raising. Without
 #: it, two threads writing at once surface as `database is locked` rather than
@@ -128,8 +128,18 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 """
 
+# Do not edit _SCHEMA_V5 either. An edit now records who made it: a person
+# (`hand`) or the automatic spelling pass (`spelling`). A hand correction must
+# always win, and a spelling fix a person undid must stay undone, so the two
+# cannot be one undifferentiated row. The column is `made_by` because BY is an
+# SQL keyword. Every row written before this reads back `hand`, which is what
+# it is. (The once-per-job spelling marker needs no column: it is an
+# `imported` row with kind='spelling'.)
+_SCHEMA_V6 = "ALTER TABLE word_edits ADD COLUMN made_by TEXT NOT NULL DEFAULT 'hand';"
+
 #: index -> the SQL that takes the schema from that version to the next.
-_MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5]
+_MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5,
+               _SCHEMA_V6]
 
 _local = threading.local()
 
