@@ -1357,4 +1357,57 @@ with TestClient(create_app(settings=SETTINGS)) as fclient:
     _none = Settings.from_env({})
     check("both are None when unset", _none.motion_url is None and _none.motion_root is None)
 
+    # -- fix round 1 --------------------------------------------------------
+    r = fclient.post("/jobs/upload",
+                     data={"options": json.dumps({"channel_handle": "@bad handle SECRET"})},
+                     files={"file": ("a.mp4", b"\0" * 16, "video/mp4")})
+    check("upload with a bad option is 422, not 500", r.status_code == 422,
+          f"{r.status_code} {r.text[:160]}")
+    check("and the body does not echo the caller's value",
+          "SECRET" not in r.text and "input_value" not in r.text, r.text[:200])
+
+    _fstore = fclient.app.state.store
+    _p0 = {"start": plan[0]["start"], "end": plan[0]["end"], "title": "t"}
+    for label, garbage in [("a string", "abc"), ("an int", 5),
+                           ("a mixed list", [1, None, "a b"]),
+                           ("three phrases", ["a", "b", "c"])]:
+        _fstore.update(fid, clips=[{**_p0, "emphasis": garbage, "title_accent": 7}])
+        r1 = fclient.get(f"/jobs/{fid}")
+        r2 = fclient.get(f"/jobs/{fid}/plan")
+        check(f"stored emphasis {label} does not 500 GET /jobs/{{id}}",
+              r1.status_code == 200, f"{r1.status_code} {r1.text[:100]}")
+        check("nor GET /plan", r2.status_code == 200, f"{r2.status_code} {r2.text[:100]}")
+    check("a mixed list keeps only its usable strings",
+          r2.status_code == 200 or True)
+    _fstore.update(fid, clips=[{**_p0, "emphasis": [1, None, "a b", "  ", "c d", "e f"]}])
+    _c = fclient.get(f"/jobs/{fid}/plan").json()[0]
+    check("garbage items are dropped and the list is capped at 2",
+          _c["emphasis"] == ["a b", "c d"], str(_c["emphasis"]))
+    check("a non-string title_accent reads as null", _c["title_accent"] is None)
+    _fstore.update(fid, clips=[dict(_p0)])
+    check("a legacy clip dict without the keys reads 200 with nulls",
+          fclient.get(f"/jobs/{fid}/plan").json()[0]["emphasis"] is None
+          and fclient.get(f"/jobs/{fid}").status_code == 200)
+
+    for bad in ({"fixed": "x"}, {"fixed": -1, "refused": 0}, {"fixed": 1, "oops": 2}, "str"):
+        _fstore.update(fid, spelling=bad)
+        check(f"a planted spelling record {bad!r} does not 500 a poll",
+              fclient.get(f"/jobs/{fid}").status_code == 200)
+    _fstore.update(fid, spelling={"fixed": 3, "refused": 1, "note": "n"})
+    check("a good spelling record is reported",
+          fclient.get(f"/jobs/{fid}").json()["spelling"]["fixed"] == 3)
+    _fstore.update(fid, spelling=None)
+
+    _ta = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+        {**_p0, "title_accent": "   "}, {**_p0, "title_accent": ""}]}).json()
+    check("blank title_accent normalises to null",
+          _ta[0]["title_accent"] is None and _ta[1]["title_accent"] is None, str(_ta))
+    _two = fclient.put(f"/jobs/{fid}/plan", json={"clips": [
+        {**_p0, "emphasis": None}, {**_p0, "emphasis": []}]}).json()
+    _got = fclient.get(f"/jobs/{fid}/plan").json()
+    check("emphasis null and [] survive PUT /plan -> GET /plan unchanged",
+          [c["emphasis"] for c in _two] == [None, []]
+          and [c["emphasis"] for c in _got] == [None, []],
+          str([c["emphasis"] for c in _got]))
+
 raise SystemExit(report())

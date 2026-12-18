@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ... import pipeline
@@ -121,6 +122,13 @@ async def create_from_upload(
     except (json.JSONDecodeError, TypeError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             f"options is not valid JSON: {exc}") from exc
+    except ValidationError as exc:
+        # Where and why, never what: `str(exc)` carries `input_value`. Same
+        # shape as the global 422 handler.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "; ".join(f"options.{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
+                      for e in exc.errors())) from exc
 
     name = Path(file.filename or "upload.mp4").name
     if Path(name).suffix.lower() not in VIDEO_SUFFIXES:

@@ -480,6 +480,12 @@ class ClipModel(BaseModel):
         description="the part of `title` the finished template draws in the "
                     "accent colour.")
 
+    @field_validator("title_accent")
+    @classmethod
+    def _accent(cls, value: str | None) -> str | None:
+        # blank means no accent; downstream treats None as exactly that
+        return value if value is not None and value.strip() else None
+
     @field_validator("emphasis")
     @classmethod
     def _phrases(cls, value: list[str] | None) -> list[str] | None:

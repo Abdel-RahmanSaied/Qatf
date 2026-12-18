@@ -142,8 +142,13 @@ def clips_to_dicts(clips: Iterable[Clip]) -> list[dict]:
 
 
 def _emphasis_from(raw) -> list[str] | None:
-    """None stays None and [] stays [] — see `Clip.emphasis`."""
-    return None if raw is None else [str(p) for p in raw]
+    """None stays None and [] stays [] — see `Clip.emphasis`.
+
+    A stored plan is not trusted to be well formed: anything but a list reads as
+    None, non-string and blank items are dropped, and at most two survive."""
+    if not isinstance(raw, list):
+        return None
+    return [p for p in raw if isinstance(p, str) and p.strip()][:2]
 
 
 def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
@@ -157,8 +162,8 @@ def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
             why=str(item.get("why", "")),
             score=float(item.get("score", 0.0)),
             emphasis=_emphasis_from(item.get("emphasis")),
-            title_accent=(None if item.get("title_accent") is None
-                          else str(item["title_accent"])),
+            title_accent=(item["title_accent"]
+                          if isinstance(item.get("title_accent"), str) else None),
         )
         for item in data
     ]

@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import HTTPException, Request, status
+from pydantic import ValidationError
 
 from ..core.config import Settings
 from ..core.errors import SourceNotFound, SourceOutsideMediaRoot
@@ -25,6 +26,17 @@ from .schemas import (
 )
 
 
+def spelling_report(raw) -> SpellingReport | None:
+    """A stored record that does not fit reads as absent rather than 500ing
+    every poll of the job."""
+    if not raw or not isinstance(raw, dict):
+        return None
+    try:
+        return SpellingReport(**raw)
+    except (ValidationError, TypeError):
+        return None
+
+
 def clip_models(clips: list[dict], options: dict) -> list[ClipModel]:
     """Wire clips, each labelled against the job's requested duration range.
 
@@ -39,6 +51,9 @@ def clip_models(clips: list[dict], options: dict) -> list[ClipModel]:
     models = []
     for raw, clip in zip(clips, clips_from_dicts(clips), strict=True):
         body = {k: v for k, v in raw.items() if k != "out_of_range"}
+        # `Clip` has already sanitised these two against a hand-damaged record
+        body["emphasis"] = clip.emphasis
+        body["title_accent"] = clip.title_accent
         models.append(ClipModel(**body,
                                 out_of_range=classify_duration(clip, lo, hi) or None))
     return models
@@ -137,6 +152,6 @@ def to_response(store: JobStore, job: Job) -> JobResponse:
                          if job.render_progress else None),
         finish_used=job.finish_used,
         finish_note=job.finish_note,
-        spelling=SpellingReport(**job.spelling) if job.spelling else None,
+        spelling=spelling_report(job.spelling),
         source_title=job.source_title,
     )
