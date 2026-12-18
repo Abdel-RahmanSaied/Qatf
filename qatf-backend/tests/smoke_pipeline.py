@@ -3183,6 +3183,20 @@ _p2, _w2 = emphasis.clean(
     emphasis.Pick(["اسعى وربنا", "وربنا يكرمك", "اسعى وربنا"], ""), W, "x")
 check("an overlapping phrase is dropped; its reason omits the text",
       _p2.phrases == ["اسعى وربنا"] and len(_w2) == 2 and "وربنا" not in _w2[0])
+_p3 = emphasis.clean(emphasis.Pick(["وربنا يكرمك", "اسعى وربنا"], ""), W, "x")
+check("a genuinely overlapping, different phrase gets the overlap reason",
+      _p3[0].phrases == ["وربنا يكرمك"] and "overlaps" in _p3[1][0])
+_p4 = emphasis.clean(emphasis.Pick(["اسعى وربنا", "اسعى وربنا"], ""), W, "x")
+check("an identical phrase gets the duplicate reason, not the overlap one",
+      _p4[0].phrases == ["اسعى وربنا"] and "duplicates" in _p4[1][0])
+_W3 = [Word(t, i, i + .9) for i, t in enumerate(
+    ["آ1", "ب1", "ج1", "د1", "هـ1", "و1", "ز1", "ح1", "ط1"])]
+_p5, _ = emphasis.clean(emphasis.Pick(["آ1 ب1", "ج1 د1", "و1 ز1"], ""), _W3, "x")
+check("three disjoint valid phrases: only the first two survive the cap",
+      _p5.phrases == ["آ1 ب1", "ج1 د1"])
+check("a non-contiguous title accent is rejected",
+      emphasis.clean(emphasis.Pick([], "هل وحده"), W, "هل السعي وحده كافي")[0].title_accent
+      is None)
 check("a blank accent is None",
       emphasis.clean(emphasis.Pick([], "  "), W, "x")[0].title_accent is None)
 check("a reply missing a clip yields an empty pick",

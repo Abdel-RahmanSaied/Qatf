@@ -403,4 +403,15 @@ check("emphasis returns one cleaned pick per clip, in order",
 check("emphasis sends no sampling parameter",
       not {"temperature", "top_p", "top_k"} & set(_em_fake.captured))
 
+def _no_provider(*a, **k):
+    raise AssertionError("provider built for an empty plan")
+
+
+emphasis.build_provider = _no_provider
+try:
+    _em_empty = emphasis.ask([], _EM_WORDS, _SP_SET)
+finally:
+    emphasis.build_provider = _orig_bp3
+check("emphasis for zero clips returns [] without building a provider", _em_empty == [])
+
 raise SystemExit(report())

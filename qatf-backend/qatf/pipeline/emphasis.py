@@ -204,6 +204,8 @@ def ask(clips: list[Clip], words: list[Word], settings=None) -> list[Pick]:
 
     Raises the typed errors a provider raises; the caller decides that a failed
     emphasis pass must not fail the job."""
+    if not clips:
+        return []
     settings = settings or get_settings()
     per_clip = [clip_words(c, words) for c in clips]
     items = [(c.title, " ".join(w.text for w in cw if w.text.strip()))
