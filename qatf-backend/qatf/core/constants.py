@@ -389,3 +389,8 @@ CAPTION_LOOKS: dict[str, CaptionLook] = {
         outline=PILL_OUTLINE, dim_alpha=CAPTION_DIM_ALPHA,
         hi_pad_x=PILL_PAD_X, hi_pad_y=PILL_PAD_Y),
 }
+
+# --- Finished clips: emphasis (stage 2g) -------------------------------------
+#: Most "big lines" a clip shows, and the word count a phrase must have.
+EMPHASIS_MAX_PHRASES = 2
+EMPHASIS_WORDS = (2, 5)

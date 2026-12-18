@@ -3160,4 +3160,38 @@ check("add_spelling(mark_done=True) stores the fix and the marker",
 edits.add_spelling(_mw, "n", [edits.Edit(0, "a", "b", by="spelling")])
 check("without mark_done the marker stays unset", not edits.spelling_done(_mw, "n"))
 
+section("emphasis — text is the authority")
+from qatf.pipeline import emphasis  # noqa: E402
+
+W = [Word(t, i, i + .9) for i, t in enumerate("اسعى وربنا يكرمك. الجملة دي جميلة".split())]  # noqa: SIM905
+check("a phrase matches through punctuation", emphasis.find_phrase(W, "وربنا يكرمك") == (1, 2))
+check("alef and taa forms match", emphasis.find_phrase(W, "الجمله دي") == (3, 4))
+check("no match is None", emphasis.find_phrase(W, "كلام غير موجود") is None)
+check("an empty phrase is None", emphasis.find_phrase(W, "  ") is None)
+_wt = [Word("كـ", 0, .5), Word("", .5, .6), Word("هذا", 1, 1.5), Word("جيد", 2, 2.5)]
+check("blank and tatweel words are skipped, indexes stay original",
+      emphasis.find_phrase(_wt, "هذا جيد") == (2, 3))
+p, why = emphasis.clean(
+    emphasis.Pick(["وربنا يكرمك", "اسعى", "a b c d e f", "دي جميلة", "اسعى وربنا"],
+                  "وحده كافي"), W, "هل السعي وحده كافي")
+check("at most two phrases of 2-5 words", p.phrases == ["وربنا يكرمك", "دي جميلة"])
+check("an accent from the title is kept", p.title_accent == "وحده كافي")
+check("an accent not in the title is dropped",
+      emphasis.clean(emphasis.Pick([], "ليس هنا"), W, "عنوان")[0].title_accent
+      is None)
+_p2, _w2 = emphasis.clean(
+    emphasis.Pick(["اسعى وربنا", "وربنا يكرمك", "اسعى وربنا"], ""), W, "x")
+check("an overlapping phrase is dropped; its reason omits the text",
+      _p2.phrases == ["اسعى وربنا"] and len(_w2) == 2 and "وربنا" not in _w2[0])
+check("a blank accent is None",
+      emphasis.clean(emphasis.Pick([], "  "), W, "x")[0].title_accent is None)
+check("a reply missing a clip yields an empty pick",
+      emphasis.parse('{"clips":[{"clip":0,"phrases":["x y"],"title_accent":""}]}',
+                     2)[1].phrases == [])
+check("an out-of-range clip index is ignored",
+      emphasis.parse('{"clips":[{"clip":9,"phrases":["x y"],"title_accent":""}]}',
+                     1)[0].phrases == [])
+raises("a non-JSON reply raises ModelResponseError", ModelResponseError,
+       emphasis.parse, "nope", 1)
+
 raise SystemExit(report())

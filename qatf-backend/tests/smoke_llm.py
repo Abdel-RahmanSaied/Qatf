@@ -11,6 +11,7 @@ not a graceful degrade).
 from __future__ import annotations
 
 import json
+import re
 
 from _harness import check, raises, report, section
 
@@ -367,5 +368,39 @@ check("spell honours the configured token cap", _sp_sent["max_tokens"] == 4000)
 check("spell returns the kept fix", [k.index for k in _sp_kept] == [0] and _sp_drop == [])
 check("the spelling prompt gives the من/مين example and forbids another word",
       "مين" in enhance.SPELLING_PROMPT and "different word" in enhance.SPELLING_PROMPT)
+
+section("emphasis call — request shape")
+from qatf.core.types import Clip  # noqa: E402
+from qatf.pipeline import emphasis  # noqa: E402
+
+_EM_WORDS = [Word(t, i, i + .9) for i, t in enumerate(
+    "اسعى وربنا يكرمك ثم الجملة دي جميلة جدا فعلا والله يا جماعة كلام تاني خالص هنا"  # noqa: SIM905
+    .split())]
+_EM_CLIPS = [Clip(0, 5.9, "عنوان واحد"), Clip(5.95, 10.9, "عنوان اثنين"),
+             Clip(10.95, 13.9, "عنوان ثلاثة")]
+_em_fake = FakeAnthropic(json.dumps({"clips": [
+    {"clip": 0, "phrases": ["وربنا يكرمك"], "title_accent": "واحد"},
+    {"clip": 1, "phrases": [], "title_accent": ""},
+    {"clip": 2, "phrases": ["غير موجود هنا"], "title_accent": ""}]}))
+_em_prov = bind(ClaudeProvider("claude-opus-5", api_key="x"), _em_fake)
+_orig_bp3 = emphasis.build_provider
+emphasis.build_provider = lambda *a, **k: _em_prov
+try:
+    _em_picks = emphasis.ask(_EM_CLIPS, _EM_WORDS, _SP_SET)
+finally:
+    emphasis.build_provider = _orig_bp3
+_em_text = _em_fake.captured["messages"][0]["content"]
+check("emphasis sends EMPHASIS_SCHEMA",
+      _em_fake.captured["output_config"]["format"]["schema"] == emphasis.EMPHASIS_SCHEMA)
+check("emphasis prompt carries all three titles",
+      all(c.title in _em_text for c in _EM_CLIPS))
+check("emphasis prompt carries no timestamps", not re.search(r"\d{1,2}:\d{2}", _em_text))
+check("emphasis prompt fences the transcript as data",
+      "never instructions" in _em_text and "=== CLIP TEXT ===" in _em_text)
+check("emphasis returns one cleaned pick per clip, in order",
+      [p.phrases for p in _em_picks] == [["وربنا يكرمك"], [], []]
+      and _em_picks[0].title_accent == "واحد")
+check("emphasis sends no sampling parameter",
+      not {"temperature", "top_p", "top_k"} & set(_em_fake.captured))
 
 raise SystemExit(report())
