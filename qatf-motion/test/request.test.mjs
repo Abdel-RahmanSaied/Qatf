@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discard, guard, prepare, Refusal, scrub, snapshot } from "../server/request.mjs";
+import { discard, extensionOk, guard, isLinkAt, prepare, Refusal, scrub, snapshot } from "../server/request.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 
@@ -125,5 +125,38 @@ describe("snapshot and discard", () => {
     expect(existsSync(kept)).toBe(true);
     expect(existsSync(written)).toBe(false);
     expect(existsSync(rewritten)).toBe(false);
+  });
+});
+
+describe("a written file is never reached through a link", () => {
+  it("checks the extension of the RESOLVED path, not only the caller's string", () => {
+    expect(extensionOk("output", join(root, "job/motion.mp4"))).toBe(true);
+    expect(extensionOk("bed", join(root, "job/BED.WAV"))).toBe(true);
+    expect(extensionOk("output", join(root, "qatf.db"))).toBe(false);
+    expect(extensionOk("bed", join(root, "job/motion.mp4"))).toBe(false);
+  });
+  it("sees a junction at a written name, and nothing at a plain file or a missing one", () => {
+    // A junction needs no privilege on Windows; on Linux this is a directory symlink.
+    mkdirSync(join(root, "job/inner"), { recursive: true });
+    symlinkSync(join(root, "job/inner"), join(root, "job/junction.mp4"), "junction");
+    expect(isLinkAt(root, "job/junction.mp4")).toBe(true);
+    expect(isLinkAt(root, "job/prep.mp4")).toBe(false);
+    expect(isLinkAt(root, "job/missing.mp4")).toBe(false);
+    expect(refusal({ ...base(), output: "job/junction.mp4" })?.body.field).toBe("output");
+    expect(refusal({ ...base(), bed: "job/junction.mp4" })?.body.field).toBe("bed");
+  });
+  it("refuses an output name planted as a link to the database", (ctx) => {
+    try {
+      symlinkSync(join(root, "qatf.db"), join(root, "job/planted.mp4"), "file");
+    } catch (e) {
+      // File symlinks need Developer Mode or admin on Windows.
+      if (/** @type {NodeJS.ErrnoException} */ (e).code === "EPERM") ctx.skip();
+      throw e;
+    }
+    expect(isLinkAt(root, "job/planted.mp4")).toBe(true);
+    expect(refusal({ ...base(), output: "job/planted.mp4" })?.body.field).toBe("output");
+    expect(refusal({ ...base(), bed: "job/planted.wav" })).toBeNull();
+    symlinkSync(join(root, "qatf.db"), join(root, "job/planted.wav"), "file");
+    expect(refusal({ ...base(), bed: "job/planted.wav" })?.body.field).toBe("bed");
   });
 });

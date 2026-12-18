@@ -10,12 +10,14 @@ import { ensureBrowser, makeCancelSignal, renderMedia, selectComposition } from 
 import { VERSION } from "remotion/version";
 import { composeBed, writeWav } from "./music/compose.mjs";
 import { handle as serveMedia, register, release } from "./server/media.mjs";
-import { discard, guard, prepare, Refusal, scrub, snapshot } from "./server/request.mjs";
+import { makeRenderRoute } from "./server/flow.mjs";
+import { discard, scrub, snapshot } from "./server/request.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLE = path.join(HERE, "build");
 const MAX_BODY = 4 * 1024 * 1024;
 const PROGRESS_EVERY_MS = 250;
+const BODY_DEADLINE_MS = 10_000;
 
 if (!process.env.MOTION_ROOT) {
   console.error("qatf-motion: MOTION_ROOT is not set; it must name the data root this service may read and write");
@@ -67,53 +69,13 @@ const json = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
-/** @param {http.ServerResponse} res @param {Refusal} r */
-const refuse = (res, r) => json(res, r.status, r.body);
-
 /**
- * @param {http.IncomingMessage} req
- * @returns {Promise<string | null>} null when the body is too large
- */
-const readBody = (req) =>
-  new Promise((ok, fail) => {
-    /** @type {Buffer[]} */
-    const parts = [];
-    let n = 0;
-    let over = false;
-    req.on("data", (/** @type {Buffer} */ c) => {
-      n += c.length;
-      if (n > MAX_BODY) over = true;
-      else parts.push(c);
-    });
-    req.on("end", () => ok(over ? null : Buffer.concat(parts).toString("utf8")));
-    req.on("error", fail);
-  });
-
-/**
- * One render, start to finish. The caller holds the busy flag around this.
- * @param {http.IncomingMessage} req
+ * One render, start to finish, for a request server/flow.mjs has already read,
+ * validated and resolved, and with the one-at-a-time lock held.
  * @param {http.ServerResponse} res
+ * @param {ReturnType<typeof import("./server/request.mjs").prepare>} prepared
  */
-const render = async (req, res) => {
-  const body = await readBody(req);
-  if (body === null) return json(res, 413, { error: "manifest too large" });
-  /** @type {unknown} */
-  let raw;
-  try {
-    raw = JSON.parse(body);
-  } catch {
-    return refuse(res, new Refusal(422, { error: "invalid manifest", field: "manifest" }));
-  }
-
-  // 1-2. validate, copy, allowlist, resolve every path: see server/request.mjs.
-  /** @type {ReturnType<typeof prepare>} */
-  let prepared;
-  try {
-    prepared = prepare(raw, ROOT);
-  } catch (e) {
-    if (e instanceof Refusal) return refuse(res, e);
-    throw e;
-  }
+const render = async (res, prepared) => {
   const { m, paths } = prepared;
 
   // 3. register what Chrome reads; `media` is always ours, never the request's.
@@ -197,7 +159,7 @@ const render = async (req, res) => {
 };
 
 /** One render at a time: the backend runs one worker, and Chrome takes every core. */
-let busy = false;
+const renderRoute = makeRenderRoute({ root: ROOT, maxBody: MAX_BODY, bodyDeadlineMs: BODY_DEADLINE_MS, render });
 
 const server = http.createServer((req, res) => {
   const url = (req.url ?? "").split("?")[0];
@@ -205,24 +167,13 @@ const server = http.createServer((req, res) => {
   if (url === "/healthz" && req.method === "GET") {
     return health.ready ? json(res, 200, { ready: true, version: VERSION }) : json(res, 503, health);
   }
-  if (url === "/render" && req.method === "POST") {
-    const refused = guard(req.headers);
-    if (refused) return refuse(res, refused);
-    if (busy) return json(res, 409, { error: "busy" });
-    busy = true;
-    render(req, res)
-      .catch(() => {
-        // Never a value in the answer: something unplanned went wrong.
-        if (!res.headersSent) json(res, 500, { error: "internal error" });
-        else res.end();
-      })
-      .finally(() => {
-        busy = false;
-      });
-    return;
-  }
+  if (url === "/render" && req.method === "POST") return void renderRoute(req, res);
   json(res, 404, { error: "not found" });
 });
+
+// Bounds on receiving a request, never on streaming a render back.
+server.headersTimeout = 10_000;
+server.requestTimeout = 30_000;
 
 server.listen(PORT, HOST, () => {
   console.log(`qatf-motion ${VERSION} listening on ${HOST}:${PORT}`);

@@ -75,6 +75,31 @@ const pick = (m) => ({
 
 /** What each written file may be called. The root is shared with the backend's own files. */
 const EXTENSIONS = /** @type {const} */ ({ output: ".mp4", bed: ".wav" });
+const WRITTEN = /** @type {const} */ (["output", "bed"]);
+
+/**
+ * Whether a resolved path may be written as `field`. Checked on the caller's
+ * string AND on the resolved path: a link would otherwise give a `.mp4` name a
+ * database's body.
+ * @param {"output" | "bed"} field
+ * @param {string} p
+ */
+export const extensionOk = (field, p) => p.toLowerCase().endsWith(EXTENSIONS[field]);
+
+/**
+ * Whether the name itself is a symbolic link or a junction. A written file is
+ * never reached through one, even one that stays inside the root: writing (and
+ * on failure, removing) follows the link to whatever it names.
+ * @param {string} root
+ * @param {string} rel
+ */
+export const isLinkAt = (root, rel) => {
+  try {
+    return fs.lstatSync(path.resolve(fs.realpathSync(root), rel)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
 
 /** Inputs must exist; written files need only a parent. */
 const PATHS = /** @type {const} */ ([
@@ -102,8 +127,9 @@ export const prepare = (raw, root) => {
     throw e;
   }
   if (!X264_PRESETS.includes(m.preset)) throw invalid("preset");
-  for (const [field, ext] of Object.entries(EXTENSIONS)) {
-    if (!m[/** @type {"output" | "bed"} */ (field)].toLowerCase().endsWith(ext)) throw invalid(field);
+  for (const field of WRITTEN) {
+    if (!extensionOk(field, m[field])) throw invalid(field);
+    if (isLinkAt(root, m[field])) throw invalid(field);
   }
   /** @type {Record<string, string>} */
   const paths = {};
@@ -115,6 +141,7 @@ export const prepare = (raw, root) => {
       throw e;
     }
   }
+  for (const field of WRITTEN) if (!extensionOk(field, paths[field])) throw invalid(field);
   // A file this render writes may not be one it reads, nor the other file it writes.
   const same = (/** @type {string} */ a, /** @type {string} */ b) => path.relative(a, b) === "";
   for (const field of ["output", "bed"]) {
