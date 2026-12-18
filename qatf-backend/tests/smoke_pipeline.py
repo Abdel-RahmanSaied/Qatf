@@ -4224,6 +4224,25 @@ check("a done already received beats an expired deadline",
       motion.render(_url, {"clip": 1}, on_progress=_slowcb, timeout=0.2).video
       == "out/a.mp4")
 
+# N1: lines arriving faster than the poll must not be able to extend the timeout
+_Fake.mode = "slow"
+_Fake.silent_gap = 0.0
+_t = _time.monotonic()
+e = _fail("slow", timeout=0.5)
+check("a service that keeps talking still ends at the timeout",
+      isinstance(e, MotionFailed) and "timed out" in str(e)
+      and _time.monotonic() - _t < 2.0, f"{_time.monotonic() - _t:.2f}s {e!r}")
+_late: list[float] = []
+_t = _time.monotonic()
+try:
+    motion.render(_url, {"clip": 1}, on_progress=lambda _s: _late.append(_time.monotonic()),
+                  timeout=0.5)
+except MotionFailed:
+    pass
+check("no progress is reported once the deadline has passed",
+      bool(_late) and max(_late) - _t <= 0.5 + 0.1, f"{max(_late) - _t:.3f}s")
+_Fake.mode = "ok"
+
 # M5: a silent service ends at the timeout, and at the idle limit before it
 _Fake.mode = "slow_silent"
 _Fake.silent_gap = 4.0

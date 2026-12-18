@@ -199,6 +199,45 @@ def _refusal(status: int, info: dict) -> MotionFailed:
     return MotionFailed(text)
 
 
+def _dispatch(ev: tuple,
+              on_progress: Callable[[float], None] | None) -> MotionResult | bool | None:
+    """One event from the reader thread. Returns the result on `done`, True when
+    the service is busy, None to keep reading; raises for everything else.
+
+    The one place a line is understood, so the live loop and the drain after the
+    deadline cannot disagree about what `done` and `error` mean."""
+    kind = ev[0]
+    if kind == "line":
+        obj = ev[1]
+        typ = obj.get("type") if isinstance(obj, dict) else None
+        if typ == "progress":
+            seconds = obj.get("seconds")
+            if isinstance(seconds, (int, float)) and on_progress:
+                try:
+                    on_progress(float(seconds))
+                except Exception as exc:          # noqa: BLE001
+                    log(f"  (progress callback failed: {type(exc).__name__})")
+            return None
+        if typ == "done":
+            video, bed = obj.get("video"), obj.get("bed")
+            if not isinstance(video, str) or not (bed is None or isinstance(bed, str)):
+                raise MotionFailed("the motion service sent a malformed result")
+            return MotionResult(video=video, bed=bed)
+        if typ == "error":
+            msg = _clean(obj.get("message", "")) or "no reason given"
+            raise MotionFailed(f"the motion render failed: {msg}")
+        raise MotionFailed("the motion service sent an unrecognised line")
+    if kind == "status":
+        if ev[1] == 409:
+            return True
+        raise _refusal(ev[1], ev[2])
+    if kind == "unavailable":
+        raise MotionNotAvailable("the motion service is not reachable")
+    if kind == "garbled":
+        raise MotionFailed("the motion service sent a line that is not JSON")
+    raise MotionFailed("the motion service ended the stream before finishing")  # eof, lost, end
+
+
 def render(url: str, manifest: dict, *,
            on_progress: Callable[[float], None] | None = None,
            should_stop: Callable[[], bool] | None = None,
@@ -232,52 +271,35 @@ def render(url: str, manifest: dict, *,
             while True:
                 if stopping():
                     raise MotionStopped("the render was stopped")
+                if time.monotonic() >= deadline:
+                    # Past the deadline, look only at what has ALREADY arrived,
+                    # and count it once: a flood of lines must not be able to
+                    # extend the timeout, and a `done` already received is not
+                    # discarded for being a moment late. Nothing is reported.
+                    for _ in range(q.qsize()):
+                        try:
+                            late = _dispatch(q.get_nowait(), None)
+                        except queue.Empty:
+                            break
+                        if isinstance(late, MotionResult):
+                            return late
+                        if late is True:
+                            break
+                    raise MotionFailed("the motion render timed out")
                 try:
                     ev = q.get(timeout=_POLL_SECONDS)
                 except queue.Empty:
-                    # Only with nothing left to read: a `done` that has already
-                    # arrived is not discarded for being a moment late.
-                    now = time.monotonic()
-                    if now >= deadline:
-                        raise MotionFailed("the motion render timed out") from None
-                    if now - last_heard >= IDLE_LIMIT:
+                    if time.monotonic() - last_heard >= IDLE_LIMIT:
                         raise MotionFailed(
                             "the motion service went quiet and was abandoned") from None
                     continue
-                kind = ev[0]
-                if kind == "line":
+                if isinstance(out := _dispatch(ev, on_progress), MotionResult):
+                    return out
+                if ev[0] == "line":
                     last_heard = time.monotonic()
-                    obj = ev[1]
-                    typ = obj.get("type") if isinstance(obj, dict) else None
-                    if typ == "progress":
-                        seconds = obj.get("seconds")
-                        if isinstance(seconds, (int, float)) and on_progress:
-                            try:
-                                on_progress(float(seconds))
-                            except Exception as exc:          # noqa: BLE001
-                                log(f"  (progress callback failed: {type(exc).__name__})")
-                    elif typ == "done":
-                        video, bed = obj.get("video"), obj.get("bed")
-                        if not isinstance(video, str) or not (
-                                bed is None or isinstance(bed, str)):
-                            raise MotionFailed("the motion service sent a malformed result")
-                        return MotionResult(video=video, bed=bed)
-                    elif typ == "error":
-                        msg = _clean(obj.get("message", "")) or "no reason given"
-                        raise MotionFailed(f"the motion render failed: {msg}")
-                    else:
-                        raise MotionFailed("the motion service sent an unrecognised line")
-                elif kind == "status":
-                    if ev[1] == 409:
-                        busy = True
-                        break
-                    raise _refusal(ev[1], ev[2])
-                elif kind == "unavailable":
-                    raise MotionNotAvailable("the motion service is not reachable")
-                elif kind == "garbled":
-                    raise MotionFailed("the motion service sent a line that is not JSON")
-                elif kind in ("eof", "lost", "end"):
-                    raise MotionFailed("the motion service ended the stream before finishing")
+                if out is True:
+                    busy = True
+                    break
         finally:
             link.abandon()
         if busy:
