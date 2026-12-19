@@ -1,0 +1,148 @@
+/* ============================================================================
+   qatf — "harvest studio" base: tokens, reset, the app shell and every
+   building block more than one page uses. Loaded once, in main.tsx.
+   Page and component styles live next to their .tsx and import on demand.
+   ========================================================================= */
+
+:root {
+  /* ground: warm brown-black, deliberately NOT blue-gray */
+  --ink:          #120E0A;
+  --ink-raised:   #1B1510;
+  --ink-raised-2: #231B14;   /* hover on a raised surface */
+  --ink-sunken:   #0B0806;
+  --line:         #2C231A;
+  --line-strong:  #45382A;
+
+  /* text — --muted is the floor for anything a reader must read (~6:1 on
+     --ink-raised); --dim is for marks and separators only */
+  --parchment:    #F3EADB;
+  --muted:        #A6967F;
+  --dim:          #6E6252;
+
+  /* accents — two with fixed jobs, plus two signals */
+  --saffron:        #E8A33D;   /* harvest: primary action, brand, picked spans */
+  --saffron-bright: #F4B654;
+  --saffron-dim:    #7A5518;
+  --saffron-wash:   rgba(232,163,61,.08);
+  --sabr:           #82A37E;   /* done: earthy olive, deliberately desaturated */
+  --clay:           #D2644B;   /* failure */
+  --sky:            #7C9CC0;   /* in-progress / info */
+
+  /* shape + depth */
+  --radius-lg:    18px;
+  --radius:       12px;
+  --radius-sm:    8px;
+  --gap:          1rem;
+  --edge:         inset 0 1px 0 rgba(243,234,219,.04);
+  --shadow:       0 1px 0 rgba(243,234,219,.05), 0 18px 40px -12px rgba(0,0,0,.6);
+
+  /* motion — one rhythm for the whole app */
+  --ease-out:     cubic-bezier(.2, .8, .2, 1);
+  --fast:         .14s;
+  --base:         .22s;
+
+  --font-ui:      "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ar:      "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  --font-mono:    "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  --font-display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
+  --font-brand:   "Aref Ruqaa", "IBM Plex Sans Arabic", serif;
+
+  --sidebar-w:    252px;
+
+  color-scheme: dark;
+}
+
+/* ---------------------------------------------------------------- reset --- */
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  /* Sticky chrome must never hide the element keyboard focus lands on. */
+  scroll-padding-bottom: 6rem;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--parchment);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  /* The ground: a low saffron sun rising behind the content, and a darker
+     floor. Fixed, so it reads as the room rather than part of the page. */
+  background:
+    radial-gradient(1100px 520px at 18% -10%, rgba(232,163,61,.085), transparent 62%),
+    radial-gradient(900px 600px at 110% 110%, rgba(124,156,192,.04), transparent 60%),
+    var(--ink);
+  background-attachment: fixed;
+}
+
+/* NOTE: no `overflow-x: hidden` on body, deliberately. Hiding overflow does not
+   meet "no horizontal overflow" — it clips whatever overflows out of reach and
+   makes the failure invisible to a screenshot pass. It also turns body into a
+   scroll container, which is a footgun for the sticky chrome and sticky bars.
+   The one element wider than the viewport (`.plan`) scrolls inside `.card-body`. */
+
+/* Arabic content carries its own face wherever it appears. `dir="auto"` is
+   listed because an attribute selector matches the literal value, never the
+   direction the browser resolves: an Arabic clip title typed into a
+   `dir="auto"` input would otherwise fall through to a Latin-only face. */
+[dir="rtl"],
+[dir="auto"],
+[lang="ar"] { font-family: var(--font-ar); }
+
+h1, h2, h3, h4 { margin: 0 0 .5rem; line-height: 1.2; font-weight: 600; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.25rem; }
+h3 { font-size: .95rem; }
+p  { margin: 0 0 .75rem; }
+
+/* Links rest neutral. Saffron is the harvest accent — action, brand, picked
+   spans — and it only reads as a signature while it stays scarce. */
+a {
+  color: var(--parchment);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+a:hover { color: var(--saffron); text-decoration-color: var(--saffron); }
+
+hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
+
+img, video { max-width: 100%; }
+
+::selection { background: var(--saffron-dim); color: var(--parchment); }
+
+/* Every interactive element, one ring. */
+:focus-visible {
+  outline: 2px solid var(--saffron);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: -.2em;
+}
+
+* { scrollbar-color: var(--line-strong) transparent; scrollbar-width: thin; }
+
+.skip-link {
+  position: absolute;
+  inset-inline-start: 1rem;
+  top: -4rem;
+  z-index: 50;
+  padding: .6rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--saffron);
+  color: #1B1305;
+  font-weight: 600;
+  text-decoration: none;
+  transition: top var(--fast) var(--ease-out);
+}
+.skip-link:focus { top: 1rem; }

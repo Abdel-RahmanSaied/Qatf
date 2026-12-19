@@ -1,0 +1,86 @@
+/* =============================================================== feedback === */
+
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: .75rem 1rem;
+  margin: 0 0 1rem;
+  font-size: .86rem;
+  background: var(--ink-raised);
+  color: var(--parchment);
+}
+.banner > .icon { margin-top: .12rem; }
+
+/* A warning is not an action: it keeps a saffron-dim edge for the signal and
+   parchment text for the copy, so the accent is not spent on a paragraph. */
+.banner-warn  { border-color: var(--saffron-dim); background: rgba(232,163,61,.06); }
+.banner-warn > .icon { color: var(--saffron); }
+.banner-error { border-color: rgba(210,100,75,.55); background: rgba(210,100,75,.09); color: #EFA592; }
+.banner-error > .icon { color: var(--clay); }
+.banner-info  { border-color: var(--line-strong); background: rgba(124,156,192,.07); color: var(--parchment); }
+.banner-info > .icon { color: var(--sky); }
+
+.banner-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .3rem; }
+
+/* The out-of-range notice stacks a sentence over a list, so it opts out of
+   .banner's row layout. Durations are tabular so the column of numbers reads
+   as a column — that is the whole point of showing them next to a range. */
+
+.toasts {
+  position: fixed;
+  bottom: 1.25rem;
+  inset-inline-end: 1.25rem;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  width: min(24rem, calc(100vw - 2rem));
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  padding: .75rem .6rem .75rem .9rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: rgba(35,27,20,.94);
+  backdrop-filter: blur(12px);
+  color: var(--parchment);
+  font-size: .86rem;
+  box-shadow: var(--shadow);
+  animation: toast-in var(--base) var(--ease-out);
+}
+.toast-icon { display: inline-flex; margin-top: .1rem; }
+.toast-error { border-color: rgba(210,100,75,.6); }
+.toast-error .toast-icon { color: var(--clay); }
+.toast-ok { border-color: rgba(130,163,126,.6); }
+.toast-ok .toast-icon { color: var(--sabr); }
+.toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+
+.toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.toast-close:hover { background: var(--line); color: var(--parchment); }
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+  to   { opacity: 1; transform: none; }
+}
+
+@media (max-width: 560px) {
+  .toasts { inset-inline: 1rem; bottom: 5.5rem; width: auto; }
+}

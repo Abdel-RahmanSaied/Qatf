@@ -1,0 +1,176 @@
+/* ================================================================== state === */
+
+/* The badge takes its tint from its own text colour, so a `.state--*` modifier
+   sets `color` and nothing else — which is also all `.job-thumb-glyph` needs. */
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .22rem .65rem .22rem .55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: .76rem;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.state--running { color: var(--sky); }
+.state--running .state-dot { animation: pulse 2.4s ease-in-out infinite; }
+.state--planned { color: var(--saffron); }
+.state--done { color: var(--sabr); }
+.state--failed { color: var(--clay); }
+.state--cancelled { color: var(--muted); }
+
+@keyframes pulse {
+  0%, 100% { opacity: 1;  box-shadow: 0 0 0 0 rgba(124,156,192,.5); }
+  50%      { opacity: .6; box-shadow: 0 0 0 4px rgba(124,156,192,0); }
+}
+@keyframes pulse-clay {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(210,100,75,.5); }
+  50%      { box-shadow: 0 0 0 5px rgba(210,100,75,0); }
+}
+
+/* =============================================================== surfaces === */
+/* Three levels, deliberately not one recipe:
+   FLAT   — the primary content of a page sits directly on the ground with no
+            box of its own: `.clip`. Nothing frames the thing the reader came for.
+   RAISED — `--ink-raised` + a `--line` hairline + a 1px top highlight for
+            secondary and meta blocks: `.card`, `.fieldset`, `.group`,
+            `.job-row`, `.stat`, `.words`.
+   DASHED — `.empty` and `.dropzone`, which are invitations rather than content.
+   `--shadow` belongs to elements that genuinely float over content: the sticky
+   bar and the toast stack. It is not a decoration for resting surfaces. */
+
+.card {
+  background: var(--ink-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge);
+  padding: 1.25rem 1.4rem;
+  margin: 1.25rem 0;
+  min-width: 0;
+}
+
+/* The one card on a page that leads somewhere — a saffron hairline on top. */
+.card-feature {
+  background:
+    linear-gradient(180deg, rgba(232,163,61,.06), transparent 40%),
+    var(--ink-raised);
+  border-top-color: var(--saffron-dim);
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem 1rem;
+  margin-bottom: .9rem;
+}
+
+.card-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 400;
+  line-height: 1.15;
+  color: var(--parchment);
+}
+
+.card-sub {
+  margin: 0;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+/* The plan table cannot narrow past its inputs, so the CARD scrolls, never the
+   page — the quality floor is no horizontal overflow on the document. */
+.card-body {
+  position: relative;   /* or the table's hidden label escapes and widens the page */
+  display: block;
+  overflow-x: auto;
+  margin: 0 -.4rem;
+  padding: 0 .4rem;
+}
+
+.panel {
+  margin-top: 1rem;
+  min-width: 0;
+}
+
+/* ========================================================= empty / loading === */
+
+/* An invitation, not content: dashed and flat, so it never reads as a card. */
+.empty {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  padding: 2.75rem 1.5rem;
+  text-align: center;
+  background: transparent;
+}
+
+.empty-hero {
+  padding: 4rem 1.5rem;
+  background: radial-gradient(360px 200px at 50% 0%, rgba(232,163,61,.08), transparent 70%);
+}
+
+.empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  margin-bottom: 1rem;
+  border-radius: 50%;
+  border: 1px solid var(--saffron-dim);
+  background: var(--saffron-wash);
+  color: var(--saffron);
+}
+
+.empty-title {
+  margin: 0 0 .4rem;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  line-height: 1.15;
+  color: var(--parchment);
+}
+
+.empty-body {
+  margin: 0 auto 1.4rem;
+  max-width: 46ch;
+  font-size: .9rem;
+  color: var(--muted);
+}
+
+.skeleton-row,
+.skeleton-title {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--ink-raised);
+  background-image: linear-gradient(90deg, var(--ink-raised) 0%, var(--ink-raised-2) 50%, var(--ink-raised) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-row { height: 118px; }
+.skeleton-title { height: 2.8rem; width: min(22rem, 70%); margin: .75rem 0 2rem; border-radius: var(--radius-sm); }
+.page > .skeleton-row + .skeleton-row { margin-top: .75rem; }
+
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row,
+  .skeleton-title { background-image: none; background: var(--ink-raised); }
+}

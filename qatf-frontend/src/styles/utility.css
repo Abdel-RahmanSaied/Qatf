@@ -1,0 +1,126 @@
+/* ================================================================ utility === */
+
+/* ONE rule for the mono face, and it carries no `font-size`.
+   `.mono` used to set `.85em`, which silently beat `.page-title` — both are
+   single-class selectors — and the job-id heading rendered at 12.75px. A
+   utility must never decide a block's size. The two utilities are also
+   identical on purpose, so a `.tnum` number and a `.mono` number in the same
+   sentence match. */
+.mono,
+.tnum {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The optical correction Plex Mono needs against Plex Sans, applied only to
+   inline runs. A span is inline by definition, so this can reach a numeral
+   inside a sentence and can never reach a heading or a block of help text. */
+span.mono,
+span.tnum { font-size: .93em; }
+
+.muted { color: var(--muted); }
+.dim   { color: var(--dim); }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.spread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+
+/* Present for screen readers, invisible on screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 420px) {
+  body { font-size: 14px; }
+  .main { padding-inline: .9rem; }
+  .card { padding: 1rem; }
+}
+
+
+/* ======================================================== arabic / rtl === */
+/* The provider sets <html lang dir>. Everything above uses logical properties
+   (inline-start/end), so the layout mirrors on its own; these rules handle the
+   few things direction alone cannot. */
+
+:root:lang(ar) {
+  /* Instrument Serif has no Arabic letters; Plex Sans Arabic carries the
+     display role at a heavier weight instead. */
+  --font-ui: var(--font-ar);
+  --font-display: var(--font-ar);
+}
+
+:lang(ar) body { font-size: 16px; line-height: 1.75; }
+
+:lang(ar) .page-title,
+:lang(ar) .section-title,
+:lang(ar) .card-title,
+:lang(ar) .empty-title,
+:lang(ar) .stat-value { font-weight: 600; letter-spacing: 0; }
+:lang(ar) .page-title { font-size: clamp(1.9rem, 3.6vw, 2.6rem); line-height: 1.25; }
+:lang(ar) .brand-tag { font-style: normal; font-size: .9rem; }
+
+/* Letter-spacing pulls Arabic letters apart and breaks their joins, and there
+   is no uppercase. Every label that is spaced-out mono in English becomes
+   plain Arabic text here. */
+:lang(ar) .eyebrow,
+:lang(ar) .state,
+:lang(ar) th,
+:lang(ar) .setting-source,
+:lang(ar) .fieldset-title {
+  font-family: var(--font-ar);
+  letter-spacing: 0;
+  text-transform: none;
+}
+:lang(ar) .eyebrow { font-size: .8rem; }
+:lang(ar) .state { font-size: .78rem; }
+:lang(ar) th { font-size: .78rem; }
+
+/* Arrows point along the reading direction. */
+[dir="rtl"] .icon-dir { transform: scaleX(-1); }
+[dir="rtl"] input.toggle:checked::before { transform: translateX(-16px); }
+
+/* ========================================================= reduced motion === */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,91 @@
+/* ============================================================ page header === */
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.page-head-main { min-width: 0; flex: 1 1 22rem; }
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin-bottom: .6rem;
+  font-family: var(--font-mono);
+  font-size: .7rem;
+  font-weight: 500;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.eyebrow::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: var(--saffron);
+}
+
+.page-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.2rem, 4.2vw, 3.1rem);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: -.01em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+/* An id is data, not a headline: the display face would set it as prose. */
+.page-title.is-mono {
+  font-family: var(--font-mono);
+  font-size: clamp(1.35rem, 2.6vw, 1.85rem);
+  font-weight: 500;
+  letter-spacing: -.02em;
+}
+
+.page-lede {
+  margin: .7rem 0 0;
+  max-width: 60ch;
+  font-size: .98rem;
+  color: var(--muted);
+}
+
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+  letter-spacing: .12em;
+  min-width: 0;
+}
+.crumb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+.crumb-link:hover { color: var(--saffron); text-decoration: none; }
+.crumb-sep { color: var(--dim); }
+.crumbs [aria-current="page"] { color: var(--parchment); }

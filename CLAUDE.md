@@ -1203,8 +1203,11 @@ names and no inline styles, the single exception being a percentage computed at
 runtime (the harvest strip's spans, the upload progress fill, and the two
 download bars below), which cannot live in a stylesheet.
 
-**Files.** `styles/base.css` (tokens, reset, shell, and every building block
-more than one page uses) is loaded once by `main.tsx`. Each page lives in its
+**Files.** `styles/base.css` is loaded once by `main.tsx` and only imports, in
+cascade order, the eight files beside it (tokens and reset, shell, page header,
+buttons, surfaces, forms, feedback, utility): every building block more than one
+page uses. `OptionsForm` is one file per section under `components/options/`,
+sharing one `FieldKit` so every field shows its error by the same rule. Each page lives in its
 own folder with its own stylesheet — `pages/<name>/<Name>Page.tsx` + `.css` —
 and each shared component that needs styles imports a sibling `.css`. Pages
 are `React.lazy` routes, so a page's JS and CSS download the first time it is
