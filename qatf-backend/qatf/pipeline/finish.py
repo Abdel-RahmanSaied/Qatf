@@ -20,6 +20,7 @@ An orchestrating module, like `encode.py`: it may import other stages
 
 from __future__ import annotations
 
+import shutil
 import statistics
 import traceback
 import unicodedata
@@ -104,6 +105,16 @@ def clip_paths(work: Path, out_dir: Path, stem: str) -> ClipPaths:
         bed=base / f"{stem}-bed.wav",
         out=Path(out_dir) / f"{stem}.mp4",
     )
+
+
+def clear_leftovers(work: Path) -> None:
+    """Remove what a render that died left in this job's own `<work>/finish`.
+
+    Each clip's files are dropped as its turn ends, so whatever is there when a
+    render starts belongs to one that a crash or a restart cut off, and a 4K job
+    leaves hundreds of megabytes a time. `rmtree` unlinks a link instead of
+    following it, and refuses one standing where the folder should be."""
+    shutil.rmtree(Path(work) / "finish", ignore_errors=True)
 
 
 def rel_to_root(path: Path, root: Path) -> str:
@@ -191,12 +202,25 @@ def end_card(direction: str, source_title: str, handle: str | None) -> dict | No
             "title_direction": text_direction(title, direction), "handle": handle}
 
 
+def _named_size(size: str) -> str | None:
+    """The `FINISH_SCALES` name of a size written out, or None."""
+    try:
+        wanted = encode.parse_resolution(size)
+    except (QatfError, ValueError):
+        return None
+    return next((name for name in FINISH_SCALES
+                 if wanted and encode.parse_resolution(name) == wanted), None)
+
+
 def finish_scale(resolution: str) -> tuple[float, str]:
     """(scale over the 1080x1920 layout, a note for the job message or "").
 
     `source` and a custom WxH are rendered at 1080p and say so; the note never
-    quotes the size asked for. A scale above `FINISH_MAX_SCALE` is capped."""
+    quotes the size asked for. A size that IS a named one, written out
+    (`1080x1920`), is that one. A scale above `FINISH_MAX_SCALE` is capped."""
     key = str(resolution or "").strip().lower()
+    if key not in FINISH_SCALES:
+        key = _named_size(key) or key
     if key not in FINISH_SCALES:
         what = "source resolution" if key == "source" else "a custom output size"
         return 1.0, (f"Finished clips do not support {what}; rendered at 1080p")
@@ -318,6 +342,31 @@ def _seconds(value: float, duration: float) -> float:
     return round(min(max(value, 0.0), duration), 3)
 
 
+def place_phrases(words: list[Word],
+                  phrases: list[str] | None) -> tuple[list[dict], list[str]]:
+    """Where each big line sits in `words`, and why each one left out was.
+
+    A phrase is found by its text alone, so one whose words were corrected away has
+    no place any more (`words`), and one sharing a word with a line already placed
+    cannot be drawn beside it (`overlap`)."""
+    spans: list[dict] = []
+    lost: list[str] = []
+    for phrase in phrases or []:
+        span = emphasis.find_phrase(words, phrase)
+        if span is None:
+            lost.append("words")
+        elif any(span[0] <= s["to"] and s["from"] <= span[1] for s in spans):
+            lost.append("overlap")
+        else:
+            spans.append({"from": span[0], "to": span[1]})
+    return spans, lost
+
+
+def _shown_words(clip: Clip, words: list[Word]) -> list[Word]:
+    """The clip's own words, blanks (a removed word) left out."""
+    return [w for w in emphasis.clip_words(clip, words) if w.text.strip()]
+
+
 def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Path,
                    fps: float, timing_source: str, pauses, face: dict,
                    end_card: dict | None, scale: float, codec: str, crf: int,
@@ -329,7 +378,8 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
     the captions path uses, blank words skipped, and re-timed clip-relative.
     `emphasis` indexes point into THIS manifest's `words` list: each stored
     phrase is matched again here (text is the authority), and one that no
-    longer matches is skipped and logged — never moved.
+    longer matches is skipped and logged — never moved. `title_accent` is the
+    title's own text, or "" when the words to colour are not in it.
 
     `captions=False` (the job's own option) marks every word as not captioned.
     The words stay: the big lines are drawn from them, and are not captions."""
@@ -341,26 +391,18 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
             f"preset: Finished clips take one of {', '.join(MOTION_PRESETS)}")
 
     duration = round(clip.end - clip.start, 3)
-    kept = [w for w in emphasis.clip_words(clip, words) if w.text.strip()]
     rel: list[Word] = []
-    for w in kept:
+    for w in _shown_words(clip, words):
         start = _seconds(w.start - clip.start, duration)
         rel.append(Word(w.text, start, max(start, _seconds(w.end - clip.start, duration))))
     out_words = [{"text": w.text, "start": w.start, "end": w.end,
                   "caption": captions and not w.text.rstrip().endswith(TATWEEL)}
                  for w in rel]
 
-    spans: list[dict] = []
-    for n, phrase in enumerate(clip.emphasis or []):
-        span = emphasis.find_phrase(rel, phrase)
-        if span is None:
-            log(f"      finish: clip {_clip_no(paths)}: emphasis phrase {n} is no longer "
-                f"in the clip's words; skipped")
-        elif any(span[0] <= s["to"] and s["from"] <= span[1] for s in spans):
-            log(f"      finish: clip {_clip_no(paths)}: emphasis phrase {n} overlaps a "
-                f"kept one; skipped")
-        else:
-            spans.append({"from": span[0], "to": span[1]})
+    spans, lost = place_phrases(rel, clip.emphasis)
+    for reason in lost:
+        log(f"      finish: clip {_clip_no(paths)}: a big line was skipped: "
+            f"{_LINE_REASONS[reason]}")
 
     out_pauses = []
     for a, b in pauses:
@@ -385,7 +427,7 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
         "face": {"x": float(face["x"]), "y": float(face["y"]),
                  "source": str(face.get("source", ""))},
         "title": clip.title,
-        "title_accent": clip.title_accent or "",
+        "title_accent": emphasis.accent_run(clip.title, clip.title_accent),
         "title_direction": text_direction(clip.title, clip_direction),
         "emphasis": spans,
     }
@@ -708,10 +750,34 @@ def _clip_reason(exc: QatfError) -> str:
 def _fell_back_note(reasons: dict[str, list[int]]) -> str:
     parts = []
     for reason, numbers in reasons.items():
-        *head, last = [str(n) for n in numbers]
-        which = f"clips {', '.join(head)} and {last} were" if head else f"clip {last} was"
-        parts.append(f"{which} rendered without the finished look: {reason}")
+        were = "were" if len(numbers) > 1 else "was"
+        parts.append(f"{_numbers(numbers)} {were} rendered without the finished look: {reason}")
     return ". ".join(parts)
+
+
+#: Why a big line is not in the video. The first two are decided here, the others
+#: by the service, which alone knows how long each line and caption is on screen.
+_LINE_REASONS = {
+    "words": "its words are no longer in the clip",
+    "overlap": "it shares words with the clip's other big line",
+    "title": "spoken while the opening title was on screen",
+    "captions": "the captions beside it would have been too quick to read",
+}
+
+
+def _numbers(numbers: list[int]) -> str:
+    *head, last = [str(n) for n in numbers]
+    return f"clips {', '.join(head)} and {last}" if head else f"clip {last}"
+
+
+def _left_out_note(lost: dict[str, list[int]]) -> str:
+    """Which clips lost a big line and why. Never the line itself: it is caption
+    text, and this note is shown and logged where the transcript is not."""
+    if not lost:
+        return ""
+    return "some big lines were left out: " + "; ".join(
+        f"{_numbers(numbers)} ({_LINE_REASONS[reason]})"
+        for reason, numbers in lost.items())
 
 
 def _drop(*paths: Path) -> None:
@@ -731,8 +797,9 @@ def _speech_wav(work: Path) -> Path:
 
 def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
                  paths: ClipPaths, work: Path, *, root: Path, url: str,
-                 opts: FinishOptions, scale: float, on_progress, should_stop) -> None:
-    """Stages 5d, 5e and 5f for one clip. Raises a typed error, or delivers."""
+                 opts: FinishOptions, scale: float, on_progress, should_stop) -> list[str]:
+    """Stages 5d, 5e and 5f for one clip. Raises a typed error, or delivers and
+    returns a `_LINE_REASONS` key for each big line that is not in the video."""
     # Both first: they cost nothing, and the prepare commands do.
     rel_to_root(paths.prep, root)
     with _step("the source's frame rate could not be read"):
@@ -763,13 +830,15 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
         codec="h264" if reencode else opts.codec,
         crf=K.REENCODE_CRF if reencode else opts.crf,
         preset=opts.preset, music=opts.music, captions=opts.captions)
-    motion.render(url, manifest, on_progress=on_progress, should_stop=should_stop)
+    result = motion.render(url, manifest, on_progress=on_progress, should_stop=should_stop)
     paths.out.parent.mkdir(parents=True, exist_ok=True)
     with _step("the finished video and its sound could not be put together"):
         run(deliver_cmd(
             paths, duration=manifest["duration"] + (K.END_SECONDS if card else 0.0),
             codec=opts.codec, preset=opts.preset, crf=opts.crf,
             reencode=reencode, music=opts.music))
+    _, lost = place_phrases(_shown_words(clip, words), clip.emphasis)
+    return lost + [p for p in result.phrases or [] if p != "shown"]
 
 
 def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
@@ -789,6 +858,9 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
     Once the service cannot be reached, the clips after it go straight to the
     captions path: preparing each one costs an encode, for a service that is gone.
 
+    A big line the finished clip does not show is in the note too, by clip number and
+    reason. That clip is still Finished: it is not in `fell_back`.
+
     `on_progress` seconds are held to the clip's own length. The service counts
     the end card too, and a caller's denominators are clip lengths."""
     scale, scale_note = finish_scale(opts.resolution)
@@ -796,6 +868,7 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
     outputs: list[Path] = []
     fell_back: list[int] = []
     reasons: dict[str, list[int]] = {}
+    left_out: dict[str, list[int]] = {}
     gone: MotionNotAvailable | None = None
 
     def stopping() -> bool:
@@ -813,9 +886,11 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
         try:
             if gone is not None:
                 raise gone
-            _finish_clip(i, clip, video, words, paths, work, root=root, url=url,
-                         opts=opts, scale=scale, on_progress=clip_progress,
-                         should_stop=should_stop)
+            lost = _finish_clip(i, clip, video, words, paths, work, root=root, url=url,
+                                opts=opts, scale=scale, on_progress=clip_progress,
+                                should_stop=should_stop)
+            for reason in dict.fromkeys(lost):
+                left_out.setdefault(reason, []).append(i)
             out = paths.out
         except MotionStopped:
             break
@@ -839,7 +914,7 @@ def finish_all(video: Path, clips: list[Clip], words: list[Word], out_dir: Path,
         if on_clip:
             on_clip(i, total, clip, out)
 
-    notes = [_fell_back_note(reasons)]
+    notes = [_fell_back_note(reasons), _left_out_note(left_out)]
     if len(fell_back) < len(outputs):       # these describe finished clips only
         notes.append(scale_note)
         if opts.ten_bit:

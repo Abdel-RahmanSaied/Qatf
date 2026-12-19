@@ -405,6 +405,7 @@ def render_plan(store: JobStore, job_id: str,
     out_dir = job.out_dir(store.root)
     for stale in out_dir.glob("*.mp4"):
         stale.unlink()
+    pipeline.finish.clear_leftovers(job.work_dir(store.root))
 
     # The CLI warns about this in `preflight`; the server has no preflight, and
     # under Docker the RENDERING host is the server rather than the caller's

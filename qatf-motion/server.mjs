@@ -12,6 +12,7 @@ import { composeBed, writeWav } from "./music/compose.mjs";
 import { handle as serveMedia, register, release } from "./server/media.mjs";
 import { makeRenderRoute } from "./server/flow.mjs";
 import { discard, scrub, snapshot } from "./server/request.mjs";
+import { phraseOutcomes } from "./src/schedule.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLE = path.join(HERE, "build");
@@ -140,7 +141,7 @@ const render = async (res, prepared) => {
     if (m.music) writeWav(paths.bed, composeBed(m));
     // 7. done. The paths go back exactly as the caller sent them: relative to the root.
     finished = true;
-    send({ type: "done", video: m.output, bed: m.music ? m.bed : null });
+    send({ type: "done", video: m.output, bed: m.music ? m.bed : null, phrases: phraseOutcomes(m) });
     console.log(`render done in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } catch (e) {
     finished = true;

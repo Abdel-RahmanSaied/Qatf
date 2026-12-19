@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { balanceLines, breakCaptionLines, coverOffset, titleLines, titleStack } from "../src/layout.mjs";
+import { balanceLines, breakCaptionLines, coverOffset, endCardParts, titleLines, titleStack } from "../src/layout.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 /** @type {(s: string) => number} */
@@ -12,6 +12,26 @@ describe("layout", () => {
   });
   it("ignores an accent that is not in the title", () => {
     expect(titleLines("a b c", "zzz", m, 840).some((l) => l.accent)).toBe(false);
+  });
+  it("splits at the accent's own words, not inside an earlier longer one", () => {
+    const lines = titleLines("عندما تعرف ما تعرف", "ما تعرف", m, 840);
+    expect(lines.map((l) => l.text)).toEqual(["عندما تعرف", "ما تعرف"]);
+    expect(lines.map((l) => l.accent)).toEqual([false, true]);
+    expect(titleLines("سر النجاح", "نجاح", m, 840).some((l) => l.accent)).toBe(false);
+  });
+  it("keeps the punctuation the accent carries on the accent's line", () => {
+    for (const [title, accent] of [["هل السعي وحده كافي؟", "وحده كافي؟"], ["Is PHP dead?", "PHP dead?"]]) {
+      const lines = titleLines(title, accent, m, 840);
+      expect(lines.at(-1)).toEqual({ text: accent, accent: true });
+      expect(lines).toHaveLength(2);
+    }
+  });
+  it("draws on the end card only what there is to say", () => {
+    const end = { label: "L", title: "T", handle: "@qatf.team" };
+    expect(endCardParts(end)).toEqual({ title: true, handle: true });
+    expect(endCardParts({ ...end, handle: "" })).toEqual({ title: true, handle: false });
+    expect(endCardParts({ ...end, handle: "  " })).toEqual({ title: true, handle: false });
+    expect(endCardParts({ ...end, title: "" })).toEqual({ title: false, handle: true });
   });
   it("never needs a fourth title line", () => {
     expect(titleLines("w ".repeat(60), "", m, 840).length).toBeLessThanOrEqual(3);

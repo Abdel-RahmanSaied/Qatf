@@ -3,8 +3,12 @@
 `POST /render` takes a manifest and streams newline-delimited JSON back:
 
     {"type": "progress", "seconds": 1.25}
-    {"type": "done", "video": "<path>", "bed": "<path>" | null}
+    {"type": "done", "video": "<path>", "bed": "<path>" | null, "phrases": ["shown"]}
     {"type": "error", "message": "..."}
+
+`phrases` says what became of each big line in the manifest's `emphasis`, in that
+order: `shown`, `title` (spoken while the opening title is still up) or
+`captions` (the captions beside it would have had too little time to be read).
 
 Plain `http.client`, one connection per render, and three decisions worth
 knowing before editing:
@@ -48,6 +52,8 @@ _CONNECT_TIMEOUT = 5.0
 IDLE_LIMIT = MOTION_IDLE_LIMIT
 #: patchable, so a test can make a connect slow
 _create_connection = socket.create_connection
+#: what the service may say became of a big line
+PHRASE_OUTCOMES = ("shown", "title", "captions")
 _HOST = re.compile(r"[A-Za-z0-9._:-]+")
 _MAX_LINE = 1 << 16
 _MAX_MESSAGE = 200
@@ -59,6 +65,9 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 class MotionResult:
     video: str
     bed: str | None
+    #: one of `PHRASE_OUTCOMES` per manifest phrase; None from a service built
+    #: before it reported them.
+    phrases: list[str] | None = None
 
 
 def _endpoint(url: str) -> tuple[str, int]:
@@ -199,10 +208,16 @@ def _refusal(status: int, info: dict) -> MotionFailed:
     return MotionFailed(text)
 
 
-def _dispatch(ev: tuple,
-              on_progress: Callable[[float], None] | None) -> MotionResult | bool | None:
+def _phrases_ok(phrases: object, count: int) -> bool:
+    return (isinstance(phrases, list) and len(phrases) == count
+            and all(isinstance(p, str) and p in PHRASE_OUTCOMES for p in phrases))
+
+
+def _dispatch(ev: tuple, on_progress: Callable[[float], None] | None,
+              count: int) -> MotionResult | bool | None:
     """One event from the reader thread. Returns the result on `done`, True when
     the service is busy, None to keep reading; raises for everything else.
+    `count` is how many big lines the manifest asked for.
 
     The one place a line is understood, so the live loop and the drain after the
     deadline cannot disagree about what `done` and `error` mean."""
@@ -222,7 +237,14 @@ def _dispatch(ev: tuple,
             video, bed = obj.get("video"), obj.get("bed")
             if not isinstance(video, str) or not (bed is None or isinstance(bed, str)):
                 raise MotionFailed("the motion service sent a malformed result")
-            return MotionResult(video=video, bed=bed)
+            if "phrases" not in obj:
+                # The video is whole; only the report about it is missing.
+                log("      finish: the motion service does not report big lines; "
+                    "rebuild its image")
+                return MotionResult(video=video, bed=bed)
+            if not _phrases_ok(obj["phrases"], count):
+                raise MotionFailed("the motion service sent a malformed result")
+            return MotionResult(video=video, bed=bed, phrases=obj["phrases"])
         if typ == "error":
             msg = _clean(obj.get("message", "")) or "no reason given"
             raise MotionFailed(f"the motion render failed: {msg}")
@@ -249,6 +271,7 @@ def render(url: str, manifest: dict, *,
     including any wait for a busy service."""
     host, port = _endpoint(url)
     body = json.dumps(manifest).encode("utf-8")
+    count = len(manifest.get("emphasis") or [])
     deadline = time.monotonic() + timeout
 
     def stopping() -> bool:
@@ -278,7 +301,7 @@ def render(url: str, manifest: dict, *,
                     # discarded for being a moment late. Nothing is reported.
                     for _ in range(q.qsize()):
                         try:
-                            late = _dispatch(q.get_nowait(), None)
+                            late = _dispatch(q.get_nowait(), None, count)
                         except queue.Empty:
                             break
                         if isinstance(late, MotionResult):
@@ -293,7 +316,8 @@ def render(url: str, manifest: dict, *,
                         raise MotionFailed(
                             "the motion service went quiet and was abandoned") from None
                     continue
-                if isinstance(out := _dispatch(ev, on_progress), MotionResult):
+                if isinstance(out := _dispatch(ev, on_progress, count),
+                              MotionResult):
                     return out
                 if ev[0] == "line":
                     last_heard = time.monotonic()

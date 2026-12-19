@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { breakCaptionLines } from "../src/layout.mjs";
 import { validateManifest } from "../src/manifest.mjs";
 import { bedEvents } from "../music/compose.mjs";
+import { keptEmphasis, phraseOutcomes } from "../src/schedule.mjs";
 import { bigAt, captionAt, dimAt, timeline } from "../src/timeline";
 
 /** @returns {import("../src/manifest.mjs").Manifest} */
@@ -119,6 +120,19 @@ describe("a big line and the captions take turns", () => {
     expect(bedEvents(m).filter((e) => e.kind === "hit").map((e) => e.at)).toEqual([2.5, m.words[4].start]);
     // And so does its dimming: nothing darkens the picture once the first line has gone.
     expect(dimAt(t, Math.round((m.words[11].start + 0.6) * m.fps))).toBe(0);
+  });
+  it("says what became of every phrase, in the order they were sent", () => {
+    const close = make({ words: run(30), emphasis: [{ from: 9, to: 11 }, { from: 4, to: 7 }] }).m;
+    expect(phraseOutcomes(close)).toEqual(["captions", "shown"]);
+    // Word 0 is spoken at 1s here, while the opening title is still up.
+    const words = [{ text: "a", start: 1, end: 1.2, caption: true }, ...run(30)];
+    const early = make({ words, emphasis: [{ from: 5, to: 8 }, { from: 0, to: 1 }] }).m;
+    expect(phraseOutcomes(early)).toEqual(["shown", "title"]);
+    expect(phraseOutcomes(make({ words: run(10), emphasis: [] }).m)).toEqual([]);
+    for (const m of [close, early, ...Object.values(cases).map((c) => c.m)]) {
+      const shown = m.emphasis.filter((_, i) => phraseOutcomes(m)[i] === "shown");
+      expect(shown.sort((a, b) => a.from - b.from)).toEqual(keptEmphasis(m));
+    }
   });
   it("keeps the picture dark between two lines with nothing between them", () => {
     // The second phrase starts after a breath, a moment after the first has had its half second.

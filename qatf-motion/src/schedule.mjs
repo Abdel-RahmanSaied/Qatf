@@ -282,16 +282,18 @@ const layOut = (m, phrases, measure) => {
 const unread = (/** @type {ReturnType<typeof layOut>} */ { captions, least }) =>
   new Set(captions.flatMap((l) => (l.to - l.from < least ? l.row : [])));
 
+/** @typedef {"shown" | "title" | "captions"} Outcome */
+
 /**
- * The phrases that get a big line, in the order they are spoken. The words around
- * it outrank it: a phrase is dropped, back into the captions, where its big line
- * would leave any of them too little time to be read, or an earlier big line too
- * little time for its hold. The template, its dimming and the music all follow this.
+ * The phrases that get a big line, in the order they are spoken, and what became of
+ * each one asked for.
  * @param {Speech} m
- * @returns {Span[]}
+ * @returns {{ kept: Span[], outcome: Map<Span, Outcome> }}
  */
-export const keptEmphasis = (m) => {
+const chooseEmphasis = (m) => {
   const open = expandAt(m.pauses, m.duration);
+  /** @type {Map<Span, Outcome>} */
+  const outcome = new Map(m.emphasis.map((p) => [p, "title"]));
   const asked = m.emphasis.filter((p) => m.words[p.from].start >= open).sort((a, b) => a.from - b.from);
   /** @type {Span[]} */
   const kept = [];
@@ -304,11 +306,35 @@ export const keptEmphasis = (m) => {
       const read = m.words[b.to].start + BIG_ENTRANCE / m.fps + BIG_HOLD;
       return next.big[i].until >= Math.min(read, b.until) - 1e-6;
     });
-    if (!held || [...unread(next)].some((i) => !anyway.has(i))) continue;
+    const fits = held && ![...unread(next)].some((i) => !anyway.has(i));
+    outcome.set(p, fits ? "shown" : "captions");
+    if (!fits) continue;
     kept.push(p);
     now = next;
   }
-  return kept;
+  return { kept, outcome };
+};
+
+/**
+ * The phrases that get a big line, in the order they are spoken. The words around
+ * it outrank it: a phrase is dropped, back into the captions, where its big line
+ * would leave any of them too little time to be read, or an earlier big line too
+ * little time for its hold. The template, its dimming and the music all follow this.
+ * @param {Speech} m
+ * @returns {Span[]}
+ */
+export const keptEmphasis = (m) => chooseEmphasis(m).kept;
+
+/**
+ * What became of each of the manifest's phrases, in its order: `shown`, or why not.
+ * `title`: spoken while the opening title is up. `captions`: see `keptEmphasis`.
+ * The answer to a render carries this, so nobody has to watch a clip to find out.
+ * @param {Speech} m
+ * @returns {Outcome[]}
+ */
+export const phraseOutcomes = (m) => {
+  const { outcome } = chooseEmphasis(m);
+  return m.emphasis.map((p) => outcome.get(p) ?? "captions");
 };
 
 /**

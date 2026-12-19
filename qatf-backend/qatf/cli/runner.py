@@ -342,6 +342,7 @@ def run(args: argparse.Namespace) -> int:
         if lost or weak:
             log(f"      review {work}/track-NN.json for those")
 
+    pipeline.finish.clear_leftovers(work)
     log(f"[5/5] rendering {len(clips)} clips at {size[0]}x{size[1]} "
         f"{args.codec} -preset {args.preset}"
         f"{' 10-bit' if args.ten_bit else ''}"

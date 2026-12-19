@@ -97,6 +97,26 @@ export const breakCaptionLines = (words, pauses, measure, maxWidth, skip = new S
 };
 
 /**
+ * Where `run` stands in `text` as whole words, or -1. The manifest's accent is a
+ * run of the title's own words; the same letters can also sit inside an earlier one.
+ * @param {string} text
+ * @param {string} run
+ */
+const wordsAt = (text, run) => {
+  const gap = (/** @type {string | undefined} */ c) => c === undefined || /\s/.test(c);
+  for (let at = run ? text.indexOf(run) : -1; at >= 0; at = text.indexOf(run, at + 1))
+    if (gap(text[at - 1]) && gap(text[at + run.length])) return at;
+  return -1;
+};
+
+/**
+ * What the end card draws under its label. An empty field has no box of its own:
+ * the handle's pill would otherwise be an empty dark bar on the card.
+ * @param {{ title: string, handle: string }} end
+ */
+export const endCardParts = ({ title, handle }) => ({ title: title.trim() !== "", handle: handle.trim() !== "" });
+
+/**
  * The title as at most three lines. The accent phrase, when it is in the title,
  * is its own line. Longer than three lines means the template shrinks the type.
  * @param {string} title
@@ -106,7 +126,7 @@ export const breakCaptionLines = (words, pauses, measure, maxWidth, skip = new S
  * @returns {{ text: string, accent: boolean }[]}
  */
 export const titleLines = (title, accent, measure, maxWidth) => {
-  const at = accent ? title.indexOf(accent) : -1;
+  const at = wordsAt(title, accent);
   const parts =
     at < 0
       ? [{ text: title, accent: false }]

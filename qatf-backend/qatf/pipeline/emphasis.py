@@ -154,6 +154,26 @@ def find_phrase(words: list[Word], phrase: str) -> tuple[int, int] | None:
     return None
 
 
+def accent_run(title: str, accent: str | None) -> str:
+    """The part of `title` to colour, in the title's own characters, or "".
+
+    Whole words, compared by `token_key`, the first run that matches: «نجاح» is not
+    in «النجاح». Punctuation touching those words belongs to them, and so does a mark
+    standing alone between them and either end of the title («كافي ؟»), or it would
+    be left on a line of its own. The one rule for it: `clean` keeps an accent by
+    it, and the manifest carries its answer for the template to split the title at."""
+    want = _tokens(accent or "")
+    runs = [(m.start(), m.end(), token_key(m.group())) for m in re.finditer(r"\S+", title)]
+    have = [i for i, (_, _, key) in enumerate(runs) if key]
+    for s in range(len(have) - len(want) + 1 if want else 0):
+        if [runs[i][2] for i in have[s:s + len(want)]] == want:
+            first = 0 if s == 0 else have[s]
+            end = s + len(want)
+            last = len(runs) - 1 if end == len(have) else have[end - 1]
+            return title[runs[first][0]:runs[last][1]]
+    return ""
+
+
 def clean(pick: Pick, clip_words: list[Word], title: str) -> tuple[Pick, list[str]]:
     """Keep what the rules allow; one reason per drop, never the phrase text."""
     kept: list[str] = []
@@ -182,10 +202,7 @@ def clean(pick: Pick, clip_words: list[Word], title: str) -> tuple[Pick, list[st
     if accent is not None and not accent.strip():
         accent = None
     if accent is not None:
-        want, have = _tokens(accent), _tokens(title)
-        found = bool(want) and any(
-            have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
-        if not found:
+        if not accent_run(title, accent):
             dropped.append("title accent is not in the title")
             accent = None
         else:

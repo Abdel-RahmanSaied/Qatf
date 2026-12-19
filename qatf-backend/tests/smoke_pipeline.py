@@ -3548,6 +3548,82 @@ check(
     == {"label": "Full video on the channel", "title": "T", "title_direction": "ltr",
         "handle": ""},
 )
+
+
+def _accent(title: str, accent: str | None) -> str:
+    return finish.build_manifest(
+        Clip(10.0, 11.0, title, title_accent=accent), W, paths=P, root=ROOT, fps=25.0,
+        timing_source="asr", pauses=[], face={"x": 0.5, "y": 0.35, "source": "default"},
+        end_card=None, scale=1.0, codec="h264", crf=20, preset="medium",
+        music=False)["title_accent"]
+
+
+# The service splits the title at what the manifest says, so the manifest has to
+# say the title's OWN text: whole words, and whatever punctuation touches them.
+for _label, _title, _asked, _want in [
+    ("a question mark stays with its word", "هل السعي وحده كافي؟", "وحده كافي", "وحده كافي؟"),
+    ("in English too", "Is PHP dead?", "PHP dead", "PHP dead?"),
+    ("quotes and dots too", '"المجال ده مات".. كذبة', "المجال ده مات", '"المجال ده مات"..'),
+    ("punctuation standing alone at the end of the title comes along",
+     "هل السعي كافي ؟", "كافي", "كافي ؟"),
+    ("a word inside a longer word is not a match", "سر النجاح", "نجاح", ""),
+    ("nor is a phrase that starts inside one", "عندما تعرف", "ما تعرف", ""),
+    ("the whole-word run is found after such a false start",
+     "عندما تعرف ما تعرف", "ما تعرف", "ما تعرف"),
+    ("another alef and taa spelling finds the title's own", "أهم إجابة في حياتك",
+     "اهم اجابه", "أهم إجابة"),
+    ("no accent stays none", "عنوان", None, ""),
+    ("words that are not in the title give none", "عنوان", "غيره", ""),
+]:
+    _got = _accent(_title, _asked)
+    check(f"title accent: {_label}", _got == _want, repr(_got))
+_inside, _ = emphasis.clean(emphasis.Pick([], "نجاح"), W, "سر النجاح")
+_alef, _ = emphasis.clean(emphasis.Pick([], "اهم اجابه"), W, "أهم إجابة في حياتك")
+check("the model's pick is judged by the same rule",
+      _inside.title_accent is None and _alef.title_accent == "اهم اجابه")
+
+# Why a phrase has no place in the words, when it has none.
+_PW = [Word(t, i, i + .9) for i, t in enumerate(["هل", "كـ", "سعي", "قبل", "بعد"])]
+_spans, _lost = finish.place_phrases(_PW, ["كلام غائب", "هل سعي", "سعي قبل", "قبل بعد"])
+check("a phrase is placed by its words, and one with no place says why",
+      _spans == [{"from": 0, "to": 2}, {"from": 3, "to": 4}]
+      and _lost == ["words", "overlap"], f"{_spans} {_lost}")
+check("no phrases, nothing lost", finish.place_phrases(_PW, None) == ([], []))
+
+# A crash leaves hundreds of megabytes in <work>/finish; the next render clears it.
+_lw = ROOT / "leftovers" / ".work"
+_away = ROOT / "leftovers" / "away"
+(_lw / "finish" / "react-motion-render-x").mkdir(parents=True)
+_away.mkdir()
+(_away / "keep.txt").write_text("k", encoding="utf-8")
+(_lw / "keep.txt").write_text("k", encoding="utf-8")
+(_lw / "finish" / "01-prep.mp4").write_text("x", encoding="utf-8")
+(_lw / "finish" / "react-motion-render-x" / "f.png").write_text("x", encoding="utf-8")
+_links = True
+try:
+    (_lw / "finish" / "link").symlink_to(_away, target_is_directory=True)
+    (_lw / "finish" / "file-link").symlink_to(_away / "keep.txt")
+except OSError:
+    _links = False
+finish.clear_leftovers(_lw)
+check("leftovers are cleared, folders included",
+      not (_lw / "finish").exists() or not any((_lw / "finish").iterdir()))
+check("a link inside is removed, never followed; the rest of the work folder stays",
+      (_away / "keep.txt").exists() and (_lw / "keep.txt").exists())
+finish.clear_leftovers(_lw)
+check("with nothing to clear, it does nothing", (_lw / "keep.txt").exists())
+if _links:
+    _l2 = ROOT / "leftovers2" / ".work"
+    _l2.mkdir(parents=True)
+    (_l2 / "finish").symlink_to(_away, target_is_directory=True)
+    finish.clear_leftovers(_l2)
+    check("a finish folder that is itself a link is not followed",
+          (_away / "keep.txt").exists())
+
+for _size, _scale in [("1080x1920", 1.0), ("1440X2560", 4 / 3), (" 2160x3840 ", 2.0)]:
+    _got = finish.finish_scale(_size)
+    check(f"{_size.strip()} is a named size written out: no note", _got == (_scale, ""),
+          str(_got))
 check("1080p renders at scale 1 with no note", finish.finish_scale("1080p") == (1.0, ""))
 check("1440p renders at 4/3", finish.finish_scale("1440p")[0] == 4 / 3)
 check("4k renders at 2 while the cap allows it", finish.finish_scale("4K")[0] == 2.0)
@@ -3956,6 +4032,7 @@ class _Fake(http.server.BaseHTTPRequestHandler):
     raw = False
     closed_at = 0.0
     closed = threading.Event()
+    phrases: object = None
 
     def log_message(self, *a):
         pass
@@ -4044,6 +4121,10 @@ class _Fake(http.server.BaseHTTPRequestHandler):
                     self._chunk({"type": "progress", "seconds": s})
                 self._chunk({"type": "done", "video": "out/a.mp4", "bed": None})
                 self.wfile.write(b"0\r\n\r\n")
+            elif mode == "phrases":
+                self._chunk({"type": "done", "video": "out/a.mp4", "bed": None,
+                             "phrases": cls.phrases})
+                self.wfile.write(b"0\r\n\r\n")
             elif mode == "ok_bed":
                 self._chunk({"type": "done", "video": "out/a.mp4", "bed": "out/a.wav"})
                 self.wfile.write(b"0\r\n\r\n")
@@ -4101,6 +4182,29 @@ def _fail(mode, **kw):
     except BaseException as exc:                              # noqa: BLE001
         return exc
     return None
+
+
+# What became of each big line: the service's word for it, checked like the rest.
+_two = {"clip": 1, "emphasis": [{"from": 0, "to": 1}, {"from": 4, "to": 5}]}
+_Fake.mode = "phrases"
+_Fake.phrases = ["shown", "captions"]
+check("done says what became of each phrase",
+      motion.render(_url, _two).phrases == ["shown", "captions"])
+for _label, _bad in [
+        ("not a list", "shown"), ("a word it may not use", ["shown", "SECRETWORD"]),
+        ("not text", ["shown", 5]), ("a list inside", ["shown", ["title"]]),
+        ("too few", ["shown"]), ("too many", ["shown", "title", "title"]), ("null", None)]:
+    _Fake.phrases = _bad
+    try:
+        motion.render(_url, _two)
+        e = None
+    except MotionFailed as exc:
+        e = exc
+    check(f"phrases: {_label} is a malformed result, quoting nothing",
+          e is not None and "malformed" in str(e) and "SECRET" not in str(e), repr(e))
+_Fake.mode = "ok"
+check("a service that does not say is not a failure: the clip is whole",
+      motion.render(_url, _two).phrases is None)
 
 
 e = _fail("error")

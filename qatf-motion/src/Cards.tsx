@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { interpolate, useCurrentFrame } from "remotion";
-import { balanceLines, BAR_MARGIN, TITLE_LEADING, titleLines, titleStack } from "./layout.mjs";
+import { balanceLines, BAR_MARGIN, endCardParts, TITLE_LEADING, titleLines, titleStack } from "./layout.mjs";
 import { clamp, fontFamily, INK, inkOf, OUT, reads, SAFFRON, widthOf } from "./look";
 import type { Manifest } from "./manifest.mjs";
 import type { Timeline } from "./timeline";
@@ -78,6 +78,7 @@ export const EndCard = ({ end, t, rtl }: { end: End; t: Timeline; rtl: boolean }
   const frame = useCurrentFrame() - t.closeAt;
   const { lines, size } = useMemo(() => endTitle(end.title), [end.title]);
   if (frame < 14) return null;
+  const has = endCardParts(end);
   const rise = (at: number) => ({
     opacity: interpolate(frame, [at, at + 7], [0, 1], clamp),
     translate: interpolate(frame, [at, at + 15], ["0px 60px", "0px 0px"], { ...clamp, easing: OUT }),
@@ -89,20 +90,25 @@ export const EndCard = ({ end, t, rtl }: { end: End; t: Timeline; rtl: boolean }
       style={{ position: "absolute", left: 80, width: END_WIDTH, top: 960, textAlign: "center", fontFamily, color: INK }}
     >
       <div style={{ fontWeight: 600, fontSize: 52, lineHeight: 1.4, ...rise(14) }}>{end.label}</div>
-      <div {...reads(end.title_direction)} style={{ fontWeight: 800, fontSize: size, lineHeight: 1.28, marginTop: 26, whiteSpace: "nowrap", ...rise(18) }}>
-        {lines.map((line, i) => (
-          <div key={i}>{line}</div>
-        ))}
-      </div>
-      <div
-        dir="ltr"
-        style={{
-          display: "inline-block", marginTop: 64, padding: "24px 44px", borderRadius: 999, background: INK, color: SAFFRON,
-          fontWeight: 600, fontSize: 46, lineHeight: 1.2, ...rise(25),
-        }}
-      >
-        {end.handle}
-      </div>
+      {has.title ? (
+        <div {...reads(end.title_direction)} style={{ fontWeight: 800, fontSize: size, lineHeight: 1.28, marginTop: 26, whiteSpace: "nowrap", ...rise(18) }}>
+          {lines.map((line, i) => (
+            <div key={i}>{line}</div>
+          ))}
+        </div>
+      ) : null}
+      {has.handle ? (
+        <div
+          dir="ltr"
+          style={{
+            // With no title between them, a little more air under the label.
+            display: "inline-block", marginTop: has.title ? 64 : 90, padding: "24px 44px", borderRadius: 999, background: INK, color: SAFFRON,
+            fontWeight: 600, fontSize: 46, lineHeight: 1.2, ...rise(25),
+          }}
+        >
+          {end.handle}
+        </div>
+      ) : null}
     </div>
   );
 };
