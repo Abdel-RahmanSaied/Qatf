@@ -5,7 +5,26 @@
 
 /* One row per setting: its name, the value, where it came from, and the reset
    that only appears when there is something to reset. */
-.settings { padding: .4rem 1.4rem; }
+.settings { padding: 1.1rem 1.4rem .4rem; }
+.settings + .settings { margin-top: 1rem; }
+.settings-title { margin: 0 0 .2rem; }
+
+/* The rows only someone setting up the server needs, folded away. */
+.settings-more { padding-block: 1rem; }
+.settings-more summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .2rem .9rem;
+  cursor: pointer;
+}
+.settings-more-sub { font-size: .84rem; color: var(--muted); }
+.settings-more[open] summary { margin-bottom: .4rem; }
+
+.setting-control select.input { max-width: 22rem; }
+.setting-control .input-number { max-width: 10rem; }
+.setting-control .field-help { margin: .4rem 0 0; }
+.setting-control .field-help.is-bad { color: var(--clay); }
 
 .setting-row {
   display: grid;

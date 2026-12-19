@@ -1182,6 +1182,8 @@ error class that people will meet wants a row there and a sentence in both
 dictionaries. A failed request is put into words by `problemText`: the server's
 reason as it came, and the page's own sentence only when no answer arrived at all.
 
+**Settings shows a list where the choices are fixed** (the AI service, from `/healthz`'s `providers`, and the effort), the four everyday settings first and the rest under *More settings*. A control is chosen from the value's own type (`lib/settings.ts`), and `toPatch` sends each value in that type: a number setting saved as text is how `llm_timeout` used to reach the server as a string. A value in use that is not in a list is still offered, so opening the page never changes a setting.
+
 **Finished, in the UI.** New job offers *Captions only* or *Finished*, with the
 channel handle and a music switch. While `motion_ready` is false, Finished cannot be
 newly picked, and a job that already had it picked may still start. Each clip's card
@@ -1416,7 +1418,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
   and request order. No Chrome: it proves the plan of a clip, not the picture.
-- `qatf-frontend`'s `npm test` (148 checks, vitest): the client-side rule
+- `qatf-frontend`'s `npm test` (162 checks, vitest): the client-side rule
   mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic and
   time reading, which made file belongs to which clip (`src/lib/clips.ts`), and the
   API client. Type-checked separately by `npm run build` (`tsc --noEmit`

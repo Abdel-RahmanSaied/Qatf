@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearSetting, getSettings, updateSettings } from "../../api/client";
-import type { SettingItem } from "../../api/types";
+import { clearSetting, getSettings, health, updateSettings } from "../../api/client";
+import type { ProviderInfo, SettingItem } from "../../api/types";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { useI18n } from "../../i18n/I18nProvider";
-import { problemText } from "../../lib/display";
+import { problemText, providerName } from "../../lib/display";
+import { EFFORTS, choices, groupSettings, numberOk, settingKind, toPatch } from "../../lib/settings";
 import "./SettingsPage.css";
 
 const ACRONYMS: Record<string, string> = { llm: "LLM", url: "URL", api: "API" };
@@ -35,6 +36,9 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // The services the server knows, for the list. Without them (an older
+  // server, or the check failed) the provider stays a text box.
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
   // A ref, not state: state updates are batched, so two fast clicks both read
   // the stale idle value and fire two writes. Same reason downloadClip uses one.
   const busy = useRef(false);
@@ -51,31 +55,39 @@ export default function SettingsPage() {
   }, [ts.unreachable]);
 
   useEffect(() => void load(), [load]);
+  useEffect(() => {
+    health().then((info) => setProviders(info.providers ?? []), () => {});
+  }, []);
 
   const dirty = Object.keys(draft);
-  // Typed by the server's value, not a hard-coded key list, so the next
-  // boolean setting renders as a switch without touching this page.
-  const booleanKeys = new Set(
-    (items ?? []).filter((i) => typeof i.value === "boolean").map((i) => i.key),
+  const { main, more } = groupSettings(items ?? []);
+  const text = (item: SettingItem) => draft[item.key] ?? (item.value ?? "").toString();
+  const badNumber = (items ?? []).some(
+    (item) => item.key in draft && settingKind(item) === "number" && !numberOk(draft[item.key]),
   );
+  const chosenProvider = (items ?? []).find((item) => item.key === "llm_provider");
+  const usualModel = providers.find(
+    (p) => p.key === (chosenProvider ? text(chosenProvider) : ""),
+  )?.default_model;
+
+  /** Change one value; putting the stored one back is not a change. */
+  function change(item: SettingItem, next: string) {
+    setDraft((d) => {
+      const copy = { ...d };
+      if (next === (item.value ?? "").toString()) delete copy[item.key];
+      else copy[item.key] = next;
+      return copy;
+    });
+  }
 
   async function save() {
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
     try {
-      // Only what changed — see updateSettings.
-      const patch: Record<string, unknown> = {};
-      for (const key of dirty) {
-        const raw = draft[key];
-        // A boolean setting goes back as a JSON boolean. The server refuses
-        // the string "false" outright, because stored as-is it reads truthy.
-        patch[key] = booleanKeys.has(key)
-          ? raw === "true"
-          : key === "workers" || key === "llm_max_tokens"
-            ? Number(raw)
-            : raw;
-      }
+      // Only what changed, each in the type the server stores it in.
+      const patch = toPatch(items ?? [], draft);
+      if (!patch) return;
       setItems((await updateSettings(patch)).items);
       setDraft({});
       setError(null);
@@ -103,6 +115,90 @@ export default function SettingsPage() {
 
   const sourceLabel = (source: SettingItem["source"]) =>
     source === "saved" ? ts.sourceSaved : source === "env" ? ts.sourceEnv : ts.sourceDefault;
+
+  /** One setting. `withKey` adds the name the server's own files use, for the
+   * rows only someone setting up the server reads. */
+  function row(item: SettingItem, withKey: boolean) {
+    const id = `set-${item.key}`;
+    const changed = item.key in draft;
+    const kind = settingKind(item);
+    const value = text(item);
+    const bad = changed && kind === "number" && !numberOk(value);
+    const help =
+      bad ? ts.numberBad
+      : item.key === "llm_provider" && changed ? ts.providerHint
+      : item.key === "llm_model" && usualModel ? ts.modelDefault(usualModel)
+      : ts.help[item.key];
+    const list =
+      kind === "provider" && providers.length > 0
+        ? choices(providers.map((p) => p.key), value).map((key) => [key, providerName(key)])
+        : kind === "effort"
+          ? choices(EFFORTS, value).map((key) => [key, ts.effort[key] ?? key])
+          : null;
+    return (
+      <div className={changed ? "setting-row is-changed" : "setting-row"} key={item.key}>
+        <div className="setting-name">
+          <label className="setting-label" htmlFor={id}>
+            {ts.labels[item.key] ?? humanize(item.key)}
+          </label>
+          {withKey && <span className="setting-key mono" dir="ltr">{item.key}</span>}
+        </div>
+        <div className="setting-control">
+          {kind === "switch" ? (
+            <label className="switch" htmlFor={id}>
+              <input
+                id={id}
+                type="checkbox"
+                className="toggle"
+                checked={value === "true"}
+                aria-describedby={help ? `${id}-help` : undefined}
+                onChange={(e) => change(item, String(e.target.checked))}
+              />
+              {value === "true" ? ts.on : ts.off}
+            </label>
+          ) : list ? (
+            <select
+              id={id}
+              className="input"
+              value={value}
+              aria-describedby={help ? `${id}-help` : undefined}
+              onChange={(e) => change(item, e.target.value)}
+            >
+              {list.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+            </select>
+          ) : (
+            <input
+              id={id}
+              className={kind === "number" ? "input input-number" : "input"}
+              dir="ltr"
+              inputMode={kind === "number" ? "numeric" : undefined}
+              spellCheck={false}
+              autoComplete="off"
+              value={value}
+              aria-invalid={bad || undefined}
+              aria-describedby={help ? `${id}-help` : undefined}
+              onChange={(e) => change(item, e.target.value)}
+            />
+          )}
+          {help && (
+            <div className={bad ? "field-help is-bad" : "field-help"} id={`${id}-help`}>{help}</div>
+          )}
+          <div className="setting-meta">
+            <span className={`setting-source setting-source--${item.source}`}>
+              {sourceLabel(item.source)}
+            </span>
+            {changed && <span className="setting-changed">{ts.unsaved}</span>}
+            {item.restart_required && <span className="field-help">{ts.restart}</span>}
+            {item.source === "saved" && (
+              <button className="btn btn-ghost btn-sm" onClick={() => void reset(item.key)}>
+                {ts.reset}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const header = <PageHeader eyebrow={ts.eyebrow} title={ts.title} lede={ts.lede} />;
 
@@ -138,79 +234,20 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <div className="card settings">
-        {items.map((item) => {
-          const changed = item.key in draft;
-          return (
-            <div className={changed ? "setting-row is-changed" : "setting-row"} key={item.key}>
-              <div className="setting-name">
-                <label className="setting-label" htmlFor={`set-${item.key}`}>
-                  {ts.labels[item.key] ?? humanize(item.key)}
-                </label>
-                <span className="setting-key mono" dir="ltr">{item.key}</span>
-              </div>
-              <div className="setting-control">
-                {booleanKeys.has(item.key)
-                  ? (() => {
-                    const on = (draft[item.key] ?? String(item.value)) === "true";
-                    const help = ts.help[item.key];
-                    return (
-                      <>
-                        <label className="switch" htmlFor={`set-${item.key}`}>
-                          <input
-                            id={`set-${item.key}`}
-                            type="checkbox"
-                            className="toggle"
-                            checked={on}
-                            aria-describedby={help ? `set-${item.key}-help` : undefined}
-                            onChange={(e) => {
-                              const next = String(e.target.checked);
-                              // Toggling back to the stored value is not a change.
-                              setDraft((d) => {
-                                const copy = { ...d };
-                                if (next === String(item.value)) delete copy[item.key];
-                                else copy[item.key] = next;
-                                return copy;
-                              });
-                            }}
-                          />
-                          {on ? ts.on : ts.off}
-                        </label>
-                        {help && (
-                          <div className="field-help" id={`set-${item.key}-help`}>{help}</div>
-                        )}
-                      </>
-                    );
-                  })()
-                  : (
-                    <input
-                      id={`set-${item.key}`}
-                      className="input"
-                      dir="ltr"
-                      spellCheck={false}
-                      autoComplete="off"
-                      value={draft[item.key] ?? (item.value ?? "").toString()}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, [item.key]: e.target.value }))}
-                    />
-                  )}
-                <div className="setting-meta">
-                  <span className={`setting-source setting-source--${item.source}`}>
-                    {sourceLabel(item.source)}
-                  </span>
-                  {changed && <span className="setting-changed">{ts.unsaved}</span>}
-                  {item.restart_required && <span className="field-help">{ts.restart}</span>}
-                  {item.source === "saved" && (
-                    <button className="btn btn-ghost btn-sm" onClick={() => void reset(item.key)}>
-                      {ts.reset}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <section className="card settings" aria-labelledby="settings-ai">
+        <h2 className="card-title settings-title" id="settings-ai">{ts.groupAi}</h2>
+        {main.map((item) => row(item, false))}
+      </section>
+
+      {more.length > 0 && (
+        <details className="card settings settings-more">
+          <summary>
+            <span className="card-title">{ts.groupMore}</span>
+            <span className="settings-more-sub">{ts.moreSub}</span>
+          </summary>
+          {more.map((item) => row(item, true))}
+        </details>
+      )}
 
       <div className="sticky-bar">
         <div className={`sticky-bar-status ${dirty.length ? "is-ready" : ""}`}>
@@ -226,7 +263,7 @@ export default function SettingsPage() {
           <button
             className="btn btn-primary"
             onClick={() => void save()}
-            disabled={saving || dirty.length === 0}
+            disabled={saving || dirty.length === 0 || badNumber}
           >
             {saving ? t.common.saving : dirty.length ? ts.save(dirty.length) : ts.nothing}
           </button>

@@ -576,13 +576,28 @@ export const en = {
       llm_max_tokens: "AI answer length limit",
       llm_thinking: "Let the AI think before choosing clips",
       workers: "Videos processed at the same time",
+      llm_effort: "How hard the AI thinks",
+      llm_timeout: "How long to wait for the AI (seconds)",
     } as Record<string, string>,
     help: {
+      llm_effort: "Only used while thinking is on.",
       llm_thinking:
         "On: the AI weighs the whole video before it picks — slower, and it costs a little more. "
         + "Off: it answers straight away. Some models always think and will stop with an error "
         + "when this is off — if that happens, turn it back on.",
     } as Record<string, string>,
+    effort: {
+      minimal: "Minimal",
+      low: "Low",
+      medium: "Medium",
+      high: "High",
+    } as Record<string, string>,
+    groupAi: "The AI that picks the moments",
+    groupMore: "More settings",
+    moreSub: "Rarely needed. Change these only if you know why.",
+    providerHint: "Check that the model below belongs to this service.",
+    modelDefault: (model: string) => `Leave empty to use the service's usual model: ${model}`,
+    numberBad: "Type a whole number above zero.",
     on: "On",
     off: "Off",
     sourceSaved: "Changed here",
