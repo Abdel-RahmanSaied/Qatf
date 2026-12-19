@@ -9,6 +9,7 @@ import { useI18n } from "../i18n/I18nProvider";
 import "./PlanEditor.css";
 import { adoptEmphasis, clipForWire, lineFields, phraseTooLong } from "../lib/emphasis";
 import type { DraftClip } from "../lib/emphasis";
+import { planChanged } from "../lib/remake";
 import { durationWarning } from "../lib/rules";
 import { formatSeconds } from "../lib/format";
 
@@ -16,13 +17,16 @@ interface Props {
   jobId: string;
   job: JobResponse;
   onSaved: () => Promise<void>;
+  /** Told whether the list has edits the server does not have yet: making the
+   * clips uses the saved list, so the page has to be able to say so. */
+  onUnsaved: (unsaved: boolean) => void;
 }
 
 /** Edit the plan the model produced. Boundaries typed here are SEMANTIC
  * guesses — the server re-snaps them onto Whisper word times (snap is always
  * true), and the saved response replaces the draft so the user sees where the
  * cuts actually landed. */
-export function PlanEditor({ jobId, job, onSaved }: Props) {
+export function PlanEditor({ jobId, job, onSaved, onUnsaved }: Props) {
   const [draft, setDraft] = useState<DraftClip[]>(() =>
     job.clips.map((clip) => ({ ...clip })));
   const [saving, setSaving] = useState(false);
@@ -36,6 +40,9 @@ export function PlanEditor({ jobId, job, onSaved }: Props) {
   useEffect(() => {
     setDraft((current) => adoptEmphasis(current, job.clips));
   }, [job.clips]);
+
+  const unsaved = planChanged(draft, job.clips);
+  useEffect(() => onUnsaved(unsaved), [unsaved, onUnsaved]);
 
   // Mirror the server's rule, which is `not running` — NOT `planned or done`.
   // `PUT /plan` is accepted on a failed or cancelled job too, and being

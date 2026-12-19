@@ -1,0 +1,16 @@
+/* RenderPanel — styles for components/RenderPanel.tsx only.
+   Tokens and shared building blocks come from styles/base.css. */
+
+.render-panel { scroll-margin-top: 1.5rem; border-color: var(--saffron-dim); }
+.render-panel .card-title:focus { outline: none; }
+
+.render-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem 1.5rem;
+  margin-top: 1rem;
+}
+.render-panel-note { margin: 0; flex: 1 1 16rem; font-size: .85rem; color: var(--muted); }
+.render-panel-note.is-error { color: var(--clay); }

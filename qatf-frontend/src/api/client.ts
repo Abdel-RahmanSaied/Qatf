@@ -149,8 +149,10 @@ export function putPlan(id: string, clips: ClipModel[]): Promise<ClipModel[]> {
   return request<ClipModel[]>(`/jobs/${id}/plan`, jsonInit("PUT", { clips, snap: true }));
 }
 
-export function renderJob(id: string): Promise<JobResponse> {
-  return request<JobResponse>(`/jobs/${id}/render`, { method: "POST" });
+/** `changes` holds only the options to change; the server keeps the job's own
+ * value for every other one. `{}` makes the clips again exactly as before. */
+export function renderJob(id: string, changes: Partial<JobOptions> = {}): Promise<JobResponse> {
+  return request<JobResponse>(`/jobs/${id}/render`, jsonInit("POST", changes));
 }
 
 /** ClipOutput.url is API-root-relative; the browser needs the /api prefix. */

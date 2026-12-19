@@ -14,6 +14,9 @@ interface Props {
   /** /healthz `motion_ready`. null = not known (still loading, or the request
    * failed), and then nothing is claimed either way. */
   motionReady: boolean | null;
+  /** Making the clips again: the text and the choice of moments are over, so
+   * only the options that change how a clip looks are shown. */
+  lookOnly?: boolean;
 }
 
 interface GroupProps {
@@ -59,7 +62,7 @@ function Group({ title, summary, fields, errors, children }: GroupProps) {
  * Labels say what a setting DOES in everyday words; the technical value (a
  * model name, a codec) stays visible in the choice so nothing is hidden from
  * someone who knows it. */
-export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
+export function OptionsForm({ value, onChange, errors, motionReady, lookOnly = false }: Props) {
   const { t, languageName } = useI18n();
   const o = t.options;
   const set = <K extends keyof JobOptions>(key: K, v: JobOptions[K]) =>
@@ -108,7 +111,7 @@ export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
   return (
     <div className="options">
       {/* Clips is the one group everyone changes, so it is never folded. */}
-      <section className="fieldset">
+      {!lookOnly && <section className="fieldset">
         <h3 className="fieldset-title">{o.clipsTitle}</h3>
         <div className="grid-3">
           <div className="field">
@@ -137,7 +140,7 @@ export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
             {err("max_len")}
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* Never folded either: it changes what every clip looks like. */}
       <section className="fieldset">
@@ -192,7 +195,7 @@ export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
         )}
       </section>
 
-      <Group
+      {!lookOnly && <Group
         title={o.textTitle}
         fields={["language"]}
         errors={errors}
@@ -295,7 +298,7 @@ export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
             {o.fixAdd}
           </button>
         </div>
-      </Group>
+      </Group>}
 
       <Group
         title={o.captionsTitle}
@@ -431,7 +434,7 @@ export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
 
       {/* Whether the job stops for review is the biggest behavioural choice on
           the page, so it is never folded either. */}
-      <section className="fieldset fieldset-row">
+      {!lookOnly && <section className="fieldset fieldset-row">
         <div className="field field-flush">
           <label className="switch" htmlFor="opt-autorender">
             <input id="opt-autorender" type="checkbox" className="toggle" checked={value.auto_render}
@@ -448,7 +451,7 @@ export function OptionsForm({ value, onChange, errors, motionReady }: Props) {
           }}>
           {o.reset}
         </button>
-      </section>
+      </section>}
     </div>
   );
 }

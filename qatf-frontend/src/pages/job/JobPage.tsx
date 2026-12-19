@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, cancelJob, getJob, renderJob } from "../../api/client";
 import { usePolling } from "../../api/poll";
@@ -11,6 +11,7 @@ import { HarvestStrip } from "../../components/HarvestStrip";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { PlanEditor } from "../../components/PlanEditor";
+import { RenderPanel } from "../../components/RenderPanel";
 import { RenderProgress } from "../../components/RenderProgress";
 import { RangeNotice } from "../../components/RangeNotice";
 import { StageTimeline } from "../../components/StageTimeline";
@@ -39,6 +40,9 @@ export default function JobPage() {
   const [job, setJob] = useState<JobResponse | null>(null);
   const [missing, setMissing] = useState(false);
   const [unreachable, setUnreachable] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   const { push } = useToast();
 
   const reload = useCallback(async () => {
@@ -61,6 +65,11 @@ export default function JobPage() {
 
   async function onRender() {
     if (!id) return;
+    // The saved list is what gets made, so edits nobody saved are said first.
+    if (unsaved) {
+      setChoosing(true);
+      return;
+    }
     try {
       setJob(await renderJob(id)); // 202 -> queued; polling resumes automatically
     } catch (exc) {
@@ -124,7 +133,9 @@ export default function JobPage() {
               </button>
             )}
             {canRender && !awaitingReview && (
-              <button className="btn btn-primary" onClick={onRender} title={tj.makeTip}>
+              <button className="btn btn-primary" ref={opener} aria-expanded={choosing}
+                aria-controls={choosing ? "render-panel" : undefined}
+                onClick={() => setChoosing((open) => !open)}>
                 <Icon name="film" size={16} />
                 {job.outputs.length > 0 ? tj.remake : tj.make}
               </button>
@@ -179,12 +190,32 @@ export default function JobPage() {
           </div>
           <div className="callout-actions">
             <a className="btn btn-ghost" href="#plan">{tj.reviewCheck}</a>
+            <button className="btn" ref={opener} aria-expanded={choosing}
+              aria-controls={choosing ? "render-panel" : undefined}
+              onClick={() => setChoosing((open) => !open)}>
+              {tj.changeLook}
+            </button>
             <button className="btn btn-primary" onClick={onRender} title={tj.makeTip}>
               <Icon name="film" size={16} />
               {tj.make}
             </button>
           </div>
         </div>
+      )}
+
+      {choosing && canRender && (
+        <RenderPanel
+          job={job}
+          unsaved={unsaved}
+          onStarted={(started) => {
+            setChoosing(false);
+            setJob(started); // 202 -> queued; polling resumes automatically
+          }}
+          onClose={() => {
+            setChoosing(false);
+            opener.current?.focus();
+          }}
+        />
       )}
 
       {/* Above the clips, because it qualifies every one of them. A viewer who
@@ -245,6 +276,7 @@ export default function JobPage() {
           jobId={job.id}
           job={job}
           onSaved={reload}
+          onUnsaved={setUnsaved}
         />
       </div>
 

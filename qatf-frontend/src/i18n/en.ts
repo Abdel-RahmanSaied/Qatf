@@ -90,6 +90,7 @@ export const en = {
     clips: (n: number) => plural(n, "clip", "clips"),
     saving: "Saving…",
     discard: "Discard",
+    cancel: "Cancel",
     genericError: "Something went wrong.",
   },
 
@@ -306,6 +307,11 @@ export const en = {
     make: "Make clips",
     remake: "Make clips again",
     makeTip: "Makes the video clips from the list below. Any clips made before are replaced.",
+    changeLook: "Change the look",
+    remakeSub: "Change how the clips look, or leave everything as it is.",
+    remakeReplaces: "The new clips replace the ones you have now. Download any you want to keep first.",
+    remakeUnsaved: "Your clip list has changes you haven't saved. Save the list first, or the new clips won't include them.",
+    remakeToList: "Go to the list",
     failed: "Something went wrong.",
     reviewTitle: "Your moments are ready to check",
     reviewBody: (n: number) =>

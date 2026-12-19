@@ -1136,7 +1136,10 @@ channel handle and a music switch. While `motion_ready` is false, Finished canno
 newly picked, and a job that already had it picked may still start. The plan editor
 shows the big lines and the title's highlight as text fields, never a time. The
 transcript editor marks automatic spelling fixes, and putting the original word back
-undoes one. The job page shows `finish_note` and the spelling counts.
+undoes one. The job page shows `finish_note` and the spelling counts. *Make clips
+again* opens `RenderPanel`: the same `OptionsForm` with only the render options.
+`lib/remake.ts` sends just the ones that were changed, and the page says so when the
+clip list has edits that were not saved, because a render uses the saved list.
 
 ### Design system
 
@@ -1362,7 +1365,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
   and request order. No Chrome: it proves the plan of a clip, not the picture.
-- `qatf-frontend`'s `npm test` (91 checks, vitest): the client-side rule
+- `qatf-frontend`'s `npm test` (101 checks, vitest): the client-side rule
   mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic,
   and the API client. Type-checked separately by `npm run build` (`tsc --noEmit`
   then `vite build`), which is what catches a wire-contract mirror — like

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ApiError, clearSetting, detailFrom, downloadClip, getJob, getSettings, listJobs,
+  ApiError, clearSetting, detailFrom, downloadClip, getJob, getSettings, listJobs, renderJob,
   updateSettings,
 } from "./client";
 import type { ClipOutput } from "./types";
@@ -206,5 +206,19 @@ describe("settings client", () => {
     })));
     const r = await getSettings();
     expect(r.items[0].source).toBe("saved");
+  });
+});
+
+describe("renderJob", () => {
+  it("sends only the options it was given", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(202, { id: "a1" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await renderJob("a1", { finish: "template" });
+    await renderJob("a1");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/jobs/a1/render");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe('{"finish":"template"}');
+    expect(fetchMock.mock.calls[1][1].body).toBe("{}");
   });
 });

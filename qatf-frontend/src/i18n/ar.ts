@@ -96,6 +96,7 @@ export const ar: Dict = {
     clips: (n: number) => count(n, CLIP),
     saving: "جارٍ الحفظ…",
     discard: "تجاهل",
+    cancel: "إلغاء",
     genericError: "حدث خطأ ما.",
   },
 
@@ -311,6 +312,11 @@ export const ar: Dict = {
     make: "إنشاء المقاطع",
     remake: "إعادة إنشاء المقاطع",
     makeTip: "يُنشئ مقاطع الفيديو من القائمة أدناه. تُستبدل أي مقاطع أُنشئت سابقًا.",
+    changeLook: "تغيير الشكل",
+    remakeSub: "غيّر شكل المقاطع، أو اترك كل شيء كما هو.",
+    remakeReplaces: "تحل المقاطع الجديدة محل المقاطع الحالية. نزّل أولًا ما تريد الاحتفاظ به.",
+    remakeUnsaved: "في قائمة المقاطع تغييرات لم تحفظها. احفظ القائمة أولًا، وإلا فلن تظهر في المقاطع الجديدة.",
+    remakeToList: "الذهاب إلى القائمة",
     failed: "حدث خطأ ما.",
     reviewTitle: "لحظاتك جاهزة للمراجعة",
     reviewBody: (n: number) =>
