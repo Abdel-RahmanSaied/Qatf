@@ -20,6 +20,15 @@ export function spellingFixes(
   return fixes;
 }
 
+/** What to say about a word beyond the word itself: that its spelling was fixed,
+ * and what it was. Empty once a person has typed over it. The mark is only a
+ * colour on screen, so this is also what a screen reader hears. */
+export function wordNote(
+  was: string | undefined, typed: string | undefined, say: (was: string) => string,
+): string {
+  return was === undefined || typed !== undefined ? "" : say(was);
+}
+
 /** Carry unsaved corrections over to a freshly loaded transcript.
  *
  * Corrections are keyed by position, so they survive only if the words are

@@ -30,6 +30,26 @@ describe("clipForWire", () => {
     expect(clipForWire(draft).emphasis).toEqual([]);
   });
 
+  it("keeps null when a person types in a never-asked clip's field and clears it again", () => {
+    // [] would mean "asked, and none": no big line would ever be chosen for it.
+    let draft = setLine(setLine(clip(), 0, "ج"), 1, " ");
+    draft = setLine(setLine(draft, 0, ""), 1, "");
+    expect(clipForWire(draft)).toEqual(clip());
+    expect(clipForWire(setLine(setLine(clip(), 0, "ج"), 0, "  ")).emphasis).toBeNull();
+    // and it can still take what the server chooses a moment later
+    const stored = [clip({ emphasis: ["جملة كبيرة"], title_accent: "المقطع" })];
+    expect(clipForWire(adoptEmphasis([draft], stored)[0]).emphasis).toEqual(["جملة كبيرة"]);
+  });
+
+  it("keeps null when the title highlight is typed and cleared", () => {
+    expect(clipForWire({ ...clip(), title_accent: "" })).toEqual(clip());
+  });
+
+  it("keeps [] for a clip that was asked, however its fields are cleared", () => {
+    const draft = setLine(setLine(clip({ emphasis: [] }), 0, "ج"), 0, "");
+    expect(clipForWire(draft).emphasis).toEqual([]);
+  });
+
   it("drops a blank line and trims the rest — a blank phrase is a 422", () => {
     const draft = setLine(clip(), 1, "  تاني جملة ");
     expect(clipForWire(draft).emphasis).toEqual(["تاني جملة"]);
@@ -37,7 +57,6 @@ describe("clipForWire", () => {
 
   it("sends an emptied title highlight as null", () => {
     expect(clipForWire(clip({ title_accent: "  " })).title_accent).toBeNull();
-    // the template looks for these exact characters in the title
     expect(clipForWire(clip({ title_accent: "المقطع " })).title_accent).toBe("المقطع");
   });
 
@@ -95,6 +114,27 @@ describe("accentMissing", () => {
     expect(accentMissing(clip({ title_accent: "المقطع " }))).toBe(false);
     expect(accentMissing(clip({ title_accent: "حاجة تانية" }))).toBe(true);
     expect(accentMissing(clip())).toBe(false);
+  });
+});
+
+describe("accentMissing compares whole words, as the server does", () => {
+  const missing = (title: string, title_accent: string) =>
+    accentMissing(clip({ title, title_accent }));
+  it("finds a word whatever is attached to it", () => {
+    expect(missing("هل السعي وحده كافي؟", "وحده كافي")).toBe(false);
+    expect(missing("Is PHP dead?", "php dead")).toBe(false);
+    expect(missing("عندما تعرف ما تعرف", "ما تعرف")).toBe(false);
+  });
+  it("finds a word spelled with another alef, tatweel or marks", () => {
+    expect(missing("أهم إجابة", "اهم اجابه")).toBe(false);
+    expect(missing("مُهِمّ جـــدا", "مهم جدا")).toBe(false);
+  });
+  it("does not find a word inside a longer one", () => {
+    expect(missing("سر النجاح", "نجاح")).toBe(true);
+    expect(missing("عندما تعرف", "ما تعرف")).toBe(true);
+  });
+  it("says so when there is nothing but punctuation to find", () => {
+    expect(missing("هل السعي كافي؟", "؟")).toBe(true);
   });
 });
 

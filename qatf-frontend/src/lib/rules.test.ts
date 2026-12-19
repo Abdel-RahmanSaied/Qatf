@@ -94,7 +94,7 @@ describe("durationWarning", () => {
 
 describe("channelHandleError", () => {
   it("mirrors HANDLE_PATTERN, and an empty handle is fine", () => {
-    expect(channelHandleError("@Abdel-RahmanSaied")).toBeNull();
+    expect(channelHandleError("@qatf.team")).toBeNull();
     expect(channelHandleError("@a.b_c")).toBeNull();
     expect(channelHandleError("no-at")).not.toBeNull();
     expect(channelHandleError("@" + "a".repeat(31))).not.toBeNull();

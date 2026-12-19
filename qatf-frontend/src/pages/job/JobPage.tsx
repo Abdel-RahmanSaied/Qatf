@@ -17,7 +17,7 @@ import { StageTimeline } from "../../components/StageTimeline";
 import { StateBadge } from "../../components/StateBadge";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
-import { videoName } from "../../lib/display";
+import { finishNoteKind, videoName } from "../../lib/display";
 import "./JobPage.css";
 
 function Crumb() {
@@ -105,6 +105,7 @@ export default function JobPage() {
   // a plan exists and nothing has been rendered from it yet.
   const awaitingReview = job.state === "planned" && job.outputs.length === 0;
   const name = videoName(job);
+  const noteKind = finishNoteKind(job);
   const language = languageName(job.language);
 
   return (
@@ -195,11 +196,12 @@ export default function JobPage() {
           words; the sentence before it says what it means, and calls the clips
           Finished only when `finish_used` does. */}
       {job.finish_note && (
-        <div className="banner banner-warn" role="status">
+        <div className={`banner ${noteKind === "finished" ? "banner-info" : "banner-warn"}`} role="status">
           <Icon name="info" />
           <div>
-            {job.finish_used === "template" ? tj.finishPartly
-              : job.finish_used === "captions" ? tj.finishFellBack
+            {noteKind === "finished" ? tj.finishWorthKnowing
+              : noteKind === "partly" ? tj.finishPartly
+              : noteKind === "captions" ? tj.finishFellBack
               : tj.finishNote}
             <div className="server-note" dir="auto">{job.finish_note}</div>
           </div>

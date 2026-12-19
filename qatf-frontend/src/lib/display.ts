@@ -19,6 +19,18 @@ export function videoName(job: Named): string {
   return name && name.trim() !== "" ? name : job.id;
 }
 
+/** What the server's `finish_note` is about, which decides the sentence before it.
+ *
+ * A note is not a fallback: a Finished clip can leave out a big line, or come out
+ * at another size, and still be Finished. `caption_style_used` is set on a
+ * `template` render only when some clip was made with captions instead. */
+export function finishNoteKind(
+  job: Pick<JobResponse, "finish_used" | "caption_style_used">,
+): "finished" | "partly" | "captions" | "unknown" {
+  if (job.finish_used === "template") return job.caption_style_used ? "partly" : "finished";
+  return job.finish_used === "captions" ? "captions" : "unknown";
+}
+
 /** The title for a YouTube job, from the URL the caller submitted.
  *
  * The URL has already passed the server's allowlist (`fetch.validate_url`), so

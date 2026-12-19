@@ -27,14 +27,23 @@ export function lineFields(clip: DraftClip): Lines {
 
 export function setLine(clip: DraftClip, which: 0 | 1, text: string): DraftClip {
   const [first, second] = lineFields(clip);
-  return { ...clip, lines: which === 0 ? [text, second] : [first, text] };
+  const lines: Lines = which === 0 ? [text, second] : [first, text];
+  if (clip.emphasis === null && !lines[0] && !lines[1]) {
+    // Typed and taken back: the clip is untouched again, so it can still take
+    // the lines the server chooses.
+    const { lines: _lines, ...untouched } = clip;
+    return untouched;
+  }
+  return { ...clip, lines };
 }
 
 /** What `clipForWire` will send as `emphasis`, also used to describe the clip. */
 export function emphasisOf(clip: DraftClip): string[] | null {
   if (!clip.lines) return clip.emphasis;
   // The server refuses a blank phrase, so a blank field is simply not sent.
-  return clip.lines.map((line) => line.trim()).filter(Boolean);
+  const kept = clip.lines.map((line) => line.trim()).filter(Boolean);
+  // Nothing was there to clear, so blank fields still mean "never asked".
+  return kept.length === 0 && clip.emphasis === null ? null : kept;
 }
 
 export function clipForWire(draft: DraftClip): ClipModel {
@@ -42,7 +51,6 @@ export function clipForWire(draft: DraftClip): ClipModel {
   return {
     ...clip,
     emphasis: emphasisOf(draft),
-    // Trimmed: the template looks for these exact characters in the title.
     title_accent: clip.title_accent?.trim() || null,
   };
 }
@@ -81,8 +89,23 @@ export function phraseTooLong(text: string): boolean {
   return [...text.trim()].length > EMPHASIS_PHRASE_MAX;
 }
 
-/** The template colours these exact characters of the title, or nothing. */
+/** Mirror of `token_key` in core/arabic.py: one word, with the differences the
+ * server ignores taken out. */
+function wordKey(word: string): string {
+  return word.normalize("NFC")
+    .toUpperCase().toLowerCase()               // Python's casefold: ß is ss
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا").replace(/ؤ/g, "و").replace(/[ئى]/g, "ي").replace(/ة/g, "ه")
+    .replace(/^\p{P}+|\p{P}+$/gu, "");
+}
+
+const wordKeys = (text: string) => text.split(/\s+/).map(wordKey).filter(Boolean);
+
+/** Mirror of `accent_run` in pipeline/emphasis.py: the server colours whole words
+ * of the title, or nothing. */
 export function accentMissing(clip: DraftClip): boolean {
-  const accent = clip.title_accent?.trim();
-  return Boolean(accent) && !clip.title.includes(accent as string);
+  if (!clip.title_accent?.trim()) return false;
+  const want = wordKeys(clip.title_accent), have = wordKeys(clip.title);
+  return want.length === 0
+    || !have.some((_, i) => want.every((key, n) => have[i + n] === key));
 }

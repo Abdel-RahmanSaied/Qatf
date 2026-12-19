@@ -9,7 +9,7 @@ import { useI18n } from "../i18n/I18nProvider";
 import "./TranscriptEditor.css";
 import { useToast } from "./Toasts";
 import { transcriptEditGuard } from "../lib/rules";
-import { keepPending, spellingFixes } from "../lib/spelling";
+import { keepPending, spellingFixes, wordNote } from "../lib/spelling";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 
@@ -221,6 +221,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
       <div className="words" dir={dir} lang={language ?? undefined}>
         {transcript.words.map((word, i) => {
           const was = fixes.get(i);
+          const note = wordNote(was, edits[i], tx.fixedAuto);
           return editing === i ? (
             // Leaving the word commits it, and moving from the field to its
             // Undo button is not leaving — or the button would vanish from
@@ -262,8 +263,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
               className={`word ${i in edits ? "is-edited" : was !== undefined ? "is-spelling" : ""}`}
               role="button"
               tabIndex={0}
-              title={(was !== undefined && !(i in edits) ? `${tx.fixedAuto(was)} ` : "")
-                + `${word.start.toFixed(2)}–${word.end.toFixed(2)}s`}
+              title={(note && `${note} `) + `${word.start.toFixed(2)}–${word.end.toFixed(2)}s`}
               onClick={() => beginEdit(i)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
@@ -273,6 +273,9 @@ export function TranscriptEditor({ jobId, job }: Props) {
               }}
             >
               {(i in edits ? edits[i] : word.text) + " "}
+              {note && (
+                <span className="visually-hidden" dir={t.dir} lang={lang}>{note} </span>
+              )}
             </span>
           );
         })}

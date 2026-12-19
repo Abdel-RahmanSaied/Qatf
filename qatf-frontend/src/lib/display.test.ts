@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { videoName } from "./display";
+import { finishNoteKind, videoName } from "./display";
+
+describe("finishNoteKind", () => {
+  it("never calls a Finished clip a fallback because of a note", () => {
+    expect(finishNoteKind({ finish_used: "template", caption_style_used: "" })).toBe("finished");
+    expect(finishNoteKind({ finish_used: "template" })).toBe("finished");
+  });
+  it("says so when some clips, or all of them, got captions instead", () => {
+    expect(finishNoteKind({ finish_used: "template", caption_style_used: "box" })).toBe("partly");
+    expect(finishNoteKind({ finish_used: "captions", caption_style_used: "box" })).toBe("captions");
+    expect(finishNoteKind({ finish_used: "", caption_style_used: "" })).toBe("unknown");
+  });
+});
 
 describe("videoName", () => {
   it("uses the file name from a path", () => {
