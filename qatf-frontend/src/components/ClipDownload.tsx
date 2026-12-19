@@ -4,6 +4,7 @@ import type { ClipOutput } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
 import { formatBytes } from "../lib/format";
 import { Icon } from "./Icon";
+import "./ClipDownload.css";
 
 interface Props {
   output: ClipOutput;

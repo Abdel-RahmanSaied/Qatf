@@ -7,7 +7,6 @@ import type { JobResponse } from "../../api/types";
 import { ClipGrid } from "../../components/ClipGrid";
 import { DownloadAll } from "../../components/DownloadAll";
 import { FetchProgress } from "../../components/FetchProgress";
-import { HarvestStrip } from "../../components/HarvestStrip";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { PlanEditor } from "../../components/PlanEditor";
@@ -18,6 +17,7 @@ import { StageTimeline } from "../../components/StageTimeline";
 import { StateBadge } from "../../components/StateBadge";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
+import { earlierFiles } from "../../lib/clips";
 import { finishNoteKind, videoName } from "../../lib/display";
 import "./JobPage.css";
 
@@ -116,6 +116,7 @@ export default function JobPage() {
   const name = videoName(job);
   const noteKind = finishNoteKind(job);
   const language = languageName(job.language);
+  const earlier = earlierFiles(job.state, job.outputs);
 
   return (
     <div className="page">
@@ -239,30 +240,19 @@ export default function JobPage() {
         </div>
       )}
 
-      {/* CLIPS FIRST. They are what the pipeline exists to produce, so nothing
-          — least of all a six-row details table — goes above them. */}
-      {job.outputs.length > 0 && (
-        <section className="section" aria-labelledby="clips-title">
+      {/* Made videos that cannot be tied to the list below: it was saved again
+          after they were made, or the run that made them stopped early. They
+          stay watchable and downloadable, on their own and above the list,
+          where the clips have always been. */}
+      {earlier.length > 0 && (
+        <section className="section" aria-labelledby="earlier-title">
           <div className="section-head">
-            <h2 className="section-title" id="clips-title">
-              {tj.clipsTitle(job.outputs.length)}
-              {job.state === "rendering" && <em className="section-note"> {tj.stillMaking}</em>}
-            </h2>
-            {canRender && <p className="section-sub">{tj.remakeNote}</p>}
-            <DownloadAll outputs={job.outputs} />
+            <h2 className="card-title" id="earlier-title">{tj.earlierTitle(earlier.length)}</h2>
+            <DownloadAll outputs={earlier} />
           </div>
-          <ClipGrid outputs={job.outputs} clips={job.clips} />
+          <p className="section-sub earlier-sub">{tj.earlierSub}</p>
+          <ClipGrid outputs={earlier} />
         </section>
-      )}
-
-      {job.clips.length > 0 && (
-        <div className="card">
-          <div className="card-head">
-            <h2 className="card-title">{tj.mapTitle}</h2>
-            <p className="card-sub">{tj.mapSub}</p>
-          </div>
-          <HarvestStrip clips={job.clips} />
-        </div>
       )}
 
       {/* The key forces exactly ONE remount: the transition from "no plan yet"

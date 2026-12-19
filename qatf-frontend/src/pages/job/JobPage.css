@@ -22,6 +22,7 @@
 }
 .section-note { font-style: italic; color: var(--sky); font-size: .7em; }
 .section-sub { margin: 0; font-size: .85rem; color: var(--muted); }
+.earlier-sub { margin: -.6rem 0 1.1rem; max-width: 75ch; }
 
 .detail-grid {
   display: grid;

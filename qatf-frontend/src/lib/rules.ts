@@ -81,14 +81,20 @@ export function transcriptEditGuard(
  * within_duration grants either side of the requested bounds. */
 export const DURATION_SLACK = 2.0;
 
-/** Warn when a hand-edited clip would fall outside what the pipeline keeps.
- * Absolute slack, not proportional — that is a deliberate backend decision. */
-export function durationWarning(clip: ClipModel, maxLen: number): string | null {
+export type LengthIssue = "order" | "short" | "long";
+
+/** What is wrong with a clip's length, if anything.
+ *
+ * `short` and `long` mirror `cuts.classify_duration`: an absolute slack either
+ * side, not a proportional one. `order` is the case the server never labels
+ * because it refuses it outright: an end at or before the start. The two
+ * labels are warnings only. Such a clip is still saved and still made. */
+export function lengthIssue(
+  clip: Pick<ClipModel, "start" | "end">, minLen: number, maxLen: number,
+): LengthIssue | null {
   const duration = clip.end - clip.start;
-  if (duration <= 0) return "end must be after start";
-  if (duration > maxLen + DURATION_SLACK) {
-    return `${duration.toFixed(1)}s exceeds max_len ${maxLen}s + ${DURATION_SLACK}s slack — ` +
-      "the render keeps it, but Shorts may reject it";
-  }
+  if (!(duration > 0)) return "order";   // also catches a NaN
+  if (duration < minLen - DURATION_SLACK) return "short";
+  if (duration > maxLen + DURATION_SLACK) return "long";
   return null;
 }

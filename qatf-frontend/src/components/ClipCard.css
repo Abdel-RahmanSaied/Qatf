@@ -1,0 +1,215 @@
+/* ClipCard — styles for components/ClipCard.tsx and TimeField.tsx only.
+   Tokens and shared building blocks come from styles/base.css. The file name
+   and Download row is ClipDownload.css's. */
+
+.clip-card {
+  min-width: 0;
+  padding: 1.1rem 1.25rem 1.25rem;
+  background: var(--ink-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge);
+}
+
+/* ------------------------------------------------- number, title, actions --- */
+
+.clip-card-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .5rem .9rem;
+}
+
+/* On the title's own text line, not its label's. */
+.clip-card-idx {
+  padding-bottom: .6rem;
+  font-size: .95rem;
+  color: var(--saffron);
+}
+
+.clip-card-title input {
+  min-height: 42px;
+  font-size: 1.02rem;
+  font-weight: 500;
+}
+
+.clip-card-actions {
+  display: flex;
+  gap: .3rem;
+  padding-bottom: .1rem;
+}
+.clip-card-actions .btn {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+}
+
+/* -------------------------------------------------------- video and fields --- */
+
+.clip-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem 1.4rem;
+  margin-top: 1rem;
+}
+.clip-card.has-media .clip-card-body { grid-template-columns: 10.5rem minmax(0, 1fr); }
+
+.clip-card-media {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  min-width: 0;
+}
+
+/* The placeholder is the video's own size, so a card does not move when its
+   video arrives. */
+.clip-card-video,
+.clip-tile {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius);
+}
+.clip-card-video {
+  display: block;
+  background: #000;
+  border: 1px solid var(--line);
+}
+
+.clip-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  padding: .75rem;
+  border: 1px dashed var(--line-strong);
+  background: var(--ink-sunken);
+  color: var(--muted);
+  font-size: .8rem;
+  line-height: 1.35;
+  text-align: center;
+}
+.clip-tile.is-making { border-style: solid; border-color: var(--sky); color: var(--parchment); }
+.clip-tile.is-making .icon { color: var(--sky); }
+
+.clip-card-file { display: grid; gap: .3rem; min-width: 0; }
+
+.clip-card-fields {
+  display: flex;
+  flex-direction: column;
+  gap: .95rem;
+  min-width: 0;
+}
+
+/* ------------------------------------------------ what the model said of it --- */
+
+.clip-notes { display: grid; gap: .55rem; margin: 0; }
+.clip-notes dt { margin-bottom: .1rem; font-size: .76rem; color: var(--muted); }
+/* The words keep their own reading direction, and the line starts under its
+   label all the same: an Arabic quote on an English page is not sent to the
+   far edge, away from the label that says what it is. */
+.clip-notes dd {
+  margin: 0;
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+.clip-hook { font-size: .96rem; color: var(--parchment); }
+.clip-why { font-size: .86rem; color: var(--muted); }
+
+/* ------------------------------------------------------------------ times --- */
+
+.clip-times {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .75rem 1rem;
+}
+.clip-times .field { margin: 0; }
+
+.clip-time { flex: 0 1 8rem; min-width: 6.5rem; }
+
+.clip-length { display: flex; flex-direction: column; }
+.clip-length-value {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  font-size: .95rem;
+}
+
+/* Lined up with the fields' text, past their labels. */
+.clip-rating {
+  align-self: flex-end;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-inline-start: auto;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+/* A warning is not an action: the mark carries the colour, the words stay
+   readable. Only an end before its start is an error, since that one is
+   refused when the list is saved. */
+.clip-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: .45rem;
+  margin: 0;
+  max-width: 72ch;
+  font-size: .85rem;
+}
+.clip-issue .icon { flex: none; margin-top: .15rem; color: var(--saffron); }
+.clip-issue.is-order { color: #EFA592; }
+.clip-issue.is-order .icon { color: var(--clay); }
+
+/* -------------------------------------------------------------- big lines --- */
+
+.clip-lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .75rem 1rem;
+  padding-top: .95rem;
+  border-top: 1px dashed var(--line);
+}
+.clip-lines .field { margin: 0; }
+.clip-lines-state {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: .78rem;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ small --- */
+
+@media (max-width: 640px) {
+  .clip-card { padding: .9rem; }
+
+  .clip-card-head {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "idx actions"
+      "title title";
+    align-items: center;
+  }
+  .clip-card-idx { grid-area: idx; padding-bottom: 0; }
+  .clip-card-actions { grid-area: actions; justify-self: end; padding-bottom: 0; }
+  .clip-card-title { grid-area: title; }
+
+  /* The video beside its file name, not above everything at full width: a
+     9:16 frame as wide as a phone is taller than the screen. */
+  .clip-card.has-media .clip-card-body { grid-template-columns: minmax(0, 1fr); }
+  .clip-card-media { flex-direction: row; align-items: flex-end; gap: .8rem; }
+  .clip-card-video,
+  .clip-tile { flex: none; width: 9rem; }
+  .clip-card-file { flex: 1 1 0; }
+
+  .clip-time { flex: 1 1 6.5rem; }
+  .clip-rating { margin-inline-start: 0; }
+}
+
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) {
+  .clip-card-actions .btn { width: 44px; min-height: 44px; }
+}

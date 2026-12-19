@@ -37,15 +37,35 @@ export function describeFetch(
   return { percent: pct, text: `${done} / ${formatBytes(p.total_bytes)}`, part };
 }
 
-/** M:SS.cc for plan boundaries. Round to centiseconds BEFORE decomposing —
- * the backend's ts_ass had the 59.999 -> 0:00:60.00 bug; don't repeat it. */
+/** A time as M:SS.d, the one way the app writes one.
+ *
+ * Tenths, not hundredths: every cut is moved onto a word when the list is
+ * saved, so a finer number on screen would only look more exact than it is.
+ * Round BEFORE decomposing — the backend's ts_ass had the 59.999 -> 0:00:60.00
+ * bug; don't repeat it. */
 export function formatSeconds(s: number): string {
-  const totalCs = Math.round(s * 100);
-  const minutes = Math.floor(totalCs / 6000);
-  const rest = totalCs - minutes * 6000;
-  const seconds = Math.floor(rest / 100);
-  const cs = rest % 100;
-  return `${minutes}:${String(seconds).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+  const tenths = Number.isFinite(s) && s > 0 ? Math.round(s * 10) : 0;
+  const minutes = Math.floor(tenths / 600);
+  const rest = tenths - minutes * 600;
+  return `${minutes}:${String(Math.floor(rest / 10)).padStart(2, "0")}.${rest % 10}`;
+}
+
+/** Read a time a person typed: `1:23`, `1:23.4`, `83.5`, `1:02:03`.
+ * Null when it is not a time.
+ *
+ * Arabic-Indic digits and a comma for the decimal point are read too, since an
+ * Arabic keyboard types them. After a colon a part must be under 60, so a slip
+ * like `1:75` is refused here and not saved as a time nobody meant. */
+export function parseSeconds(text: string): number | null {
+  const plain = text.trim()
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/[\u066B,]/g, ".");
+  if (!/^(\d+:){0,2}(\d+\.?\d*|\.\d+)$/.test(plain)) return null;
+  const parts = plain.split(":").map(Number);
+  if (parts.slice(1).some((part) => part >= 60)) return null;
+  const total = parts.reduce((sum, part) => sum * 60 + part, 0);
+  return Number.isFinite(total) ? total : null;
 }
 
 /** The seven pipeline stages a job walks, in order. `fetching` only occurs on

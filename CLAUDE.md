@@ -1156,10 +1156,26 @@ same reason — three components had each hand-rolled "is this job running?"
 differently, and one of them locked the plan editor on failed jobs the API
 would have let you fix.
 
+**The video page is one card per clip** (`ClipCard`, drawn by `PlanEditor`): its
+video once it is made, its title, times, big lines and download. Three rules, all in
+`lib/clips.ts` and `lib/format.ts` so the suite can reach them:
+
+- **A card shows a video only when the file is known to be that clip's**, which is
+  in `rendering` and `done` alone. `PUT /plan` and `PUT /transcript` send a done job
+  back to `planned` with its files kept, `queued` still holds the files a render is
+  about to delete, and a job stopped before its render began holds them too. Nothing
+  on the record tells that from a render stopped half way, so in those states the
+  files are shown apart, as "made earlier", with no title or length from the list.
+- **Times are typed as `M:SS.d`** and read by `parseSeconds`. A field nobody typed in
+  keeps its exact number, so one decimal on screen cannot round a cut that was not
+  edited. They are still guesses: `PUT /plan` is sent with `snap: true` as before.
+- ***Save list* is off until something changed.** Saving sends a done job back to
+  `planned`, and its videos off their cards with it.
+
 **Finished, in the UI.** New job offers *Captions only* or *Finished*, with the
 channel handle and a music switch. While `motion_ready` is false, Finished cannot be
-newly picked, and a job that already had it picked may still start. The plan editor
-shows the big lines and the title's highlight as text fields, never a time. The
+newly picked, and a job that already had it picked may still start. Each clip's card
+shows its big lines and the title's highlight as text fields, never a time. The
 transcript editor marks automatic spelling fixes, and putting the original word back
 undoes one. The job page shows `finish_note` and the spelling counts. *Make clips
 again* opens `RenderPanel`: the same `OptionsForm` with only the render options.
@@ -1390,9 +1406,10 @@ Be honest about this in any session. It is the difference between a demo and a t
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
   and request order. No Chrome: it proves the plan of a clip, not the picture.
-- `qatf-frontend`'s `npm test` (101 checks, vitest): the client-side rule
-  mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic,
-  and the API client. Type-checked separately by `npm run build` (`tsc --noEmit`
+- `qatf-frontend`'s `npm test` (124 checks, vitest): the client-side rule
+  mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic and
+  time reading, which made file belongs to which clip (`src/lib/clips.ts`), and the
+  API client. Type-checked separately by `npm run build` (`tsc --noEmit`
   then `vite build`), which is what catches a wire-contract mirror — like
   `Health.caption_pill_ready` — falling out of step with `qatf/api/schemas.py`.
 

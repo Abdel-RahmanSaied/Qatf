@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_OPTIONS } from "../api/types";
 import {
-  channelHandleError, durationWarning, DURATION_SLACK, optionsForWire,
+  channelHandleError, DURATION_SLACK, lengthIssue, optionsForWire,
   transcriptEditGuard, validateOptions,
 } from "./rules";
-import type { WordModel, ClipModel } from "../api/types";
+import type { WordModel } from "../api/types";
 
 describe("validateOptions", () => {
   it("accepts the defaults", () => {
@@ -73,22 +73,24 @@ describe("transcriptEditGuard", () => {
   });
 });
 
-describe("durationWarning", () => {
-  const clip = (start: number, end: number): ClipModel =>
-    ({ start, end, title: "t", hook: "", why: "", score: 0,
-       emphasis: null, title_accent: null });
+describe("lengthIssue", () => {
+  const clip = (start: number, end: number) => ({ start, end });
 
-  it("accepts a clip inside max_len + slack", () => {
-    expect(durationWarning(clip(0, 52), 52)).toBeNull();
-    expect(durationWarning(clip(0, 52 + DURATION_SLACK), 52)).toBeNull();
+  it("accepts a clip inside the range, and the slack either side of it", () => {
+    expect(lengthIssue(clip(0, 40), 30, 52)).toBeNull();
+    expect(lengthIssue(clip(0, 52 + DURATION_SLACK), 30, 52)).toBeNull();
+    expect(lengthIssue(clip(0, 30 - DURATION_SLACK), 30, 52)).toBeNull();
   });
 
-  it("warns beyond max_len + slack — the same absolute rule within_duration applies", () => {
-    expect(durationWarning(clip(0, 55), 52)).toMatch(/max_len/);
+  it("labels beyond the slack, by the same absolute rule classify_duration applies", () => {
+    expect(lengthIssue(clip(0, 55), 30, 52)).toBe("long");
+    expect(lengthIssue(clip(0, 24), 30, 52)).toBe("short");
   });
 
-  it("flags a non-positive duration as an error", () => {
-    expect(durationWarning(clip(30, 30), 52)).toMatch(/end/);
+  it("puts an end at or before the start ahead of everything else", () => {
+    expect(lengthIssue(clip(30, 30), 30, 52)).toBe("order");
+    expect(lengthIssue(clip(30, 12), 30, 52)).toBe("order");
+    expect(lengthIssue(clip(0, Number.NaN), 30, 52)).toBe("order");
   });
 });
 

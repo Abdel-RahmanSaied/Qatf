@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   describeBatch, describeFetch, describeRender, formatBytes, formatSeconds,
-  STAGES, stageIndex,
+  parseSeconds, STAGES, stageIndex,
 } from "./format";
 
 describe("formatBytes", () => {
@@ -13,9 +13,48 @@ describe("formatBytes", () => {
 });
 
 describe("formatSeconds", () => {
-  it("renders M:SS.cc", () => {
-    expect(formatSeconds(184.32)).toBe("3:04.32");
-    expect(formatSeconds(59.999)).toBe("1:00.00"); // carry, same trap as ts_ass
+  it("renders M:SS.d", () => {
+    expect(formatSeconds(184.32)).toBe("3:04.3");
+    expect(formatSeconds(12.12999)).toBe("0:12.1");
+    expect(formatSeconds(0)).toBe("0:00.0");
+  });
+  it("carries before it splits", () => {
+    expect(formatSeconds(59.96)).toBe("1:00.0"); // same trap as ts_ass
+    expect(formatSeconds(3599.99)).toBe("60:00.0");
+  });
+  it("never writes a negative or a NaN", () => {
+    expect(formatSeconds(-3)).toBe("0:00.0");
+    expect(formatSeconds(Number.NaN)).toBe("0:00.0");
+  });
+});
+
+describe("parseSeconds", () => {
+  it("reads minutes and seconds", () => {
+    expect(parseSeconds("1:23")).toBe(83);
+    expect(parseSeconds("1:23.4")).toBeCloseTo(83.4);
+    expect(parseSeconds(" 0:05 ")).toBe(5);
+    expect(parseSeconds("1:02:03")).toBe(3723);
+  });
+  it("reads seconds alone", () => {
+    expect(parseSeconds("83.5")).toBe(83.5);
+    expect(parseSeconds("12")).toBe(12);
+    expect(parseSeconds("12.")).toBe(12); // half typed
+    expect(parseSeconds(".5")).toBe(0.5);
+  });
+  it("reads what it wrote", () => {
+    for (const seconds of [0, 12.1, 59.9, 83.4, 3723.5]) {
+      expect(parseSeconds(formatSeconds(seconds))).toBeCloseTo(seconds);
+    }
+  });
+  it("reads what an Arabic keyboard types", () => {
+    expect(parseSeconds("\u0661:\u0662\u0663")).toBe(83);
+    expect(parseSeconds("\u06F1\u06F2\u066B\u0665")).toBe(12.5);
+    expect(parseSeconds("12,5")).toBe(12.5);
+  });
+  it("refuses what is not a time", () => {
+    for (const text of ["", " ", "abc", "1:75", "1:60", "-5", "1:2:3:4", "1::2", ":", "1e3", "Infinity"]) {
+      expect(parseSeconds(text)).toBeNull();
+    }
   });
 });
 
