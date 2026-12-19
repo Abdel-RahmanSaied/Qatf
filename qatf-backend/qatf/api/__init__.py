@@ -119,7 +119,7 @@ has already run.
 
 ## Three things this job model does not do
 
-* **Jobs do not survive a restart.** State is a JSON file per job, but the
+* **Jobs do not survive a restart.** State is a row in `qatf.db`, but the
   worker is an in-process thread pool. On startup anything left running is
   marked `failed: interrupted by a server restart`.
 * **Cancellation is cooperative.** The flag is checked between stages and

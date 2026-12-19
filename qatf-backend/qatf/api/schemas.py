@@ -95,7 +95,7 @@ class JobOptions(BaseModel):
 
     clips: int = Field(5, ge=1, le=50, description="how many clips to ask stage 3 for")
     min_len: int = Field(30, ge=1, le=600,
-                         description="seconds; clips shorter than this are dropped")
+                         description="seconds; a shorter clip is kept and flagged")
     max_len: int = Field(
         75, ge=1, le=600,
         description="seconds. Set 52, not 60, if you are targeting YouTube "
