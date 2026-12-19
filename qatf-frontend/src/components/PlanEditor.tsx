@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, putPlan } from "../api/client";
+import { putPlan } from "../api/client";
 import { RUNNING_STATES } from "../api/types";
 import type { ClipModel, JobResponse } from "../api/types";
 import { ClipCard } from "./ClipCard";
@@ -16,6 +16,7 @@ import type { DraftClip } from "../lib/emphasis";
 import { planChanged } from "../lib/remake";
 import { lengthIssue } from "../lib/rules";
 import { formatSeconds } from "../lib/format";
+import { problemText } from "../lib/display";
 
 interface Props {
   jobId: string;
@@ -144,7 +145,7 @@ export function PlanEditor({ jobId, job, onSaved, onUnsaved }: Props) {
       push(p.toastSaved, "ok");
       await onSaved();
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     } finally {
       setSaving(false);
     }

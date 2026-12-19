@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, clearSetting, getSettings, updateSettings } from "../../api/client";
+import { clearSetting, getSettings, updateSettings } from "../../api/client";
 import type { SettingItem } from "../../api/types";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { useI18n } from "../../i18n/I18nProvider";
+import { problemText } from "../../lib/display";
 import "./SettingsPage.css";
 
 const ACRONYMS: Record<string, string> = { llm: "LLM", url: "URL", api: "API" };
@@ -45,7 +46,7 @@ export default function SettingsPage() {
       setDraft({});
       setError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : ts.unreachable);
+      setError(problemText(e, t, ts.unreachable));
     }
   }, [ts.unreachable]);
 
@@ -79,7 +80,7 @@ export default function SettingsPage() {
       setDraft({});
       setError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : ts.saveFailed);
+      setError(problemText(e, t, ts.saveFailed));
     } finally {
       busy.current = false;
       setSaving(false);
@@ -96,7 +97,7 @@ export default function SettingsPage() {
       });
       setError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : ts.resetFailed);
+      setError(problemText(e, t, ts.resetFailed));
     }
   }
 

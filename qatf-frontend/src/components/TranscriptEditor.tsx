@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, getTranscript, putTranscript, suggestCorrections } from "../api/client";
+import { getTranscript, putTranscript, suggestCorrections } from "../api/client";
 import { RUNNING_STATES } from "../api/types";
 import type {
   JobResponse, SuggestionModel, TranscriptResponse, WordModel,
@@ -10,6 +10,7 @@ import "./TranscriptEditor.css";
 import { useToast } from "./Toasts";
 import { transcriptEditGuard } from "../lib/rules";
 import { keepPending, spellingFixes, wordNote } from "../lib/spelling";
+import { problemText } from "../lib/display";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 
@@ -65,7 +66,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
         push(r.terms_used === 0 ? tx.noTerms : tx.noSuggestions(r.dropped));
       }
     } catch (e) {
-      push(e instanceof ApiError ? e.message : tx.aiDown);
+      push(problemText(e, t, tx.aiDown));
     } finally {
       setThinking(false);
     }
@@ -103,7 +104,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
         if (transcriptEditGuard(before.words, fresh.words)) setEditing(null);
       }
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     } finally {
       setLoading(false);
     }
@@ -163,7 +164,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
       setEdits({});
       push(tx.saved(response.edits_applied, response.edits_stale), "ok");
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     } finally {
       setSaving(false);
     }

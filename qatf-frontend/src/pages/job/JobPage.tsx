@@ -18,7 +18,9 @@ import { StateBadge } from "../../components/StateBadge";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { earlierFiles } from "../../lib/clips";
-import { finishNoteKind, videoName } from "../../lib/display";
+import {
+  deviceKind, failureKind, finishNoteKind, problemText, safeLink, statusKind, videoName,
+} from "../../lib/display";
 import "./JobPage.css";
 
 function Crumb() {
@@ -73,7 +75,7 @@ export default function JobPage() {
     try {
       setJob(await renderJob(id)); // 202 -> queued; polling resumes automatically
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     }
   }
 
@@ -82,7 +84,7 @@ export default function JobPage() {
     try {
       setJob(await cancelJob(id));
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     }
   }
 
@@ -117,6 +119,10 @@ export default function JobPage() {
   const noteKind = finishNoteKind(job);
   const language = languageName(job.language);
   const earlier = earlierFiles(job.state, job.outputs);
+  const status = statusKind(job);
+  const failure = t.failure[failureKind(job.error)];
+  const device = deviceKind(job.device);
+  const link = safeLink(job.url);
 
   return (
     <div className="page">
@@ -124,7 +130,6 @@ export default function JobPage() {
         eyebrow={<Crumb />}
         title={<span dir="auto">{name}</span>}
         aside={<StateBadge state={job.state} />}
-        lede={name !== job.id ? <span className="mono job-page-id">{job.id}</span> : undefined}
         actions={
           <>
             {running && (
@@ -155,19 +160,36 @@ export default function JobPage() {
       <section className="status-panel" aria-label={t.stage.aria}>
         <StageTimeline state={job.state} source={job.source} />
 
-        {job.state === "failed" && (
+        {/* What happened in plain words, then what to do. A failed job with a
+            list can be made again; one that failed earlier has to be added
+            again, because nothing on the server restarts it. */}
+        {status === "failed" ? (
           <div className="banner banner-error" role="alert">
             <Icon name="alert" />
-            <span dir="auto">{job.error ?? tj.failed}</span>
+            <div>
+              <strong>{failure.what}</strong> {failure.fix}
+              <div className="failure-next">
+                {job.clips.length > 0
+                  ? tj.retryMake(job.outputs.length > 0 ? tj.remake : tj.make)
+                  : tj.retryAdd}
+              </div>
+            </div>
           </div>
-        )}
-        {/* The server's own progress line stays visible (it carries the live
-            percentage), under a plain-language name for the current step. */}
-        {job.state !== "failed" && (
+        ) : (
           <p className="status-message">
             <strong>{t.state[job.state]}</strong>
-            {job.message && <span className="status-detail" dir="auto">{job.message}</span>}
+            <span className="status-detail">{t.status[status]}</span>
           </p>
+        )}
+        {/* The server's own words, one click away: they name the model, the
+            file and the step, which is what someone fixing a problem needs
+            and nobody else does. */}
+        {(job.error || job.message) && (
+          <details className="tech">
+            <summary>{t.common.technical}</summary>
+            {job.error && <p className="mono" dir="auto">{job.error}</p>}
+            {job.message && <p className="mono" dir="auto">{job.message}</p>}
+          </details>
         )}
 
         {/* Directly under the message it quantifies. Only while state=fetching:
@@ -306,13 +328,27 @@ export default function JobPage() {
             <dt>{tj.dSource}</dt>
             <dd>
               {t.source[job.source]}
-              {job.source === "youtube" && job.url
-                ? <> · <span className="mono" dir="ltr">{job.url}</span></>
-                : null}
+              {job.source === "youtube" && job.url && (
+                <>
+                  {" · "}
+                  {/* A link only when the address is https: an href is where
+                      any other kind would run. */}
+                  {link
+                    ? <a className="mono" dir="ltr" href={link} target="_blank" rel="noreferrer noopener">{job.url}</a>
+                    : <span className="mono" dir="ltr">{job.url}</span>}
+                </>
+              )}
             </dd>
 
-            <dt>{tj.dDevice}</dt>
-            <dd>{job.device ?? t.common.notYet}</dd>
+            {/* Shown once it is known, and as "not yet" while the job is still
+                on its way there. A finished job with none never ran that step
+                (its text came from YouTube's captions), so it has no row. */}
+            {(job.device || running) && (
+              <>
+                <dt>{tj.dDevice}</dt>
+                <dd>{device ? t.device[device] : job.device ?? t.common.notYet}</dd>
+              </>
+            )}
 
             {/* Only when a fallback actually happened: "" means no captions were
                 burned in at all (not the same as "pop was used", so never shown
@@ -355,6 +391,9 @@ export default function JobPage() {
 
             <dt>{tj.dUpdated}</dt>
             <dd>{ago(job.updated_at)}</dd>
+
+            <dt>{tj.dId}</dt>
+            <dd><span className="mono" dir="ltr">{job.id}</span></dd>
           </dl>
         </div>
       </div>

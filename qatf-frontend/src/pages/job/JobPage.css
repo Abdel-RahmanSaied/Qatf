@@ -111,4 +111,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .spelling { margin: 0 0 1rem; font-size: .86rem; }
 .spelling p { margin: 0 0 .3rem; }
 
-.job-page-id { font-size: .8rem; color: var(--dim); }
+.failure-next { margin-top: .35rem; }
+
+/* The server's own words, folded away under the plain sentence. */
+.tech { margin: .6rem 0 0; font-size: .8rem; color: var(--muted); }
+.tech summary { width: fit-content; cursor: pointer; }
+.tech p { margin: .4rem 0 0; font-size: .76rem; overflow-wrap: anywhere; }

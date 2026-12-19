@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { ApiError, downloadClip } from "../api/client";
+import { downloadClip } from "../api/client";
 import type { ClipOutput } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
 import { describeBatch, formatBytes } from "../lib/format";
 import { saveBlob } from "./ClipDownload";
 import { Icon } from "./Icon";
+import { problemText } from "../lib/display";
 import "./DownloadAll.css";
 
 interface Props {
@@ -69,7 +70,7 @@ export function DownloadAll({ outputs }: Props) {
           stopped = true;
           break;
         }
-        failed.push(`${batch[i].name} (${exc instanceof ApiError ? exc.message : String(exc)})`);
+        failed.push(`${batch[i].name} (${problemText(exc, t)})`);
       }
     }
     abort.current = null;

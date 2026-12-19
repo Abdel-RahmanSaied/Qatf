@@ -2,7 +2,10 @@ import { useCallback, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  ApiError, createJobFromPath, createJobFromUrl, health, uploadJob,
+  createJobFromPath,
+  createJobFromUrl,
+  health,
+  uploadJob,
 } from "../../api/client";
 import { usePolling } from "../../api/poll";
 import { DEFAULT_OPTIONS } from "../../api/types";
@@ -16,6 +19,7 @@ import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { formatBytes } from "../../lib/format";
 import { optionsForWire, validateOptions } from "../../lib/rules";
+import { problemText } from "../../lib/display";
 import "./NewJobPage.css";
 
 type Source = "upload" | "url" | "path";
@@ -87,7 +91,7 @@ export default function NewJobPage() {
       push(tn.toastStarted, "ok");
       navigate(`/jobs/${job.id}`);
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     } finally {
       setBusy(false);
       setProgress(null);

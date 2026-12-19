@@ -3,6 +3,7 @@ import { health } from "../api/client";
 import { usePolling } from "../api/poll";
 import type { Health } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
+import { deviceKind, providerName } from "../lib/display";
 
 /** A standing answer to "is the server there, and what will it run on?" in the
  * shell, so it is visible from every page rather than only on the two that
@@ -34,14 +35,16 @@ export function ServerStatus() {
     tone === "is-warn" ? t.server.problems :
     t.server.ready;
 
+  const device = deviceKind(info?.transcribe_device);
+
   return (
     <div className={`server-status ${tone}`} role="status" aria-live="polite">
       <span className="server-status-dot" aria-hidden="true" />
       <span className="server-status-text">
         <span className="server-status-label">{label}</span>
         {info && !unreachable && (
-          <span className="server-status-meta mono">
-            {info.transcribe_device} · {info.llm_provider}
+          <span className="server-status-meta">
+            {device ? t.device[device] : info.transcribe_device} · {providerName(info.llm_provider)}
           </span>
         )}
       </span>

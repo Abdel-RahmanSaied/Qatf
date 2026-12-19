@@ -1172,6 +1172,16 @@ video once it is made, its title, times, big lines and download. Three rules, al
 - ***Save list* is off until something changed.** Saving sends a done job back to
   `planned`, and its videos off their cards with it.
 
+**The server's words are one click away, never the first thing read.** `job.message`
+and `job.error` are written for whoever runs the server (`[3/5] asking …`,
+`SourceNotFetchable: …`). The page shows a plain sentence for the state
+(`statusKind`) or the failure (`failureKind`, in `lib/display.ts`) and keeps the raw
+text under *Technical details*. `failureKind` reads the `ClassName: message` shape
+`worker._guard` writes; a class it does not know is `unknown`, never a guess. A new
+error class that people will meet wants a row there and a sentence in both
+dictionaries. A failed request is put into words by `problemText`: the server's
+reason as it came, and the page's own sentence only when no answer arrived at all.
+
 **Finished, in the UI.** New job offers *Captions only* or *Finished*, with the
 channel handle and a music switch. While `motion_ready` is false, Finished cannot be
 newly picked, and a job that already had it picked may still start. Each clip's card
@@ -1406,7 +1416,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
   and request order. No Chrome: it proves the plan of a clip, not the picture.
-- `qatf-frontend`'s `npm test` (124 checks, vitest): the client-side rule
+- `qatf-frontend`'s `npm test` (146 checks, vitest): the client-side rule
   mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic and
   time reading, which made file belongs to which clip (`src/lib/clips.ts`), and the
   API client. Type-checked separately by `npm run build` (`tsc --noEmit`

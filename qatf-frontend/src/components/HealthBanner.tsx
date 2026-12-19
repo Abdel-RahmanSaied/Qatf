@@ -3,6 +3,7 @@ import { health } from "../api/client";
 import { usePolling } from "../api/poll";
 import type { Health } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
+import { providerName } from "../lib/display";
 import { Icon } from "./Icon";
 
 /** Everything worth knowing BEFORE submitting an hour of audio. */
@@ -33,7 +34,7 @@ export function HealthBanner() {
 
   const warnings: string[] = [];
   if (!info.ffmpeg) warnings.push(t.server.ffmpeg);
-  if (!info.llm_ready) warnings.push(t.server.llm(info.llm_provider));
+  if (!info.llm_ready) warnings.push(t.server.llm(providerName(info.llm_provider)));
   if (info.transcribe_device === "cpu") warnings.push(t.server.cpu);
   if (!info.caption_pill_ready) warnings.push(t.server.pill);
   if (warnings.length === 0) return null;

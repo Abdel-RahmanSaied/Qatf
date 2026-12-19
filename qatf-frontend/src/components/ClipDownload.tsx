@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { ApiError, clipUrl, downloadClip } from "../api/client";
+import { clipUrl, downloadClip } from "../api/client";
 import type { ClipOutput } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
 import { formatBytes } from "../lib/format";
 import { Icon } from "./Icon";
+import { problemText } from "../lib/display";
 import "./ClipDownload.css";
 
 interface Props {
@@ -69,7 +70,7 @@ export function ClipDownload({ output }: Props) {
       });
       saveBlob(blob, output.name);
     } catch (exc) {
-      setError(exc instanceof ApiError ? exc.message : String(exc));
+      setError(problemText(exc, t));
     } finally {
       busy.current = false;
       setLoaded(null);

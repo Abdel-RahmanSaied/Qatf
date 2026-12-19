@@ -35,7 +35,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <span className="toast-icon" aria-hidden="true">
               <Icon name={toast.kind === "ok" ? "check" : "alert"} size={16} />
             </span>
-            <span className="toast-text">{toast.message}</span>
+            <span className="toast-text" dir="auto">{toast.message}</span>
             <button
               type="button"
               className="toast-close"

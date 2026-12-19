@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, getJob } from "../../api/client";
+import { getJob } from "../../api/client";
 import { usePolling } from "../../api/poll";
 import { TERMINAL_STATES } from "../../api/types";
 import type { JobResponse } from "../../api/types";
@@ -9,7 +9,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { StateBadge } from "../../components/StateBadge";
 import { TranscriptEditor } from "../../components/TranscriptEditor";
 import { useI18n } from "../../i18n/I18nProvider";
-import { videoName } from "../../lib/display";
+import { problemText, videoName } from "../../lib/display";
 import "./TranscriptPage.css";
 
 /** The transcript gets its own page: a 27,000-word transcript is not a panel on
@@ -34,7 +34,7 @@ export default function TranscriptPage() {
       setJob(await getJob(id));
       setProblem(null);
     } catch (exc) {
-      setProblem(exc instanceof ApiError ? exc.message : String(exc));
+      setProblem(problemText(exc, t));
     }
   }, [id]);
 

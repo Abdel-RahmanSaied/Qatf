@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, health, renderJob } from "../api/client";
+import { health, renderJob } from "../api/client";
 import { usePolling } from "../api/poll";
 import { DEFAULT_OPTIONS } from "../api/types";
 import type { JobOptions, JobResponse } from "../api/types";
@@ -10,6 +10,7 @@ import { Icon } from "./Icon";
 import { OptionsForm } from "./OptionsForm";
 import "./RenderPanel.css";
 import { useToast } from "./Toasts";
+import { problemText } from "../lib/display";
 
 interface Props {
   job: JobResponse;
@@ -52,7 +53,7 @@ export function RenderPanel({ job, unsaved, onStarted, onClose }: Props) {
     try {
       onStarted(await renderJob(job.id, renderChanges(saved, options)));
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
       setBusy(false);
     }
   }

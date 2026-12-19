@@ -92,6 +92,94 @@ export const en = {
     discard: "Discard",
     cancel: "Cancel",
     genericError: "Something went wrong.",
+    unreachable: "Can't reach the server. Check your connection and try again.",
+    technical: "Technical details",
+  },
+
+  device: {
+    gpu: "Graphics card",
+    cpu: "Processor",
+  },
+
+  /** One plain sentence for where a video stands. The server's own progress
+   * line stays one click away, under "Technical details". */
+  status: {
+    queued: "Waiting for the server to be free.",
+    fetching: "Downloading the video from YouTube.",
+    extracting: "Getting the sound ready.",
+    transcribing: "Listening to the video and writing down every word. This is usually the longest step.",
+    selecting: "Reading the text and picking the best moments.",
+    planned: "The moments are picked. Nothing is made until you say so.",
+    plannedEmpty: "No moments were picked. You can add clips yourself in the list below.",
+    plannedChanged: "The list or the text changed after these clips were made. Make the clips again to use the changes.",
+    rendering: "Making the clips, one after another.",
+    done: "The clips are ready to watch and download.",
+    cancelled: "You stopped this before it finished.",
+  },
+
+  /** Why a video failed: what happened, then what to do about it. The kinds
+   * are sorted by `failureKind` in lib/display.ts. */
+  failure: {
+    restart: {
+      what: "The server restarted while it was working on this video.",
+      fix: "Nothing is wrong with the video itself.",
+    },
+    download: {
+      what: "The video couldn't be downloaded.",
+      fix: "Check that the link opens in a browser and that the video is public.",
+    },
+    noSpeech: {
+      what: "No speech was found in this video.",
+      fix: "Check that it has sound, and that the right language was chosen.",
+    },
+    aiSetup: {
+      what: "The AI service isn't set up, or it refused the server's key.",
+      fix: "Check which AI service is chosen in Settings, and that the server has its key.",
+    },
+    aiRequest: {
+      what: "The AI service refused the request.",
+      fix: "Check the AI model chosen in Settings. The technical details say what the service answered.",
+    },
+    aiBusy: {
+      what: "The AI service couldn't be reached, or was too busy.",
+      fix: "Wait a few minutes before trying again.",
+    },
+    aiAnswer: {
+      what: "The AI service gave an answer that couldn't be used.",
+      fix: "Trying again often works. If it keeps happening, choose a different AI model in Settings.",
+    },
+    thinking: {
+      what: "This AI model only works when it is allowed to think first.",
+      fix: "Turn that on in Settings.",
+    },
+    tooLong: {
+      what: "This video has more speech than the AI model can read at once.",
+      fix: "Use a shorter video, or choose an AI model in Settings that can read more.",
+    },
+    words: {
+      what: "The special words and the short description are too long together.",
+      fix: "Shorten them.",
+    },
+    setup: {
+      what: "The server is missing a tool it needs for this.",
+      fix: "Whoever set up the server needs to install it. The technical details say which one.",
+    },
+    tool: {
+      what: "The video tool stopped with an error.",
+      fix: "The file may be damaged, or in a format the tool can't read. The technical details say more.",
+    },
+    disk: {
+      what: "The server ran out of disk space.",
+      fix: "Free some space on the server, for example by deleting videos you no longer need.",
+    },
+    memory: {
+      what: "The server ran out of memory.",
+      fix: "Close other programs on the server, or choose a lower accuracy.",
+    },
+    unknown: {
+      what: "Something went wrong.",
+      fix: "The technical details say what the server reported.",
+    },
   },
 
   jobs: {
@@ -119,6 +207,8 @@ export const en = {
     stopped: "Stopped.",
     deleted: "Deleted.",
     open: (name: string) => `Open ${name}`,
+    noMoments: "No moments were picked",
+    changed: "Changed since the clips were made",
   },
 
   newJob: {
@@ -312,7 +402,8 @@ export const en = {
     remakeReplaces: "The new clips replace the ones you have now. Download any you want to keep first.",
     remakeUnsaved: "Your clip list has changes you haven't saved. Save the list first, or the new clips won't include them.",
     remakeToList: "Go to the list",
-    failed: "Something went wrong.",
+    retryMake: (button: string) => `Your list of clips is saved. Press “${button}” to try again.`,
+    retryAdd: "To try again, add the video again.",
     reviewTitle: "Your moments are ready to check",
     reviewBody: (n: number) =>
       `We picked ${plural(n, "moment", "moments")}. Look them over below, change or remove any, then make the clips.`,
@@ -339,7 +430,8 @@ export const en = {
     detailsTitle: "Details",
     detailsSub: "Where this video came from and how it was processed.",
     dSource: "Source",
-    dDevice: "Processed on",
+    dDevice: "Speech turned into text on",
+    dId: "Reference",
     dCaptions: "Captions",
     dCaptionsFallback: "You asked for word highlighting, but the server used one-line captions because it couldn't do highlighting.",
     dLook: "Look",

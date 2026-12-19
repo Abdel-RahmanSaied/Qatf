@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, cancelJob, deleteJob, listJobs } from "../../api/client";
+import { cancelJob, deleteJob, listJobs } from "../../api/client";
 import { usePolling } from "../../api/poll";
 import { JOB_STATES, RUNNING_STATES, TERMINAL_STATES } from "../../api/types";
 import type { JobResponse, JobState } from "../../api/types";
@@ -12,7 +12,7 @@ import { StateBadge } from "../../components/StateBadge";
 import { Thumb } from "../../components/Thumb";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
-import { videoName } from "../../lib/display";
+import { failureKind, problemText, statusKind, videoName } from "../../lib/display";
 import "./JobsPage.css";
 
 /** The API refuses both of these, so the UI must not offer them:
@@ -83,7 +83,7 @@ export default function JobsPage() {
       push(tj.stopped, "ok");
       await refresh();
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     }
   }
 
@@ -94,7 +94,7 @@ export default function JobsPage() {
       push(tj.deleted, "ok");
       await refresh();
     } catch (exc) {
-      push(exc instanceof ApiError ? exc.message : String(exc));
+      push(problemText(exc, t));
     }
   }
 
@@ -195,6 +195,13 @@ export default function JobsPage() {
         <ul className="job-list">
           {visible.map((job) => {
             const name = videoName(job);
+            // Only what the badge and the counts do not already say.
+            const kind = statusKind(job);
+            const note =
+              kind === "failed" ? t.failure[failureKind(job.error)].what
+              : kind === "plannedEmpty" ? tj.noMoments
+              : kind === "plannedChanged" ? tj.changed
+              : null;
             return (
               <li className="job-row" key={job.id}>
                 <Thumb outputs={job.outputs} state={job.state} />
@@ -222,13 +229,9 @@ export default function JobsPage() {
                     {name !== job.id && <span className="mono job-id">{job.id}</span>}
                   </div>
 
-                  {(job.error ?? job.message) && (
-                    <div
-                      className={job.error ? "job-msg is-error" : "job-msg"}
-                      dir="auto"
-                      title={job.error ?? job.message}
-                    >
-                      {job.error ?? job.message}
+                  {note && (
+                    <div className={job.state === "failed" ? "job-msg is-error" : "job-msg"}>
+                      {note}
                     </div>
                   )}
 
