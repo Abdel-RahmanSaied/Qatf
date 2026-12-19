@@ -1,21 +1,34 @@
-"""The five stages. Only two are AI, and each stage is one module.
+"""The numbered stages, one module each, plus a download before them (0).
 
-    audio.py     1. demux audio             ffmpeg
+    fetch.py     0. url -> local file       yt-dlp
+    audio.py     1. demux, find pauses      ffmpeg
     asr.py       2. transcribe + word times faster-whisper
+    subs.py      2'. caption track -> words instead of asr.py
     fixups.py    2b. substitutions by value text only, never timestamps
     edits.py     2c. corrections by position text only, never timestamps
+    health.py    2d. loop repair + flags    text only, never timestamps
+    enhance.py   2f. word corrections       the configured provider, text only
+    emphasis.py  2g. pick the big lines     the configured provider, text only
     select.py    3. pick highlight clips    the configured provider
     cuts.py      4. snap to word bounds     local, deterministic
     detect.py    4b. find faces             OpenCV, cached against the video
     framing.py   4c. solve the crop path    local, deterministic
     captions.py  5a. ASS generation         local
+    textlayout.py 5a'. measure and lay out  local
     encode.py    5b. reframe + burn         ffmpeg
+    finish.py    5d, 5f. Finished clips     ffmpeg, before and after motion.py
+    motion.py    5e. Finished clips         HTTP client of the Remotion service
+
+A job makes one language-model call, stage 3. A Finished job adds at most two:
+the spelling pass of 2f, and 2g. The rest of 2f runs only when a person asks.
+Finished jobs (`finish: "template"`) take 5d-5f in place of 5a-5b, and each clip
+that cannot be finished falls back to 5a-5b.
 
 CORE INVARIANT — the model never emits precise timing. It sees the transcript in
 ~12s blocks and returns MM:SS; `cuts.snap` moves those onto real Whisper word
 times. Semantic boundaries from the model, acoustic boundaries from Whisper,
-never mixed. Stages 1, 4 and 5 must stay model-free — the file layout is there
-to make violating that obvious in a diff.
+never mixed. 2f and 2g return words, never a time. Stages 1, 4 and 5 must stay
+model-free — the file layout is there to make violating that obvious in a diff.
 
 Front ends (`qatf.cli`, `qatf.api`) import from here and must contain no
 pipeline logic of their own.

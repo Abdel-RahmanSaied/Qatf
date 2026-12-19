@@ -45,7 +45,8 @@ docker compose up      # web UI on :3000, API on :8000
 ## What it does
 
 Five stages. Two of them run a model — Whisper hears the words, an LLM picks
-the moments — and everything about where a cut lands is deterministic.
+the moments — and everything about where a cut lands is deterministic. Clips come out
+with captions, or [finished and ready to post](#finished-clips).
 
 ```text
 0. fetch       a URL → a local file            yt-dlp, on an exact-host allowlist
@@ -119,6 +120,34 @@ including the negative results.
 [quality.md](docs/quality.md) is the whole playbook, and it lists the things that
 were tried and *rejected* so nobody repeats them.
 
+### Finished clips
+
+**Captions only**, the default, gives you the moment with captions on it, and you do
+the rest in an editor. **Finished** does that edit too:
+
+- an opening card with the clip's title, which is also its thumbnail
+- captions with a highlight that slides from word to word, on Arabic as well as Latin
+- zooms at the speaker's pauses
+- up to two **big lines**: short phrases that fill the screen as they are spoken
+- music made for that clip, quieter whenever someone speaks, and the voice at an even
+  loudness
+- an end card with your channel's handle
+
+An AI picks the big lines and fixes spelling in the captions. You can edit the first
+and undo the second, and neither can move a cut.
+
+Pick **Finished** on the Add video page, `finish: "template"` in the API, or
+`--finish template` on the CLI. Two things to know first:
+
+- **It takes several times longer**, because a browser draws every frame, and it needs a
+  second service, which `docker compose up` starts. Without that service you get
+  captions-only clips and a note saying why.
+  [Timings and memory](docs/quality.md#finished-clips) ·
+  [running the service](docs/operations.md#the-motion-service)
+- **It uses [Remotion](https://www.remotion.dev), which is not open source.** It is free
+  for individuals, non-profits and companies of up to 3 employees. A larger company needs
+  a paid licence. [The terms](docs/licensing.md#remotion)
+
 ## Everything it can do
 
 The web UI, the CLI and the API share these options; the few that need a
@@ -170,6 +199,12 @@ and the measurement behind the default.
   one line at a time; or no captions at all.
   [What makes it different](#what-makes-it-different)
 - Font (**the style's own: Tajawal**) and words per line.
+
+**The finished look**
+
+- **`captions` only**, or `template` for [Finished clips](#finished-clips), with your
+  channel's handle and music (**on**).
+  [api.md](docs/api.md#finished-clips) · [cli.md](docs/cli.md#finished-clips)
 
 **The video**
 
@@ -247,7 +282,11 @@ do too. In English and Arabic, with the whole layout mirrored for right-to-left.
   plan's clip lengths. It reports video left to make, never a guessed countdown.
 - **Settings.** Change the AI provider, model and whether it thinks before
   answering, without a restart; a change applies to the next video.
-- **Caption style** is picked per video, on the Add video page.
+- **The look** — captions only or Finished — and the caption style are picked per video,
+  on the Add video page.
+- **Finished clips stay editable.** The big lines and the title's highlight are text
+  fields beside each clip, and words whose spelling was fixed automatically are marked
+  in the transcript, where you can undo them.
 
 Two things it refuses to let you do, on purpose:
 
@@ -291,6 +330,9 @@ qatf talk.mov -o reels/ --language ar --clips 8 --min-len 28 --max-len 52 \
 
 # let the crop follow the subject instead of holding a static centre slice
 qatf talk.mov -o reels/ --reframe track
+
+# ready-to-post clips; needs the motion service, see docs/cli.md
+qatf talk.mov -o reels/ --finish template --channel-handle @yourchannel
 ```
 
 Three things worth knowing before your first run:
@@ -373,6 +415,8 @@ QATF_MEDIA_ROOT=/media          # the sandbox POST /jobs paths must resolve insi
 QATF_WORKERS=1                  # concurrent jobs — two large-v3 loads fight over one GPU
 QATF_MAX_UPLOAD_MB=...
 QATF_FFMPEG=... QATF_FFPROBE=...
+QATF_MOTION_URL=...             # the service that draws Finished clips; compose sets it
+QATF_MOTION_ROOT=...            # the folder it shares with the backend
 ```
 
 `media_root` is a security boundary, not a convenience: without it a `POST /jobs`
@@ -387,8 +431,9 @@ job, no restart; `media_root` and `data_dir` are deliberately not editable.
 
 ## Running with a different model
 
-Stage 3 is the only model call in the pipeline, and it is swappable without
-touching code. Two environment variables do it:
+Stage 3, picking the clips, is the language-model call every job makes, and it is
+swappable without touching code. The two short calls a Finished job adds use the same
+model. Two environment variables do it:
 
 | | |
 | --- | --- |
@@ -510,8 +555,9 @@ qatf-backend/        the pipeline, CLI and API — Python, no frontend knowledge
   qatf/cli/          argument surface and the run flow
   tests/             smoke suites, load test, render verification
 qatf-frontend/       the web UI — React + Vite + TypeScript, served by nginx
+qatf-motion/         draws Finished clips — Node + Remotion. Optional
 docs/                the human-facing reference
-docker-compose.yaml  backend + frontend, one command
+docker-compose.yaml  backend + frontend + motion service, one command
 CLAUDE.md            the working agreement for agents editing this repo
 ```
 
@@ -542,14 +588,15 @@ and absent from `sys.modules` until something happened to call it.
 | [quality.md](docs/quality.md) | The tuning playbook — what actually moved the numbers, including what didn't |
 | [operations.md](docs/operations.md) | GPU, Docker, live reload, caching, deployment limits |
 | [security.md](docs/security.md) | Trust model, where each boundary is enforced, known gaps |
+| [licensing.md](docs/licensing.md) | Every dependency's licence, and who must pay for Remotion |
 | [troubleshooting.md](docs/troubleshooting.md) | The traps, each with the symptom that identifies it |
 
 ---
 
 ## Testing
 
-All of it runs on [CI](.github/workflows/ci.yml) for every push and pull
-request. **Nearly a thousand checks need no ffmpeg, GPU, API key or network**,
+The Python and web UI suites run on [CI](.github/workflows/ci.yml) for every push and
+pull request; the motion service's do not yet. **Well over a thousand checks need no ffmpeg, GPU, API key or network**,
 so you can run them locally in seconds:
 
 ```bash
@@ -564,6 +611,9 @@ ruff check .
 cd ../qatf-frontend
 npm test                          # the API client, progress arithmetic, server-rule mirrors
 npm run build                     # tsc --noEmit is the type gate
+
+cd ../qatf-motion
+npm test                          # the Finished template's schedule, and its server's boundaries
 ```
 
 Each suite prints its own `N passed, 0 failed`; the counts are left out of this
@@ -580,7 +630,8 @@ python tests/verify_render.py     # ~40s
 What it runs depends on your install: OpenCV (the `track` extra, in `[all]`)
 unlocks a fixture that runs the real face detector, and fontconfig plus
 uharfbuzz unlock one that renders the word captions and checks the highlight
-moves right to left on Arabic. Without them those fixtures skip rather than fail.
+moves right to left on Arabic. A running motion service unlocks one that renders two
+short Finished clips and measures them. Without them those fixtures skip rather than fail.
 
 Two of these are worth understanding before you trust any of them:
 
@@ -606,7 +657,12 @@ English *and* Arabic; the caption styles were chosen from real renders of a 4K
 Arabic job, and their sizes measured against what libass actually draws, to the
 pixel. Render progress checked against real ffmpeg.
 
-**Not verified.** Every provider except OpenRouter against its real endpoint —
+**Finished clips** have run on a real four-minute Arabic recording made in a car,
+through the API and both containers: three clips, looked at frame by frame. The music
+was approved by ear on one of them.
+
+**Not verified.** Finished clips on an iPhone, from a YouTube link's own captions, or from
+a recording in a language other than Arabic. Every provider except OpenRouter against its real endpoint —
 `smoke_llm.py` pins what we *send*, but those endpoints have never replied.
 Arabic *selection* quality on any non-Claude provider. Whisper's **word
 timestamp accuracy** on Arabic: spelling quality is measured, but nobody has
@@ -614,7 +670,7 @@ checked whether the boundaries `snap` depends on land where words actually
 start. A full job's speed through the API on a GPU: passthrough works
 (`cuda_devices: 1` on an RTX 5070) but nobody has timed one.
 
-**Known gaps.** No loudness normalisation, no silence trimming, no
+**Known gaps.** No loudness normalisation on captions-only clips, no silence trimming, no
 scene-change detection. Jobs do not survive a restart. Cancellation is
 cooperative — it cannot interrupt an ffmpeg or Whisper call already in flight.
 `--reframe track` frames the largest face, not the person speaking.
@@ -638,7 +694,7 @@ Where help is most useful right now:
   both depend on it, and nobody has checked it against the audio.
 - **Find the person speaking.** Tracking follows the largest face, so a
   two-person shot can frame the listener.
-- **Loudness normalisation** — close to a one-line ffmpeg filter.
+- **Loudness normalisation on captions-only clips** — close to a one-line ffmpeg filter.
 - **Try open models for Arabic clip selection** (GLM, Kimi, Qwen via Ollama) and
   report how many clips land in range and whether they are any good.
 - **Vocabulary lists for dialects** — Egyptian, Gulf, Levantine — like
@@ -678,10 +734,17 @@ governorate one vowel away in Latin transliteration.
 commercially. It also carries an explicit patent grant from every contributor,
 which MIT does not.
 
-Two bundled third parties: the YuNet face-detection weights used by
+**One optional part depends on software that is not open source.** Finished clips use
+[Remotion](https://www.remotion.dev/license): free for individuals, non-profits and
+companies of up to 3 employees, paid for anyone larger. Captions-only clips do not touch
+it.
+
+Three bundled third parties: the YuNet face-detection weights used by
 `--reframe track` are MIT (Copyright 2020 Shiqi Yu), with `LICENSE.yunet` beside
-them; and the Tajawal Bold font the captions draw in is SIL OFL 1.1 (Copyright
-2018 Boutros International), with `Tajawal-OFL.txt` beside it. [NOTICE](NOTICE) covers attribution;
+them; the Tajawal Bold font the captions draw in is SIL OFL 1.1 (Copyright
+2018 Boutros International), with `Tajawal-OFL.txt` beside it; and the Alexandria font
+Finished clips draw in is SIL OFL 1.1 (Copyright 2022 The Alexandria Project Authors),
+with `OFL.txt` beside it. [NOTICE](NOTICE) covers attribution;
 [docs/licensing.md](docs/licensing.md) is the full dependency audit.
 
 **ffmpeg is a system dependency, invoked as a subprocess and never linked**, so

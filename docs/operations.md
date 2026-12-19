@@ -158,6 +158,7 @@ The cheapest iteration loop, in order of cost:
 | --- | --- |
 | `--crf`, `--font`, `--reframe`, `--track-tier`, `--codec`, `--resolution` | stage 5 only (`--reframe track` also re-runs stage 4b/4c, itself cached per video) |
 | plan edits (`--plan`, `PUT /plan`) | stages 4–5 |
+| `--finish template` on a job that never had it | stage 5, plus two short model calls |
 | `--clips`, `--min-len`, `--max-len`, provider | stages 3–5 |
 | `--language`, `--whisper`, `--vocab`, `--denoise` | everything |
 
@@ -177,7 +178,7 @@ tuning. See [quality.md](quality.md#render-performance).
 docker compose up qatf                    # hosted provider
 docker compose --profile ollama up        # + local GLM-4-9B via Ollama
 docker compose --profile vllm up          # + local GLM-4-9B via vLLM (needs a GPU)
-docker compose up                         # backend + web UI together
+docker compose up                         # backend + web UI + motion service
 ```
 
 The `qatf` service builds from `./qatf-backend` and maps `./qatf-data → /data`
@@ -185,9 +186,87 @@ and `./media → /media:ro`, and sets `QATF_MEDIA_ROOT=/media` — so the media 
 is both the sandbox and a read-only mount. Provider keys pass through from your
 shell or `.env`.
 
-The GPU reservation block ships **commented out**, so the stack starts on any
-host. Uncomment it to give the container a GPU — and only then, since Compose
-refuses to start the service when the reservation cannot be satisfied.
+The `qatf` service **reserves one NVIDIA GPU**. Delete its `deploy:` block on a host
+without one: Compose refuses to start a service whose reservation it cannot satisfy.
+
+**Restart the `qatf` container instead of recreating it when you can.** Whisper's model
+(about 3 GB for `large-v3`) is downloaded on first use and kept inside the container,
+not on a volume, so a new container downloads it again.
+
+```bash
+docker compose restart qatf                  # keeps the model
+docker compose up -d --build qatf            # new image: the next job downloads it again
+```
+
+### The motion service
+
+`motion` draws [Finished clips](architecture.md#finished-clips). It builds from
+`./qatf-motion`: Node, [Remotion](https://www.remotion.dev) and a headless Chrome, an
+image of about 1.4 GB. A plain `docker compose up` builds and starts it.
+
+**It is optional.** Captions-only jobs never use it. To leave it out, name the
+services you want: `docker compose up qatf frontend`. A job that asks for Finished
+then gets captions-only clips and a note saying why.
+
+```bash
+docker compose up -d --build motion
+curl -s localhost:8000/healthz | jq .motion_ready     # true
+docker compose logs motion
+```
+
+It publishes no port, because it has no authentication
+([security.md](security.md#the-motion-service)). It shares `./qatf-data` with the
+backend, and both run as the same user so that each can delete the other's files.
+
+| Variable | Set on | Value in Compose | |
+| --- | --- | --- | --- |
+| `QATF_MOTION_URL` | backend or CLI | `http://motion:3001` | `http://host:port`, nothing after it |
+| `QATF_MOTION_ROOT` | backend or CLI | `/data` | the shared folder, as this side sees it |
+| `MOTION_ROOT` | service | `/data` | the shared folder, as the service sees it. It refuses to start without one |
+| `PORT` / `MOTION_HOST` | service | `3001` / `0.0.0.0` | the host is `127.0.0.1` outside Docker |
+| `MOTION_GL` | service | `swangle` | how Chrome draws: `swangle` in software, `angle` on a GPU (not tested here) |
+| `REMOTION_LICENSE_KEY` | service | empty | see below |
+
+- **Give it memory.** A render peaks at several gigabytes, and a 4K one at far more:
+  [the figures](quality.md#finished-clips). Under Docker Desktop the limit is the one
+  set for Docker, not the machine's.
+- **If a render is killed,** by Linux for memory or by you, the clip is made with
+  captions only. If the whole service went down, so are the clips after it, and
+  `finish_note` says so. Compose sets no restart policy, so start it again with
+  `docker compose up -d motion`. Killing it by hand was tested; really running out
+  of memory was not. If Linux kills the *backend* instead, the job ends as
+  `failed: interrupted by a server restart`.
+- **Update both together.** The two exchange a document whose required fields can
+  change, and a service that gets an older one refuses it. Every clip then falls back.
+  `docker compose up -d --build qatf motion`.
+- **One clip at a time.** The service renders one clip and answers "busy" to anyone
+  else; the backend waits its turn. Raising `QATF_WORKERS` does not make Finished
+  clips faster.
+- **Licence.** Remotion is free for individuals, non-profits and companies of up to 3
+  employees; a larger company needs a [paid licence](licensing.md#remotion). Put its
+  key in `.env` as `REMOTION_LICENSE_KEY`. **With a key, each render reports usage to
+  Remotion over the network**, so the container needs internet access. Without one,
+  rendering needs none.
+
+#### Without Docker
+
+Node 22 or newer. The first start needs internet, to download Chrome:
+
+```bash
+cd qatf-motion
+npm ci && npm run build
+MOTION_ROOT=/path/to/shared npm start
+```
+
+Then point the CLI, or your own server, at it:
+
+```bash
+export QATF_MOTION_URL=http://localhost:3001
+export QATF_MOTION_ROOT=/path/to/shared
+qatf talk.mov -o /path/to/shared/reels --finish template
+```
+
+For a server, `QATF_DATA_DIR` must also be inside that folder.
 
 ### The frontend service
 
@@ -274,6 +353,7 @@ python -m qatf.api                 # same
 | `QATF_WORKERS` | `1` | concurrent jobs |
 | `QATF_MAX_UPLOAD_MB` | `2048` | |
 | `QATF_HOST` / `QATF_PORT` | `127.0.0.1` / `8000` | |
+| `QATF_MOTION_URL` / `QATF_MOTION_ROOT` | unset / the data directory | [the motion service](#the-motion-service) |
 
 ### Set `QATF_MEDIA_ROOT` deliberately
 
@@ -325,16 +405,24 @@ Seconds to run. No ffmpeg, GPU, API key or network needed.
 
 ```bash
 cd qatf-backend
-python tests/smoke_db.py          #  23 checks
-python tests/smoke_pipeline.py    # 354 checks
-python tests/smoke_llm.py         #  38 checks
-python tests/smoke_api.py         # 154 checks
-python tests/load_api.py          #  23 checks, ~20s
+python tests/smoke_db.py
+python tests/smoke_pipeline.py
+python tests/smoke_llm.py
+python tests/smoke_api.py
+python tests/load_api.py          # ~20s
 ruff check .
+
+cd ../qatf-motion && npm test     # the Finished template's schedule, and its server
 ```
 
-**Every suite must stay green, and new behaviour gets a check.** CI runs all of
-them on every push and pull request, but they run locally in seconds — there is
+Each suite prints its own `N passed, 0 failed`.
+
+`tests/verify_render.py` is the one that needs ffmpeg. It renders clips and measures
+the picture. One part of it renders two short Finished clips and runs only when
+`QATF_MOTION_URL` and `QATF_MOTION_ROOT` point at a running motion service.
+
+**Every suite must stay green, and new behaviour gets a check.** CI runs the Python
+and frontend suites on every push and pull request, but not `qatf-motion`'s. They are but they run locally in seconds — there is
 rarely a reason to find out from CI rather than before you push.
 
 `load_api.py` is a load *test*, not a benchmark: it asserts and exits non-zero.

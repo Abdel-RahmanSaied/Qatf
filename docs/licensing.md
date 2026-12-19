@@ -9,11 +9,17 @@ redistribution. This page is the working detail; NOTICE is the summary. Where th
 two disagree, one of them is stale and should be fixed rather than reconciled in
 the reader's head.
 
-**Result: no dependency blocks an Apache-2.0 release.** The four things that
-carry an obligation are not Python or JavaScript packages at all — they are the
-bundled YuNet weights, the bundled Tajawal font, the ffmpeg binary inside the
-Docker images, and (only for `--reframe track`) an LGPL ffmpeg build that ships
-inside the OpenCV wheel. Each is covered below.
+**Result: no dependency blocks an Apache-2.0 release, and one optional part depends
+on software that is not open source.** [Finished clips](architecture.md#finished-clips)
+are drawn by `qatf-motion`, which uses **Remotion**. It is free for individuals,
+non-profits and companies of up to 3 employees, and **a larger company must buy a
+licence to use it**. Nothing else in qatf needs it. See [Remotion](#remotion).
+
+The other things that carry an obligation are not Python or JavaScript packages at
+all — they are the bundled YuNet weights, the two bundled fonts (Tajawal and
+Alexandria), the ffmpeg binaries inside the Docker images, and (only for
+`--reframe track`) an LGPL ffmpeg build that ships inside the OpenCV wheel. Each is
+covered below.
 
 ---
 
@@ -37,7 +43,8 @@ cd qatf-frontend && node -e "console.log(require('./node_modules/react/package.j
 Audited 2026-08-19 against Python 3.14.6 / pip 26.1.2 on Windows, and the
 `node_modules` tree produced by `npm ci`. Anything that could not be established
 from a local artifact is marked as such and says where it *was* established
-instead.
+instead. `qatf-motion` was audited on 2026-12-19, from its `package-lock.json` and the
+licence files of the installed packages.
 
 ---
 
@@ -127,6 +134,73 @@ apply to anyone redistributing this repository or its image:
 Only Bold is vendored: the caption Style line draws Bold and the measurer asks
 fontconfig for `Tajawal:bold`. Burning text into a video with a font creates no
 obligation on the video; the OFL governs the font file, not what is drawn with it.
+
+---
+
+## Bundled font — Alexandria
+
+| File | What it is for here | Licence | Source |
+| --- | --- | --- | --- |
+| `qatf-motion/public/fonts/Alexandria[wght].ttf` | every word on a Finished clip (weights 600 and 800) | SIL OFL 1.1 | The Alexandria Project |
+
+Copyright 2022 The Alexandria Project Authors
+(<https://github.com/Gue3bara/Alexandria>). Its licence sits beside it in
+`qatf-motion/public/fonts/OFL.txt`. It is shipped unmodified, and the three conditions
+listed for Tajawal apply to it too.
+
+---
+
+## Remotion
+
+`qatf-motion/` is the optional service that draws Finished clips. The code in it
+written for this project is Apache-2.0. The renderer it is built on is not open source.
+
+**Remotion is source-available, under its own licence** (`LICENSE.md` in the installed
+`remotion` package, version 4.0.550). In short, and the file is what counts:
+
+| You are | You may use Finished clips |
+| --- | --- |
+| an individual, also commercially | free |
+| a for-profit organisation of up to 3 employees | free |
+| a non-profit | free |
+| evaluating it, not yet commercially | free |
+| any other for-profit organisation | with a paid [Company License](https://www.remotion.dev/license) |
+
+- **It applies to whoever runs the service**, not to qatf's authors. qatf's Apache-2.0
+  licence cannot grant you a right to Remotion.
+- **You may not sell, rent, relicense or sublicense your own derivative of Remotion.**
+- **Captions-only clips never touch it.** Leave the `motion` service out, and no
+  Remotion code is installed or run.
+- A company puts its key in `REMOTION_LICENSE_KEY`. Each render then reports usage to
+  Remotion over the network. **Unset means no key and no report.**
+- The code never sends the value `free-license` on its own. That value is a statement
+  that you qualify for the free licence, and only you can make it.
+- The terms change slightly in Remotion 5. The version is pinned; read the new licence
+  before raising it.
+
+### What `qatf-motion` installs
+
+Direct dependencies, all pinned to the version shown:
+
+| Package | What it is for here | Licence | Version audited |
+| --- | --- | --- | --- |
+| `remotion`, `@remotion/bundler`, `@remotion/cli`, `@remotion/effects`, `@remotion/media`, `@remotion/renderer` | the template and its renderer | **Remotion License** | 4.0.550 |
+| `@remotion/fonts` | loads the bundled font | MIT, per its metadata | 4.0.550 |
+| `react`, `react-dom` | the template is React components | MIT | 19.3.1 |
+
+With everything they pull in, the lockfile holds 292 packages outside development:
+
+| Licence | Count |
+| --- | --- |
+| MIT | 228 |
+| **Remotion License** | 17 — `remotion` and 16 `@remotion/*`, 7 of which are one renderer built for 7 platforms |
+| ISC | 17 |
+| BSD-2-Clause | 9 |
+| BSD-3-Clause | 6 |
+| Apache-2.0 | 5 |
+| **MPL-2.0** | 4 — `mediabunny` and its three encoder packages |
+| Unlicense | 2 |
+| Python-2.0, CC-BY-4.0, BlueOak-1.0.0, 0BSD | 1 each — `argparse`, `caniuse-lite`, `graceful-fs`, `tslib` |
 
 ---
 
@@ -245,7 +319,16 @@ requiring it on `PATH`, both avoid the question entirely.
 The same applies to the NVIDIA CUDA wheels the Dockerfile installs for the GPU
 path; see the `ctranslate2` note above.
 
-**A third place ffmpeg appears, and it is easy to miss.** The
+**The motion image carries a different ffmpeg.** Remotion ships its own build inside
+`@remotion/compositor-*`, and that one is configured with `--enable-gpl`, `libx264`,
+`libx265` **and `libfdk-aac`**. FFmpeg's own documentation treats the last as
+incompatible with the GPL parts, so whether that binary may be passed on at all is a
+question for Remotion, not one this page can answer. The image also holds a Chrome
+headless shell, under its own terms. **Building the image to run yourself is the
+ordinary use. Read both sets of terms, and Remotion's, before you publish or hand over
+a built motion image.**
+
+**Another place ffmpeg appears, and it is easy to miss.** The
 `opencv-python-headless` wheel — the `track` extra, nothing else — bundles its
 own ffmpeg. Its `LICENSE-3RD-PARTY.txt` states plainly:
 
@@ -297,7 +380,9 @@ doubles as a licence boundary: it is the reason the table above is finite.
 
 ## Non-permissive findings
 
-Two, both MPL-2.0, both transitive, **neither a blocker**:
+**Remotion** is the one that can cost you money, and it has [its own
+section](#remotion). In the Python tree there are two, both MPL-2.0, both transitive,
+**neither a blocker**:
 
 | Package | Licence | Reached via | Why it does not constrain the release |
 | --- | --- | --- | --- |
@@ -308,30 +393,17 @@ If either were ever *forked into this tree*, that changes — the modified files
 would have to stay MPL-2.0 and their source made available. Depending on them
 does not.
 
+`qatf-motion` adds four more under MPL-2.0: `mediabunny` and its encoder packages,
+reached through `@remotion/media` and used unmodified, so the same reasoning holds.
+
 Everything else in the closure is MIT, BSD, Apache-2.0, ISC, Unlicense, PSF or a
-permissive dual. **No AGPL, no GPL, no non-commercial and no source-available
-licence appears anywhere in either dependency tree.**
+permissive dual. **No AGPL, no GPL, no non-commercial and no source-available licence
+appears anywhere in the backend's or the web UI's dependency tree.** `qatf-motion`'s
+tree has one source-available licence, Remotion's.
 
 The copyleft that *does* touch this project reaches it as binaries rather than
 packages — GPL ffmpeg in the Docker images, LGPL ffmpeg inside the OpenCV wheel —
-and both are covered above.
-
----
-
-## Known inconsistency
-
-`qatf-backend/pyproject.toml` still declares:
-
-```toml
-license = { text = "UNLICENSED" }
-```
-
-That predates the Apache-2.0 decision and contradicts `LICENSE`, `NOTICE`,
-`README.md` and this page. Any wheel built today publishes `UNLICENSED` in its
-metadata, which is what an automated licence scanner downstream will read — so
-this is not cosmetic. It should become `license = "Apache-2.0"` with the
-`LICENSE` file declared, and until it does, the metadata is wrong and the file is
-right.
+and all of it is covered above.
 
 ---
 

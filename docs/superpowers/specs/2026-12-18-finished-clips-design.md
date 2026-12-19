@@ -1,6 +1,33 @@
 # Finished clips: a Remotion template as qatf's second way to render
 
-Status: design, awaiting approval. Date: 2026-12-18.
+Status: built, 2026-12-19. Design date: 2026-12-18.
+
+## What shipped differently
+
+The text below is the design as it was approved. Where it disagrees with this list, this
+list and the code are right.
+
+- **Pauses** also come from the gaps between Whisper's words (`finish.with_word_gaps`),
+  not from silence detection alone. A noisy recording has no silence, and the template
+  never moved on one. Caption-track jobs have no word ends, so they get silences only.
+- **The opening** expands in the first pause between 2 s and 5 s, else at 2.5 s. It does
+  not wait for a later pause. A title covered the speaker for up to 26 s that way.
+- **A big line** stays for 0.5 s after its last word lands (`BIG_HOLD`).
+- **Spoken words outrank a big line.** Every captioned word outside one is on screen for
+  at least 0.5 s (`CAPTION_HOLD`). When there is no room, captions run late, then the
+  words are regrouped, then the line gives up its hold, then the phrase is dropped back
+  into the captions, with its dimming and its music hit.
+- **The title's highlight bar** is drawn round the measured ink of the line.
+- **Titles** are written in the language spoken in the video (owner's decision).
+- **The manifest** gained `version`, `template`, `last_frame`, `bed`, `preset`,
+  `music`, a `caption` flag on each word, and `title_direction` on the manifest and on
+  the end card. All are required, so the backend and the service are deployed together.
+- **The manifest is bounded**: times inside the clip, 6000 words, 6000 pauses, 20 phrases.
+- **Chrome reads media by a random token** (`/media/<token>`), not by path.
+- **Music** sits about 20 LU under the voice, not 7.
+- **H.265 goes the direct route** and 4K stays on. Measurements are in
+  `docs/quality.md`. The web UI therefore says "about 4x slower", not 3x.
+- **`captions: false`** on a Finished job removes the word-by-word captions only.
 
 ## Intent
 
@@ -180,7 +207,7 @@ the data root.
   "title": "هل السعي وحده كافي لتحقيق النجاح؟",
   "title_accent": "وحده كافي",
   "emphasis": [{"from": 11, "to": 13}],
-  "end_card": {"label": "الفيديو كامل على القناة", "title": "ليه ساعات بنسعى ومبنوصلش؟", "handle": "@Abdel-RahmanSaied"},
+  "end_card": {"label": "الفيديو كامل على القناة", "title": "ليه ساعات بنسعى ومبنوصلش؟", "handle": "@qatf.team"},
   "scale": 1,
   "codec": "h265",
   "crf": 20

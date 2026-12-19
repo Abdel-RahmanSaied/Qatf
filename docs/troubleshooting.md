@@ -190,6 +190,127 @@ software silently refuses.
 **Fix.** `CODECS` in [`encode.py`](../qatf-backend/qatf/pipeline/encode.py) sets it. **Do not
 remove it.** If you are hand-rolling an ffmpeg command, add it yourself.
 
+**On a Finished clip** the template writes `hev1`, the tag Apple refuses, and the last
+step (`deliver_cmd` in [`finish.py`](../qatf-backend/qatf/pipeline/finish.py)) changes it.
+Check the clip from the job's `clips/` folder, not a file left in `.work/finish/`:
+
+```bash
+ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,codec_tag_string clip.mp4
+# codec_tag_string=hvc1
+```
+
+If it says `hvc1` and the phone still refuses it, please report it: the tag is checked
+by the test suites, but nobody has yet opened a Finished clip on a real iPhone.
+`codec: "h264"` is the way round it meanwhile.
+
+---
+
+## I asked for Finished clips and got captions only
+
+**Symptom.** The job is `done`, but the clips have no title card, music or big lines.
+`finish_used` is `captions`, or `finish_note` names some clips.
+
+**Read `finish_note` first.** It gives the reason in words:
+
+```bash
+curl -s localhost:8000/jobs/$ID | jq '{finish_used, finish_note}'
+```
+
+| It says | Do this |
+| --- | --- |
+| the motion service is not ready, or could not be reached | it stopped or never started, see below |
+| the motion service is not set up on this server | set `QATF_MOTION_URL` |
+| the motion service could not render it | read `docker compose logs motion`. Was it killed for memory, or is it older or newer than the backend? |
+| its files are outside the folder shared with the motion service | `QATF_DATA_DIR` must be inside `QATF_MOTION_ROOT` |
+| the source has more than the 120 frames a second | convert the source to a lower rate |
+| its video or sound could not be prepared | the server log has ffmpeg's error. A video with no sound track ends here |
+
+`finish_note` empty and `finish_used` `captions` usually means the job was re-rendered
+with a body: `{}` puts `finish` back to `captions`. Send no body to render a job
+[as it is](api.md#the-hand-edit-round-trip).
+
+**If the service stopped, nothing starts it again by itself.** Compose sets no restart
+policy for it, and until you do, every Finished job gets captions only:
+
+```bash
+docker compose ps -a motion
+docker compose up -d motion
+curl -s localhost:8000/healthz | jq .motion_ready     # may take half a minute to turn true
+curl -X POST localhost:8000/jobs/$ID/render           # no body
+```
+
+Rendering again asks the model nothing new and transcribes nothing.
+
+---
+
+## A big line I typed does not appear
+
+Three causes, and only the server log mentions the first:
+
+- **The phrase is not in the clip's words.** It must be quoted as the captions read,
+  after any corrections. Differences in hamza, taa marbuta and vowel marks are
+  forgiven; a different or missing word is not. Read the words in
+  `GET /jobs/{id}/transcript`.
+- **It is spoken while the opening title is still up.** That is the first few seconds.
+- **There was no room for it.** Every other spoken word must stay readable, so a phrase
+  in very fast speech, or right next to another one, goes back to ordinary captions.
+
+---
+
+## A spelling fix is wrong
+
+**Symptom.** A Finished clip's caption shows a word you did not expect, and the
+transcript marks it as fixed automatically.
+
+**Cause.** The spelling check may only respell a word as the same word, but a few
+spellings are shared by two real words: على and علي, أن and إن. There the model
+guesses from the sentence. See
+[security.md](security.md#the-spelling-pass).
+
+**Fix.** In the web UI, open the word in the transcript and put the original back. Over
+HTTP, the original is the `was` of that edit: set the word's `text` to it, `PUT` the
+whole transcript, and render again with no body. The check runs once per job, so it
+stays undone.
+
+**If the word is wrong but was not changed,** Whisper misheard it. The check cannot fix
+that: use a correction or a fixup, as in
+[One word in the captions is wrong](#one-word-in-the-captions-is-wrong).
+
+---
+
+## `open() got an unexpected keyword argument 'metadata_errors'`
+
+**Symptom.** Every transcription fails at once with this error.
+
+**Cause.** PyAV 19, the library faster-whisper opens audio with, removed an argument
+that faster-whisper 1.2.1 still passes.
+
+**Fix.** `pyproject.toml` now asks for `av<19`. An image or environment built before
+that still has the new one, so rebuild it:
+
+```bash
+docker compose up -d --build qatf          # Docker
+pip install -e ".[all]"                    # or your own environment
+```
+
+---
+
+## Windows will not run `ffmpeg.exe` or a virtual environment's `python.exe`
+
+**Symptom.** The program is refused, or exits at once, on a Windows 11 machine where it
+ran before. Event Viewer shows event **3077** under *Applications and Services Logs >
+Microsoft > Windows > CodeIntegrity > Operational*.
+
+**Cause.** Smart App Control, a Windows security feature, blocks programs it does not
+recognise. It has blocked the copy of ffmpeg under `tools\ffmpeg\bin` and the Python
+inside a virtual environment.
+
+**Fix.** Leave it on and run qatf in Docker, which it does not affect:
+
+```bash
+docker compose up
+```
+
 ---
 
 ## `cublas64_12.dll is not found` — or the GPU is never used
@@ -263,10 +384,10 @@ Both bugs pass every dimension check. Only a rendered frame catches them.
 showing. Easiest to catch by scrubbing a rendered clip frame by frame; it is
 invisible in the `.ass` file, which reads as entirely correct.
 
-**Cause.** `LAST_WORD_HOLD` (0.12 s) is added to the end of every caption line
-and nothing clamps it against the next line's start. On continuous speech the
-next line almost always begins inside that window, so two `Dialogue:` events are
-live at once and libass stacks them.
+**Cause.** `LAST_WORD_HOLD` (0.12 s) was added to the end of every caption line
+and nothing clamped it against the next line's start. On continuous speech the
+next line almost always begins inside that window, so two `Dialogue:` events were
+live at once and libass stacked them.
 
 **Measured** on the real 12-minute Arabic file, first three clips:
 
@@ -277,20 +398,14 @@ live at once and libass stacks them.
 ```
 
 That is 71 overlapping pairs out of 81 consecutive ones — the overwhelming
-majority of hand-offs. It hits **LTR as well as RTL**: within a chunk the
+majority of hand-offs. It hit **LTR as well as RTL**: within a chunk the
 highlight path holds each word until the next word starts, but the last word of
-every chunk still takes the unclamped `+ LAST_WORD_HOLD`.
+every chunk still took the unclamped `+ LAST_WORD_HOLD`.
 
-**Status: unfixed**, and the fix is a product decision rather than a one-liner:
-
-- Clamping a cue's end to the next cue's start removes the hold wherever speech
-  is continuous, so captions become gap-free hand-offs.
-- Holding the line and pushing the *next* cue later trades the overlap for a
-  brief gap with no caption at all.
-
-Pick one deliberately. Nothing anywhere currently asserts that consecutive cues
-are disjoint — a cue-timing assertion in `smoke_pipeline.py` would have caught
-this without a render, and adding one belongs with whichever fix lands.
+**Status: fixed on 2026-08-20.** `captions._clamp` ends each cue where the next one
+starts, and `smoke_pipeline.py` checks that no two overlap. The hold still applies
+wherever there is room for it. Clips rendered before that keep the overlap: the text
+is burned into the picture, so render them again.
 
 ---
 
@@ -417,6 +532,10 @@ usually get backwards:
 The lever that works is the encoder speed preset, currently fixed at `medium`.
 Measurements in [quality.md](quality.md#render-performance).
 
+**Finished clips are a different case.** Chrome draws every frame, and that is nearly
+all of the time: expect several times a captions-only render, and more at 4K.
+`--preset` does not help there. Timings in [quality.md](quality.md#finished-clips).
+
 If a *whole job* feels slow rather than the render, it is stage 2 — see below.
 
 ---
@@ -471,8 +590,9 @@ isn't reproducible) to actually force a re-transcription.
 
 ## The output filename is `02-clip.mp4`
 
-`slugify` is ASCII-only, so an all-Arabic title has nothing to transliterate.
-Fine while filenames are internal; not fine once a user sees them. Known gap.
+**Normal for an Arabic video.** Titles are written in the language spoken in the
+video, and `slugify` is ASCII-only, so an all-Arabic title leaves nothing to put in
+the name. The title itself is safe in the plan. Fine while filenames are internal; not fine once a user sees them. Known gap.
 
 ---
 
@@ -489,7 +609,7 @@ A `404` means the opposite: the path was legal and the file is not there.
 
 ## A job says `failed: interrupted by a server restart`
 
-**Working as intended.** State is a JSON file per job, but the worker is an
+**Working as intended.** A job is a row in `qatf.db`, but the worker is an
 in-process thread pool — nothing survives the process. On startup anything left
 running is marked failed, because there is no worker still holding it.
 

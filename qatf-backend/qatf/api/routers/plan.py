@@ -315,7 +315,9 @@ def render_job(job_id: str,
     **Re-rendering deletes the previous clips first.** Download anything you want
     to keep before calling this again.
 
-    Passing `options` replaces the job's options object wholesale — send the full
+    **To render the job again as it is, send no body at all.** A body replaces the
+    job's options object wholesale, and every field it leaves out goes back to its
+    default: `{}` turns a Finished job into a captions-only one. Send the full
     set, not a patch.
 
     The exception to "no model call" is `finish: "template"`: the first such

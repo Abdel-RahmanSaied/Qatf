@@ -1,8 +1,13 @@
 # Stage 3 providers
 
-Stage 3 is the only model call in the pipeline, and its contract is one line:
+Stage 3 is the step where a language model picks the clips, and its contract is one
+line:
 
 > transcript in, JSON clip list out
+
+A [Finished](api.md#finished-clips) job makes two more calls through the same
+provider and settings, one for spelling and one for the big lines. Both return text
+and never a time.
 
 That is what makes the provider swappable — and it bounds the blast radius.
 **A provider swap cannot affect cut accuracy or rendering**, because stages 1, 4

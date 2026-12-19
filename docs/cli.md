@@ -1,7 +1,7 @@
 # CLI reference
 
 ```text
-qatf VIDEO [-o OUT] [selection] [transcription] [captions] [encode] [--plan-only | --plan FILE]
+qatf VIDEO [-o OUT] [selection] [transcription] [captions] [encode] [finish] [--plan-only | --plan FILE]
 ```
 
 Also runnable as `python -m qatf` or, via the legacy shim, `python qatf.py`.
@@ -16,7 +16,7 @@ The CLI is deliberately importable without pydantic, fastapi or any provider SDK
 | Flag | Default | |
 | --- | --- | --- |
 | `--clips N` | `5` | how many clips to ask for |
-| `--min-len S` | `30` | seconds; shorter clips are dropped |
+| `--min-len S` | `30` | seconds; a shorter clip is kept and flagged |
 | `--max-len S` | `75` | seconds; see the warning below |
 
 **`--max-len 52`, not 60, for YouTube Shorts.** Stage 4 snaps cut points onto word
@@ -24,14 +24,13 @@ boundaries *after* the model picks them, and both boundaries move outward
 (−0.15 s lead, +0.35 s tail). Ask for 60 and some clips land at 63, which Shorts
 rejects. Reels and TikTok allow longer.
 
-The duration filter allows **±2 s** around the request — an absolute margin, not
+The duration check allows **±2 s** around the request — an absolute margin, not
 a percentage, because what snapping adds is absolute: 0.5 s of lead and tail plus
 at most a word of boundary movement. It was `min_len × 0.6` to `max_len × 1.4`,
 which admitted a **72.8 s** clip for `--max-len 52` and so defeated the only
 reason anyone passes 52. A clip further out than that is the model overrunning
-its instruction rather than snapping drifting, and it is **dropped and logged** —
-never dropped quietly, because a plan that silently returns 7 clips for
-`--clips 8` reads as the model finding nothing, which is a different problem.
+its instruction rather than snapping drifting. It is **kept and flagged** `[SHORT]` or
+`[LONG]` in the run's output, never dropped: you decide whether to publish it.
 
 ---
 
@@ -130,7 +129,7 @@ See [quality.md](quality.md) for what each of these was actually worth.
 | `--font NAME` | the style's own | `youtube`: Tajawal (bundled in the image); `pop`: Noto Sans Arabic. A named face must be installed on the rendering host |
 | `--per-line N` | `4` | max words per caption line |
 | `--caption-style box\|pill\|marker\|youtube\|pop` | `box` | `box` = line on a dark box, spoken word in yellow; `pill` = saffron capsule; `marker` = yellow highlighter; `youtube` = the earlier pill, no stroke. All four need `qatf[captions]`; `pop` = one line at a time |
-| `--no-captions` | off | render without burned-in text |
+| `--no-captions` | off | render without burned-in text. With `--finish template`, removes the word-by-word captions only |
 
 Leave `--font` unset unless you want a different face: each caption style has
 its own default (`captions.font_for`). Arial renders **tofu** on Arabic, and
@@ -269,6 +268,50 @@ Frame rate is never forced. The source rate is preserved — see
 
 ---
 
+## Finished clips
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--finish {captions,template}` | `captions` | `template` makes each clip ready to post |
+| `--channel-handle @HANDLE` | — | shown on the end card: `@` then 1–30 English letters, digits, `.`, `_` or `-` |
+| `--no-music` | off | leave the music out |
+
+`--finish template` adds an opening title card, zooms, up to two big lines (short
+phrases that fill the screen as they are spoken), music and an end card. The last
+three flags do nothing without it.
+
+A separate service draws these clips, so it needs two things first:
+
+1. **The service running.** [operations.md](operations.md#without-docker) shows how to
+   start it without Docker.
+2. **Two variables.** `QATF_MOTION_URL` says where it is. `QATF_MOTION_ROOT` is the
+   folder it may read and write, the same one the service was started with. `-o` must
+   be inside it.
+
+```bash
+export QATF_MOTION_URL=http://localhost:3001
+export QATF_MOTION_ROOT=$PWD
+qatf talk.mov -o reels/ --language ar --finish template --channel-handle @yourchannel
+```
+
+**What stops the run, and what does not.** Without `QATF_MOTION_ROOT`, or with `-o`
+outside it, the run refuses before doing any work. If the service is missing or not
+ready, the run warns and makes captions-only clips instead. A single clip that fails
+is also made with captions only. **The exit code is 0 in both cases**, so a script
+should look for `WARNING` in the output.
+
+Two model calls run before the clips are rendered, also under `--plan-only`: one fixes
+spelling, once per output folder, and one picks the big lines. They are written to
+`plan.json` as `emphasis` and `title_accent`, where you can edit them:
+`"emphasis": []` means no big lines, and `null` asks the model again.
+
+`--resolution source` and `WxH` are made at 1080p and `--10bit` is made in 8-bit, each
+with a warning. `--preset` applies to `--codec h264` only. Timings are in
+[quality.md](quality.md#finished-clips); the rules the template follows are in
+[architecture.md](architecture.md#finished-clips).
+
+---
+
 ## Plan control
 
 | Flag | |
@@ -307,6 +350,7 @@ environment always wins** over a `.env` entry.
 | `QATF_LLM_MAX_TOKENS` | `16000` | |
 | `QATF_LLM_TIMEOUT` | `600` | seconds |
 | `QATF_FFMPEG` / `QATF_FFPROBE` | on `PATH` | explicit binary paths |
+| `QATF_MOTION_URL` / `QATF_MOTION_ROOT` | unset | the motion service and the folder it shares, for `--finish template` |
 | `ANTHROPIC_API_KEY` etc. | — | per-provider; see [providers.md](providers.md) |
 
 ---

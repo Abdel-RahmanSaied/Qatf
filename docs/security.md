@@ -18,6 +18,7 @@ assumes something in front of it decides who may call it. Read
 | `fixups` values, `PUT /transcript` text | caller | no — reaches the ASS file |
 | the transcript | Whisper, over the caller's audio | no — the caller chose the audio |
 | stage 3 output (`title`, `hook`, `why`) | a model, prompted with the transcript | no — see [prompt injection](#prompt-injection) |
+| `title`, `channel_handle`, big lines, words sent to the motion service | caller and model | no — drawn as text in a headless Chrome |
 | `QATF_*` environment | operator | yes |
 | the transcript cache on disk | the process itself | yes — protect the data dir |
 
@@ -40,9 +41,13 @@ same treatment.
 | filtergraph quoting | [`pipeline/encode.py`](../qatf-backend/qatf/pipeline/encode.py) `filtergraph` | a path breaking out of `ass='...'` |
 | cut timings | [`pipeline/edits.py`](../qatf-backend/qatf/pipeline/edits.py) `diff` | a text correction moving a cut |
 | numeric ranges | [`api/schemas.py`](../qatf-backend/qatf/api/schemas.py) | `1e999` reaching ffmpeg as a duration |
+| motion service files | [`qatf-motion/server/paths.mjs`](../qatf-motion/server/paths.mjs), [`request.mjs`](../qatf-motion/server/request.mjs) | a render request reading or writing outside the shared folder |
+| motion service media | [`qatf-motion/server/media.mjs`](../qatf-motion/server/media.mjs) | anything but the files of the current render being served |
+| motion service requests | [`qatf-motion/src/manifest.mjs`](../qatf-motion/src/manifest.mjs) | one request asking for an endless render |
+| spelling fixes | [`pipeline/enhance.py`](../qatf-backend/qatf/pipeline/enhance.py) `validate_spelling` | a model replacing a word with another |
 | work volume | `JobOptions.clips` ≤ 50, `MAX_PLAN_CLIPS` = 100 | one request queuing thousands of encodes |
 
-Both path boundaries **resolve first and check second**, so they catch symlink
+All the path boundaries **resolve first and check second**, so they catch symlink
 escapes and not just `..`.
 
 ---
@@ -201,6 +206,57 @@ which needs no API key, so a successful rebind exposes the transcript rather
 than the key. Do not read the check as airtight — read it as removing the
 trivial "point it at my server" case.
 
+## The motion service
+
+[Finished clips](architecture.md#finished-clips) are drawn by a second server,
+`qatf-motion`. It reads and writes files that a request names, and **it has no
+authentication**.
+
+**It must not be reachable from outside.** Compose publishes no port for it, so only
+containers on the same Compose network can reach it. Outside Docker it listens on
+`127.0.0.1`. Do not add a `ports:` line.
+
+**Its folder comes from the environment, never from a request.** `MOTION_ROOT` is read
+at startup, and the service refuses to start without it. Every path in a request is
+relative to it, is resolved first, links included, and is checked second. A file it
+writes must end in `.mp4` or `.wav`, is never reached through a link, and may not be
+one of the files it reads.
+
+**Chrome reads media by token, not by path.** Each render gets random addresses under
+`/media/` for its own files, and they stop working when it ends. No address maps to a
+path, so there is nothing to guess or to climb out of.
+
+**A web page cannot drive it.** A `POST /render` that carries an `Origin` header, as a
+browser's cross-site request does, is refused, and so is any body that is not
+`application/json`. Media is refused to any page not served from the machine itself.
+
+**A request is bounded.** A body is at most 4 MB and must arrive within a time limit.
+A clip is at most 10 minutes, 120 frames a second, 6000 words, 6000 pauses and 20 big
+lines, with every time inside the clip. One render runs at a time.
+
+**Errors name a field, never a value**, and file names and titles are removed from any
+message that Remotion wrote. Titles, words and the handle reach the page as text,
+never as HTML.
+
+**`QATF_MOTION_URL` is set in the environment only.** It decides where a job's words
+and file names are sent, so `PUT /settings` cannot change it.
+
+**A Remotion licence key talks to the network.** With `REMOTION_LICENSE_KEY` set, each
+render reports usage to Remotion. Without it the service makes no outside request.
+That report comes from Remotion's own code; we have not inspected what it contains.
+
+### The spelling pass
+
+A Finished job lets a model change caption text without asking first, so the limit is
+code, not the prompt. A fix is kept only if the word at that position still reads the
+same, the new text is one word, and both spellings come out equal once the marks that
+Arabic spelling varies on are ignored. It may not add a vowel mark, because a vowel
+can turn one word into another; the one exception is the tanween in `فعلًا`.
+
+That narrows what can go wrong without making it impossible: على and علي pass as the
+same word and are not. So every fix is stored apart from the transcript, marked as
+automatic, and can be undone.
+
 ## Known gaps
 
 Not defects — decisions, or things that belong at a different layer. Know them
@@ -266,7 +322,9 @@ chose the audio — so they influence the prompt, and with `PUT /transcript` the
 control it outright.
 
 The blast radius is small: stage 3 has no tools and its output only chooses
-passages the caller already supplied. But `title`, `hook` and `why` are model
+passages the caller already supplied. The two calls a Finished job adds have none
+either: one can only [respell a word](#the-spelling-pass), and the other only quote
+the clip's own words. But `title`, `hook` and `why` are model
 output returned verbatim in API responses, so **a client that renders them as
 HTML has an XSS problem**. Escape on display.
 
@@ -283,6 +341,7 @@ In rough order of how much each buys you:
 5. Run the container as the non-root user it now ships with, read-only where you
    can, `/media` mounted `:ro`.
 6. Isolate the ffmpeg work if the media is untrusted.
+   Keep the motion service without a published port.
 7. Rotate provider keys; they are process environment, never per-request.
 
 ---

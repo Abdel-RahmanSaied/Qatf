@@ -2,6 +2,8 @@
 
 Turns a long video into vertical short-form clips. Python, wrapping ffmpeg +
 faster-whisper + Claude, with a CLI and a FastAPI job server over one pipeline.
+A job renders its clips **captions-only** (ffmpeg, the default) or **Finished**:
+edited and ready to post, drawn by an optional second service, `qatf-motion`.
 
 **Status: working prototype, not production.** Treat everything below
 marked UNVERIFIED as unknown rather than working.
@@ -20,6 +22,7 @@ loose at the package top level.
 qatf-backend/      the Python pipeline, CLI and API — everything below lives here
   qatf/
     core/            depends on nothing. imports no pipeline, no jobs, no HTTP
+      arabic.py      spelling keys: when two spellings are the same word
       config.py      Settings, read from the environment once
       constants.py   product decisions (9:16, caption budget, snap margins)
       db.py          the only module that imports sqlite3 — WAL, thread-local
@@ -36,6 +39,8 @@ qatf-backend/      the Python pipeline, CLI and API — everything below lives h
       fixups.py      2b. substitutions by value   text only, never timestamps
       edits.py       2c. corrections by position  text only, never timestamps
       health.py      2d. loop repair + timing flags  text only, never timestamps
+      enhance.py     2f. misheard words (asked for) + spelling (Finished)  a model, text only
+      emphasis.py    2g. big lines + title highlight (Finished)  a model, text only
       select.py      3.  pick clips               the configured provider
       cuts.py        4.  snap to word bounds      deterministic
       detect.py      4b. find faces               OpenCV, cached against the video
@@ -43,6 +48,8 @@ qatf-backend/      the Python pipeline, CLI and API — everything below lives h
       captions.py    5a. ASS generation           deterministic
       textlayout.py  5a'. word measurement + line layout  pure, no ASS or ffmpeg knowledge
       encode.py      5b. reframe + burn + encode  ffmpeg
+      finish.py      5d. prepare a Finished clip, 5f. deliver it  ffmpeg
+      motion.py      5e. client for qatf-motion   stdlib HTTP, never a renderer
     llm/             stage 3 providers — the only swappable part of the pipeline
       base.py        the contract: complete_json + declared Capabilities
       claude.py      Anthropic Messages API, official SDK
@@ -77,7 +84,17 @@ qatf-frontend/     the web UI. React + Vite + TS, served by nginx in Docker
   src/components/  OptionsForm, PlanEditor, TranscriptEditor, ClipGrid, …
   src/lib/rules.ts client-side mirrors of server rules (never the only line)
   nginx.conf       serves the SPA, proxies /api/* -> qatf:8000 with prefix stripped
+qatf-motion/       the Finished template and its render service. Node + Remotion,
+                   JS with checked types. OPTIONAL: nothing else needs it
+  server.mjs       POST /render (progress as NDJSON), GET /healthz, GET /media/<token>
+  server/          request checks, the file boundary, media tokens, request order
+  src/             the template. schedule.mjs decides what is on screen when;
+                   manifest.mjs is the contract with finish.build_manifest
+  music/           the music bed, synthesised per clip. no samples
+  reference/       the approved look, kept to compare against. never built
+  test/            vitest
 docker-compose.yaml  one `docker compose up` starts backend (:8000) + frontend (:3000)
+                     + motion (no published port)
 docs/              human-facing reference — see "Documentation" below
 ```
 
@@ -111,6 +128,7 @@ functions that use them.
 docker compose up                    # backend :8000 + web UI :3000
 cd qatf-frontend && npm run dev      # UI dev server; proxies /api to localhost:8000
 cd qatf-frontend && npm test         # vitest — the client-side rule mirrors
+cd qatf-motion && npm test           # vitest — schedule, manifest, file boundary
 ```
 
 ```bash
@@ -127,6 +145,10 @@ qatf talk.mp4 -o out/ --plan out/plan.json    # render a hand-edited plan
 qatf talk.mov -o reels/ --language ar --clips 8 --min-len 28 --max-len 52 \
   --denoise --vocab-file prompts/ar-tech.txt --fixups prompts/ar-fixups.txt \
   --font "Traditional Arabic"
+
+# Finished clips. -o must sit inside QATF_MOTION_ROOT
+QATF_MOTION_URL=http://localhost:3001 QATF_MOTION_ROOT=$PWD \
+  qatf talk.mov -o reels/ --language ar --finish template --channel-handle @yourchannel
 ```
 
 `--max-len 52`, not 60: `snap` moves cut points onto word boundaries *after* the
@@ -173,6 +195,8 @@ ruff check .
 # subject landed, and exercises stage 4b's decoder directly. Fixture B (real
 # face, so the detector too) additionally needs OpenCV and one network fetch
 # (cached after the first run); it skips rather than fails without them.
+# Fixture E renders two short Finished clips and needs a running qatf-motion
+# (QATF_MOTION_URL + QATF_MOTION_ROOT); it skips without one.
 # It honours QATF_FFMPEG, so it does not silently no-op where ffmpeg is off PATH.
 python tests/verify_render.py                 # ~40s
 
@@ -241,6 +265,14 @@ so the CLI gets the same treatment.
 | cut timings | `edits.diff` | check finiteness *before* comparing — NaN defeats `>` |
 | media root / downloads | `api/deps.py` | resolve first, check second — that is what catches symlinks |
 | source URL | `pipeline/fetch.validate_url` | https + exact-host allowlist. NOT `.endswith` |
+| motion root | `qatf-motion/server/paths.mjs`, `request.mjs` | `MOTION_ROOT` comes from the environment, never from a request. Resolve first, check second; a written file is never reached through a link |
+| `/media/<token>` | `qatf-motion/server/media.mjs` | a random token per file, dropped when its render ends. Never a path |
+| manifest | `qatf-motion/src/manifest.mjs` | bounds on times, words, pauses and phrases; an error names the field, never the value |
+| motion URL | `Settings`, from the environment only | it decides where job data is sent, so it is not in `EDITABLE` |
+| spelling fixes | `enhance.validate_spelling` | the guard, not the prompt, keeps a fix to the same word |
+
+`qatf-motion` has no authentication and Compose publishes no port for it. Do not
+add one. Caller text reaches its React template as text children only.
 
 Two habits behind those:
 
@@ -262,14 +294,23 @@ Two habits behind those:
 
 ## Architecture
 
-Five stages. **Three** model calls, and the boundary between them is the whole
-design: stage 2 (Whisper), stage 2f (`enhance` — optional, operator-triggered),
-and stage 3 (selection). Stages 1, 4 and 5 are model-free and must stay that way.
+Five stages, and the boundary around the model calls is the whole design:
+
+| Call | Runs |
+| --- | --- |
+| stage 2, Whisper | every job without a cached transcript or a usable caption track |
+| stage 3, selection | every job |
+| stage 2f, `enhance.suggest`: misheard words | only when an operator asks |
+| stage 2f, `enhance.spell`: spelling | automatically, once per **Finished** job |
+| stage 2g, `emphasis.ask`: big lines | automatically, for the clips of a **Finished** job never asked before |
+
+Stages 1, 4 and 5 ask no language model and must stay that way.
 
 `enhance` was added on 2026-08-22 and this line used to read "only two are AI".
-It earns its place because it cannot cross the line that matters: it changes
-`Word.text` and nothing else, so it can change what a caption reads and can
-never move a cut. Acoustic boundaries still come from Whisper alone.
+It was operator-triggered only until Finished clips (2026-12-18) made its spelling
+mode automatic there. Both modes and `emphasis` earn their place because they
+cannot cross the line that matters: they return text and nothing else, so they can
+change what a clip reads and can never move a cut. Acoustic boundaries still come from Whisper alone.
 
 ### Device selection (stage 2)
 
@@ -716,10 +757,100 @@ problems are always a stage-4 issue. Diagnose them separately.
 
 ---
 
+## Finished clips
+
+`finish: "captions" | "template"` (CLI `--finish`), default **`captions`**: today's
+single ffmpeg pass, untouched. `template` makes each clip ready to post: an
+opening title card, captions with a pill that slides from word to word, zooms at
+pauses, up to two **big lines** (short phrases that fill the screen as they are
+spoken), music, and an end card. The look was approved on one test clip on
+2026-12-18 and its source is kept in `qatf-motion/reference/` to compare against.
+The design and its reasons:
+`docs/superpowers/specs/2026-12-18-finished-clips-design.md`.
+
+```text
+2f  enhance.spell   fix spelling, once per job             a model, text only
+2g  emphasis.ask    big lines + the title's highlight      a model, text only
+    ... both before `planned`, or at render start on a job switched to Finished later
+5d  finish.py       cut + reframe at 1.2x, voice to -16 LUFS, pauses, face, manifest
+5e  motion.py       POST the manifest to qatf-motion, which draws and encodes
+5f  finish.py       stream-copy + hvc1 + BT.709, music mixed under the voice
+```
+
+The **manifest** is the one JSON document that crosses to `qatf-motion`: relative
+file names, the clip's words and pauses, the title, the phrases as word indexes.
+
+### It has failed if any of these happen, even if it works
+
+- **qatf needs Remotion.** Captions-only stays the default and must pass every
+  check on a machine with no Node, no Chrome and no motion service.
+- **The template moves a cut**, or **a model emits a timing**. `cuts.snap` owns the
+  boundaries. Both calls return text, and every time comes from Whisper's words.
+- **A silent fallback.** `finish_used` says which look was rendered and
+  `finish_note` says why, for the whole job or for the clips it names.
+- **A clip an iPhone cannot open.** Remotion tags H.265 `hev1`; 5f retags it `hvc1`.
+- **A render that needs the internet.** Chrome, the bundle and the font are in the
+  image. One exception: a Remotion company key makes each render report usage.
+  Never hard-code `"free-license"`; it would claim that every deployer qualifies.
+
+### Rules that are easy to break
+
+- **Spoken words outrank a big line.** Every captioned word outside a big line is
+  on screen for at least `CAPTION_HOLD` (0.5 s). When time is short,
+  `schedule.mjs` gives way in this order: captions start late and catch up, then
+  words are regrouped, then the big line gives up its `BIG_HOLD` (0.5 s after its
+  last word lands), then the phrase is dropped back into the captions. A dropped
+  phrase loses its dimming and its music hit too, because the template, the
+  dimming and the composer all read `keptEmphasis`. A caption and a big line are
+  never up together.
+- **The opening leaves in the first pause between 2 s and 5 s, else at 2.5 s.** A
+  phrase whose first word starts before that gets no big line and no hit.
+- **Pauses are silences plus the gaps between Whisper's words**
+  (`finish.with_word_gaps`). A car is louder than `PAUSE_DB`, so silence detection
+  alone found none there and the template never moved. A caption-track job has no
+  word ends, so it gets silences only.
+- **Phrases are stored as text and found again at every render**, so a re-snap
+  cannot point one at the wrong words. `emphasis: null` means never asked; `[]`
+  means asked, or cleared by a person, and stays empty.
+- **The spelling guard decides, not the prompt** (`enhance.validate_spelling`): one
+  token in, one token out, the same `arabic.spelling_key`, no added vowel mark but
+  tanween fath. A hand edit always wins, and a fix a person undid is not made
+  again. It cannot fix a misheard word, and a few families hold two real words
+  (على/علي, أن/إن), so every fix is stored as `by: "spelling"`, shown, and undoable.
+- **Titles are written in the language spoken in the video** (owner's decision),
+  so an Arabic video gives files named `NN-clip.mp4`. `title_direction` follows the
+  title, not the clip, and is a **required** manifest field: deploy the backend and
+  `qatf-motion` together, or every Finished clip is refused and falls back.
+- **To re-render a job as it is, `POST /render` with no body.** Any body, even
+  `{}`, replaces the job's options, and the default `finish` is `captions`.
+- The API falls back to captions-only when the service is not ready. The CLI does
+  too, but **refuses** up front without `QATF_MOTION_ROOT` or with `-o` outside it:
+  nothing correct can be done there.
+- `source` and `WxH` render at 1080p, 10-bit renders as 8-bit, and `--preset`
+  applies to H.264 only. The first two are noted on the job.
+
+### Measured
+
+Full conditions in `docs/quality.md`, "Finished clips".
+
+```text
+1080p            3.6x a captions-only render     motion container peaks at  7.7 GiB
+4K               4.4-4.5x                        14.3 GiB
+one encode       VMAF 97.6, against 97.2 for H.264 then x265
+spelling         21 of 511 words changed, 21 right, 0 refused
+last row of a big line, fully visible            0.00-0.29 s before, 0.53 s after
+caption lag behind speech, worst on that job     0.83 s
+```
+
+About 96% of a Finished clip is Chrome drawing frames, so `--preset` is not the
+lever here.
+
+---
+
 ## Stage 3 providers
 
-Stage 3 is the only model call in the *automatic* pipeline (`enhance` is
-operator-triggered, never part of a job run), and its contract is one line:
+Stage 3 is the only language-model call in a captions-only job (a Finished job adds
+two text-only ones, through the same provider), and its contract is one line:
 transcript in, JSON clip list out. That is what makes the provider swappable —
 and it bounds the blast radius. **A provider swap cannot affect cut accuracy or
 rendering**, because stages 1, 4 and 5 are model-free. It changes only *which
@@ -899,7 +1030,7 @@ keys in `config.EDITABLE`. Clearing an override deletes the row and falls back.
 
 Three things that bound it, none of them optional:
 
-- **`media_root` and `data_dir` are not editable.** `media_root` is a security
+- **`media_root`, `data_dir`, `motion_url` and `motion_root` are not editable.** `media_root` is a security
   boundary, so an endpoint that can widen it is an endpoint that can switch the
   sandbox off. The allowlist is enforced on write *and* on read — a hand-edited
   row naming a non-editable key is inert.
@@ -926,7 +1057,8 @@ duration depends on somebody else's network. Set `auto_render: false` to stop at
 Settings come from `qatf.config.Settings`; `create_app(settings=...)` takes an
 explicit one, which is how the tests point at a scratch directory without
 touching `os.environ`. Env names: `QATF_DATA_DIR`, `QATF_MEDIA_ROOT`,
-`QATF_WORKERS`, `QATF_MAX_UPLOAD_MB`, `QATF_MODEL`, `QATF_HOST`, `QATF_PORT`.
+`QATF_WORKERS`, `QATF_MAX_UPLOAD_MB`, `QATF_MODEL`, `QATF_HOST`, `QATF_PORT`,
+`QATF_MOTION_URL`, `QATF_MOTION_ROOT`.
 
 Routers raise `QatfError` subclasses and a single exception handler maps
 `status_code`. Don't reintroduce per-case `HTTPException` mapping for domain
@@ -936,7 +1068,7 @@ failures — HTTP concerns stay out of the pipeline entirely.
 
 Deliberate, given the dependency budget. Know them before promising anything:
 
-- **Jobs do not survive a restart.** State is a JSON file per job, but the worker
+- **Jobs do not survive a restart.** State is a row in `qatf.db`, but the worker
   is an in-process thread pool. On startup anything left running is marked
   `failed: interrupted by a server restart`. That is honest, not a bug — but it
   is the first thing to fix if this ever runs behind a real deployment.
@@ -987,6 +1119,13 @@ no error to explain it. `RUNNING_STATES` in `src/api/types.ts` exists for the
 same reason — three components had each hand-rolled "is this job running?"
 differently, and one of them locked the plan editor on failed jobs the API
 would have let you fix.
+
+**Finished, in the UI.** New job offers *Captions only* or *Finished*, with the
+channel handle and a music switch. While `motion_ready` is false, Finished cannot be
+newly picked, and a job that already had it picked may still start. The plan editor
+shows the big lines and the title's highlight as text fields, never a time. The
+transcript editor marks automatic spelling fixes, and putting the original word back
+undoes one. The job page shows `finish_note` and the spelling counts.
 
 ### Design system
 
@@ -1101,8 +1240,9 @@ Be honest about this in any session. It is the difference between a demo and a t
   with a seeded transcript cache standing in for stage 2 and `--plan` for stage
   3). Output is 1080x1920, 30fps, yuv420p, audio intact, captions burned in.
 - Both filtergraphs (`crop`, `blur`) produce 1080x1920 output with correct duration
-- `tests/verify_render.py` (19 checks with neither optional dependency, 27 with
-  OpenCV, 22 with fontconfig+uharfbuzz but no OpenCV, 30 with both): the `track`
+- `tests/verify_render.py` (19 checks with neither optional
+  dependency, 27 with OpenCV, 22 with fontconfig+uharfbuzz but no OpenCV, 30 with
+  both, 43 with both and the motion service): the `track`
   path rendered through real ffmpeg and measured — the tracked render holds the
   subject in every probed frame and the `crop` control provably loses it. Plus
   stage 4b's decoder, which needs ffmpeg but **not** OpenCV and so runs where
@@ -1120,7 +1260,10 @@ Be honest about this in any session. It is the difference between a demo and a t
   captions" above and open risk #1. **Fixture D** (8 checks, needs neither)
   finds the full stop on a rendered Arabic line and asserts it is at the LEFT
   end, for `box` and `pop`, after an Arabic word and after a Latin one. Its
-  control is the same file with the direction marks stripped, and must fail.
+  control is the same file with the direction marks stripped, and must fail. **Fixture E** (13 checks, needs a running
+  `qatf-motion`) renders two short clips, Arabic and English, through the service and
+  reads the result: `hvc1`, BT.709, source rate, length, which way the pill sweeps,
+  and that the zoom moves. Its control, the captions-only render, must fail the last two.
 - Captions burn in and render inside frame — confirmed by extracting PNGs and
   looking at them, in English **and** Arabic
 - RTL word order, after the fix — Arabic reads correctly right-to-left with
@@ -1131,14 +1274,14 @@ Be honest about this in any session. It is the difference between a demo and a t
   corrupted job record, that concurrent renders are refused with 409, and holds
   budgets for per-job list cost, `/healthz` serial cost and poll latency during
   an upload.
-- `tests/smoke_db.py` (23 checks): `core/db.py` in isolation from `jobs` and
+- `tests/smoke_db.py` (31 checks): `core/db.py` in isolation from `jobs` and
   `pipeline` — WAL and `busy_timeout` are actually on, the schema version is
   stamped, connecting twice neither duplicates nor drops a table, a v1 database
   migrates forward to v2 without losing a row a v1 client wrote, each thread
   gets its own connection object while the same thread reuses one, a failed
   transaction leaves nothing behind, and a corrupt file raises rather than
   quietly returning an empty database.
-- `tests/smoke_pipeline.py` (607 checks): timestamp formatting and carry, slugify,
+- `tests/smoke_pipeline.py` (915 checks): timestamp formatting and carry, slugify,
   caption grouping under both budgets, ASS escaping, RTL detection and the
   no-per-word-tags rule, filtergraph escaping and mode rejection, encoder flags
   (no forced `-r`, crf forwarded), device resolution and the CUDA-to-CPU
@@ -1166,14 +1309,16 @@ Be honest about this in any session. It is the difference between a demo and a t
   caller's font name back). Plus a check that computes the WCAG contrast ratio
   of white against `PILL_FILL` from the actual formula rather than pinning the
   hex literal, so a future edit that quietly weakens the contrast fails the
-  suite instead of only disagreeing with a comment.
-- `tests/smoke_llm.py` (38 checks): provider request shapes with the SDK client
+  suite instead of only disagreeing with a comment. Also the Finished path with the
+  service faked: the manifest, the end-card and direction rules, the ffmpeg commands,
+  the HTTP client, the spelling guard and the phrase matcher.
+- `tests/smoke_llm.py` (80 checks): provider request shapes with the SDK client
   faked — that Anthropic gets `output_config.format` and no sampling params,
   that GPT-5 gets `max_completion_tokens`, that Kimi/GLM/Ollama downgrade to
   `json_object` rather than erroring, that vLLM keeps `json_schema`, refusal and
   truncation handling, the context guard, and `parse_response` across all three
   output tiers. Proves request *shape*, not that any endpoint accepts it.
-- `tests/smoke_api.py` (205 checks): job state machine, transcript cache round
+- `tests/smoke_api.py` (399 checks): job state machine, transcript cache round
   trip, the transcript correction round trip (correction reaches the burned-in
   captions, cut points provably unchanged, retiming/add/remove all refused, the
   overlay stays out of the cache file), plan replace with and without re-snap,
@@ -1195,8 +1340,15 @@ Be honest about this in any session. It is the difference between a demo and a t
   and that `caption_pill_ready` reaches `GET /healthz` as a real boolean, not a
   key the response model silently drops. It fakes
   `pipeline.audio.run`, `pipeline.encode.run`, `pipeline.asr.transcribe` and
-  `pipeline.select.pick_clips`, so it proves nothing about those four.
-- `qatf-frontend`'s `npm test` (54 checks, vitest): the client-side rule
+  `pipeline.select.pick_clips`, so it proves nothing about those four. Also
+  the Finished job: options, `finish_used`, `finish_note`, `spelling`, the order of the
+  text passes, and both kinds of fallback.
+- `qatf-motion`'s `npm test` (97 checks, vitest; run in its Linux test image, where the
+  symlink tests do not skip): what is on screen when, with a sweep that puts a phrase
+  at every position and asserts that no spoken word is lost; text layout; the
+  manifest's bounds; the music's events; and the server's file boundary, media tokens
+  and request order. No Chrome: it proves the plan of a clip, not the picture.
+- `qatf-frontend`'s `npm test` (79 checks, vitest): the client-side rule
   mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic,
   and the API client. Type-checked separately by `npm run build` (`tsc --noEmit`
   then `vite build`), which is what catches a wire-contract mirror — like
@@ -1222,6 +1374,17 @@ Be honest about this in any session. It is the difference between a demo and a t
   validator echoes a rejected value back. **Stage 5a is NOT clean** — see open
   risk #4.
 
+- **Finished clips have run on the owner's real material** (2026-12-19): a
+  four-minute Arabic recording made in a car, through the API and both containers,
+  three clips twice. Job `ae4d38afd4f9` had English titles; `dd7ba537b940` has
+  Arabic ones and was rendered again on the final code. Every clip came back
+  `finish_used: template` with an empty note: 1080x1920, 30000/1001, H.265 tagged
+  `hvc1`, BT.709, and a full decode without an error. Titles, pills, big lines and
+  their hand-overs were looked at in extracted frames, and the owner listened to
+  clip 1 of the first job and approved the music. Also rendered and looked at: an
+  English title on an Arabic recording, 1080p and 4K, and a clip whose Chrome, then
+  whose whole service, was killed mid-render (captions-only, with a note).
+
 **UNVERIFIED — never executed:**
 - **Every provider except OpenRouter and Ollama, against its real endpoint.**
   OpenRouter has served a real request (Claude Opus 5, json_object tier).
@@ -1234,6 +1397,14 @@ Be honest about this in any session. It is the difference between a demo and a t
   already stale when checked (`kimi-k2` → `kimi-k3`), so expect the same of the
   others.
 - Arabic *selection* quality on any non-Claude provider (see Stage 3 providers).
+- **Finished clips, beyond what is listed above.** Nobody has listened to any other
+  clip, and no file has been opened on a real iPhone: `hvc1` is read off the file,
+  not seen on a device. Never timed or rendered on real footage: H.264, 1440p,
+  `track`, `blur`, a GPU drawing the template, two Finished jobs at once. Never run: a
+  Latin-language recording, a caption-track (YouTube) job, a title in a third
+  language. A dropped phrase, two big lines close together, and a big line on a
+  clip's last words are proved by tests only. What Linux does to a render that
+  runs out of memory is untested: only kills by hand were.
 - Whisper word-timestamp *accuracy* on Arabic. Transcription spelling is now
   measured, but nobody has checked whether the word boundaries `snap` relies on
   land where the words actually start. Clip edges are the thing to inspect.
@@ -1396,8 +1567,9 @@ mis-framed clips.
 
 ### 3. Missing basics
 
-No loudness normalization (`loudnorm` is a one-line filter add, highest
-value-per-effort item here), no silence trimming, no scene-change detection.
+No loudness normalization on **captions-only** clips (`loudnorm` is a one-line
+filter add, highest value-per-effort item here; Finished clips have it), no silence
+trimming, no scene-change detection.
 
 ### 4. Caption cues overlapped — FIXED 2026-08-20
 
@@ -1529,6 +1701,11 @@ C++                           right      right           ++C        right
 
 ## Gotchas found the hard way
 
+- **`av` is pinned below 19.** PyAV 19 dropped the `metadata_errors` argument that
+  faster-whisper 1.2.1 still passes to `open()`, so every transcription died on it.
+  Lift the pin only with a faster-whisper that stops passing it.
+- **Recreating the `qatf` container loses the speech model** (~3 GB, its cache is not
+  on a volume). Use `docker compose restart qatf` when nothing in the image changed.
 - **ASS `WrapStyle`.** Must be `0`. With `2` (no wrapping) caption lines overflow
   the 1080px frame and get clipped at both edges. Caught only by looking at a
   rendered frame.

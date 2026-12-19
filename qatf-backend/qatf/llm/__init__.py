@@ -1,15 +1,15 @@
-"""Pluggable LLM providers for stage 3.
+"""Pluggable LLM providers: stage 3, and the text passes 2f and 2g.
 
     base.py           the contract: complete_json + declared Capabilities
     claude.py         Anthropic Messages API, official SDK
     openai_compat.py  everything speaking /v1/chat/completions
     presets.py        named endpoints (openai, kimi, glm, ollama, vllm, ...)
 
-Stage 3 is the only model call in the pipeline and its contract is tiny —
-transcript in, JSON clip list out — which is what makes swapping providers a
-config change rather than a rewrite. Stages 1, 4 and 5 stay model-free, so a
-provider swap cannot affect cut accuracy or rendering; it only changes *which
-passages* get picked.
+The contract is tiny — a prompt in, JSON out — which is what makes swapping
+providers a config change rather than a rewrite. Stages 1, 4 and 5 stay
+model-free, so a provider swap cannot affect cut accuracy; it changes *which
+passages* get picked and, through 2f (`enhance`) and 2g (`emphasis`), which words
+a caption shows and which of them become big lines.
 
     QATF_LLM_PROVIDER=anthropic   # or openai, kimi, glm, ollama, vllm
     QATF_LLM_MODEL=...            # override the preset default

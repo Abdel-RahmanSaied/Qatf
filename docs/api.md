@@ -33,6 +33,7 @@ The pipeline takes minutes, so **nothing is synchronous**. Every start returns
 | `POST` | `/jobs/{id}/cancel` | `cancelJob` | cooperative |
 | `GET` | `/jobs/{id}/transcript` | `getTranscript` | words, as they will be captioned |
 | `PUT` | `/jobs/{id}/transcript` | `correctTranscript` | fix misheard words |
+| `POST` | `/jobs/{id}/transcript/suggest` | `suggestCorrections` | ask the model which words look misheard |
 | `GET` | `/jobs/{id}/plan` | `getPlan` | |
 | `PUT` | `/jobs/{id}/plan` | `replacePlan` | the hand-edit round trip |
 | `POST` | `/jobs/{id}/render` | `renderPlan` | replaces previous outputs |
@@ -303,6 +304,94 @@ model skip a good moment, fix the word and edit the plan directly.
 
 ---
 
+## Finished clips
+
+`finish` picks how a job renders. `captions`, the default, burns captions in and
+nothing else. `template` makes **Finished** clips, ready to post: an opening title
+card, captions, zooms, music, an end card, and up to two **big lines** per clip,
+which are short phrases that fill the screen as they are spoken.
+
+```bash
+curl -s localhost:8000/healthz | jq .motion_ready      # true, or you get captions only
+
+curl -X POST localhost:8000/jobs \
+  -H 'content-type: application/json' \
+  -d '{"path": "talk.mov", "language": "ar", "finish": "template",
+       "channel_handle": "@yourchannel"}'
+```
+
+Put the options at the top level of the body, as here. `POST /jobs` ignores a field
+it does not know, so options nested under another key are answered `202` and the job
+runs with the defaults.
+
+Finished clips are drawn by a second, optional service — see
+[operations.md](operations.md#the-motion-service). They take several times longer
+than captions-only ones; [quality.md](quality.md#finished-clips) has the timings.
+
+### What the options do on a Finished job
+
+| Option | On a Finished job |
+| --- | --- |
+| `channel_handle` | shown on the end card |
+| `music` | `false` leaves the music out |
+| `captions` | `false` removes the word-by-word captions only. The title, big lines and end card stay |
+| `resolution` | `1080p`, `1440p` or `4k`. `source` and `WxH` are made at 1080p, and `finish_note` says so |
+| `ten_bit` | made in 8-bit, and `finish_note` says so |
+| `preset` | used for `h264` only. The template has no preset for `h265` |
+| `caption_style`, `font`, `per_line` | used only by a clip that falls back to captions |
+
+The **end card** shows the source video's title, when the job came from a YouTube
+URL (`source_title` on the job), and the channel handle. With neither, there is no
+end card.
+
+### What the job record says
+
+| Field | |
+| --- | --- |
+| `finish_used` | the look that was rendered: `template` or `captions`. Empty before a render |
+| `finish_note` | why it is not exactly what you asked for, in words, for the whole job or for the clips it names. Empty when there is nothing to say |
+| `spelling` | `null` if the spelling check never ran, else `{fixed, refused, note}` |
+| `caption_style_used` | empty when the template drew every clip |
+
+**A job that cannot be Finished still finishes.** If the service is not ready when the
+render starts, every clip is made with captions only. If one clip fails, that clip
+is, and the others carry on. Either way the job ends `done`, so **read
+`finish_used` and `finish_note`**, not only `state`.
+
+### Big lines and the title highlight
+
+Each clip in the plan carries two more fields. A model fills them in before the job
+reaches `planned`, so you can review them, and `PUT /jobs/{id}/plan` accepts your
+edits:
+
+```json
+{ "start": 12.4, "end": 48.9, "title": "قالوا PHP ماتت.. وهي لسه عايشة",
+  "emphasis": ["لسه في ناس بتذاكر"],
+  "title_accent": "وهي لسه عايشة" }
+```
+
+- **`emphasis`** holds up to 2 phrases of at most 120 characters, quoted from what is
+  said in the clip. `null` means nobody has asked yet, so the next render asks the
+  model. `[]` means no big lines, and stays that way.
+- **`title_accent`** is the part of the title drawn highlighted, quoted from the title.
+
+They are text, so editing them never moves a cut. Each render looks the phrase up in
+the clip's words again. One that is no longer there is skipped, and only the server
+log says so. A phrase spoken while the opening title is still up, or one that would
+leave other spoken words unreadable, also stays in the ordinary captions.
+
+### Spelling is fixed automatically
+
+A Finished job runs one spelling check over the transcript, once. It may only
+respell a word as the same word (`الان` → `الآن`), never replace, add or remove one.
+Fixes are stored with your own corrections, so `GET /jobs/{id}/transcript` lists
+them in `edits` with `"by": "spelling"` (yours are `"by": "hand"`).
+
+To undo one, put the original word back and `PUT` the transcript. It stays undone,
+and your own corrections are never overwritten. Captions-only jobs are not checked.
+
+---
+
 ## Server settings
 
 Three endpoints change what stage 3 uses, without editing `.env` or rebuilding.
@@ -425,7 +514,9 @@ run on a GPU.
 ## The hand-edit round trip
 
 This is the part worth understanding, because it is what makes iteration cheap:
-everything from `planned` onward costs **no model call and no re-transcription**.
+everything from `planned` onward costs **no re-transcription**, and on a captions-only
+job **no model call**. A Finished job asks the model during a render only about clips
+it has never asked about, such as one you added.
 
 ```mermaid
 sequenceDiagram
@@ -468,9 +559,13 @@ curl -X POST localhost:8000/jobs/$ID/render
 clips you want, in the order you want them numbered.
 
 `POST /render` **deletes the previous clips first.** Download anything you want
-to keep before re-rendering. Passing an `options` body replaces the job's whole
-options object — send the full set, not a patch — and only the stage-5 fields
-take effect, since the transcript and plan already exist.
+to keep before re-rendering.
+
+> **To render a job again as it is, send no body at all.** A body replaces the job's
+> whole options object, and that includes `{}`: every field you leave out goes back
+> to its default, so `{}` turns a Finished job into a captions-only one. To change an
+> option, send the full set. Only the options for rendering take effect, since the
+> transcript and plan already exist.
 
 ---
 
@@ -502,6 +597,10 @@ request. Same names and defaults as the CLI flags.
 | `captions` | `true` | |
 | `per_line` | `4` | 1–8 words |
 | `caption_style` | `box` | `box` · `pill` · `marker` · `youtube` · `pop` — see [below](#caption-style-word-placed-looks-or-pop) |
+| `finish` | `captions` | `captions` · `template` — see [Finished clips](#finished-clips) |
+| `template` | `saffron` | the only one so far. Ignored unless `finish` is `template` |
+| `channel_handle` | `null` | `@` then 1–30 English letters, digits, `.`, `_` or `-`. Ignored unless `finish` is `template` |
+| `music` | `true` | ignored unless `finish` is `template` |
 | `auto_render` | `true` | `false` stops at `planned` |
 
 `min_len > max_len` is rejected at the boundary, as is an unparseable
@@ -576,6 +675,7 @@ and the individual flags.
   "cuda_devices": 1,
   "transcribe_device": "cuda",
   "caption_pill_ready": true,
+  "motion_ready": true,
   "providers": [ ... ]
 }
 ```
@@ -598,6 +698,10 @@ a second under load — see
   fontconfig cannot resolve Tajawal (their face), and every job that asks for
   one will silently fall back to `pop` — see
   [Caption style](#caption-style-word-placed-looks-or-pop).
+- **`motion_ready`** — whether the motion service is up and can render
+  [Finished clips](#finished-clips). `false` also means no `QATF_MOTION_URL` is set.
+  It never makes `status` `degraded`, because captions-only jobs do not need it. The
+  answer can be up to half a minute old; a render checks again when it starts.
 - **`providers`** carries the whole stage-3 roster with each entry's
   structured-output tier, so a client can offer a provider picker without
   hardcoding one.
@@ -616,6 +720,8 @@ a second under load — see
 | `QATF_LLM_PROVIDER` | `anthropic` | see [providers.md](providers.md) |
 | `QATF_LLM_MODEL` | preset default | `QATF_MODEL` is the pre-0.5 name, still honoured |
 | `QATF_LLM_BASE_URL` | preset default | |
+| `QATF_MOTION_URL` | unset | where the motion service is, as `http://host:port`. Not changeable through `/settings` |
+| `QATF_MOTION_ROOT` | the data directory | the folder both services share. The data directory must be inside it |
 
 `Settings` is a plain frozen dataclass, not pydantic-settings — pydantic is an
 API-only dependency and the CLI must not need it.
@@ -640,6 +746,7 @@ $QATF_DATA_DIR/
       qatf.db                      this job's own database — transcripts,
                                     word_edits, detections
       *.ass                        generated subtitles
+      finish/                      a Finished clip's working files, removed clip by clip
     clips/
       01-slug.mp4
 ```
@@ -694,8 +801,9 @@ everything cached in it — plus the job's row and cancel flag from the root
    **not implemented**. Run one server process per `QATF_DATA_DIR` until it is;
    scaling beyond one process needs that first.
 
-**The API has never run against a real video, a real GPU or a real API key.**
-Every stage boundary is exercised by `tests/smoke_api.py` (154 checks), which
-fakes `pipeline.audio.run`, `pipeline.encode.run`, `pipeline.asr.transcribe` and
-`pipeline.select.pick_clips` — so it proves nothing about those four. The CLI has
-run the whole thing end to end; the server has not.
+**What has run for real.** The server has taken real Arabic recordings through every
+stage, with a real provider, for captions-only and for Finished clips. What is still
+unproved is listed under [Status](../README.md#status-working-prototype).
+`tests/smoke_api.py` fakes `pipeline.audio.run`, `pipeline.encode.run`,
+`pipeline.asr.transcribe` and `pipeline.select.pick_clips`, so it proves nothing
+about those four.

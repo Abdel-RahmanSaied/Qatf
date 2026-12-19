@@ -59,9 +59,9 @@ deterministic — and that split is the whole design.
 | 4 | snap cuts to word boundaries | deterministic | no |
 | 5 | reframe, caption, encode | ffmpeg | no |
 
-Only stage 3 is a model call. Because stages 1, 4 and 5 are model-free,
-**changing provider cannot affect cut accuracy or rendering** — it changes only
-*which passages* get picked.
+Only stage 3 asks a language model. Because stages 1, 4 and 5 do not,
+**changing provider cannot affect cut accuracy** — it changes *which passages*
+get picked. A Finished job, below, adds two text-only calls.
 
 ## The core invariant
 
@@ -90,8 +90,25 @@ queued → extracting → transcribing → selecting → planned → rendering �
 ```
 
 Set `auto_render: false` to stop at `planned`, review the plan, `PUT` an edited
-one, then `POST /jobs/{id}/render`. Re-rendering needs no model call and no
-re-transcription, which is what makes the round trip cheap.
+one, then `POST /jobs/{id}/render`. Re-rendering needs no re-transcription and,
+apart from what a Finished job has not asked yet, no model call. That is what
+makes the round trip cheap.
+
+## Finished clips
+
+`finish: "template"` makes each clip look edited: an opening title, zooms, up to
+two **big lines** (short phrases shown in large type as they are spoken), music,
+and an end card. `finish: "captions"`, the default, burns captions in and nothing
+else.
+
+It adds two model calls, both text only. One fixes spelling, once per job; the
+other picks the big lines, for each clip whose `emphasis` is `null`. Neither
+returns a time, so neither can move a cut, and a failed call never fails the job.
+
+It also needs the optional motion service: check `motion_ready` on
+`GET /healthz`. Without it the job still finishes, with captions only.
+`finish_used` says which look was rendered and `finish_note` says why, for the
+whole job or for the clips it names.
 
 ## Before you submit an hour of audio
 

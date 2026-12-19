@@ -1,7 +1,9 @@
 # Architecture
 
-Five stages. Two of them touch a model. Keeping that boundary clean is the whole
-design — everything else in this document follows from it.
+Five stages. Two of them run a model on every job: one hears the words, one picks
+the moments. A few optional steps run one too, and none of them can decide where a
+cut lands. Keeping that boundary clean is the whole design — everything else in
+this document follows from it.
 
 ```mermaid
 flowchart LR
@@ -23,13 +25,16 @@ flowchart LR
 | 1 | [`pipeline/audio.py`](../qatf-backend/qatf/pipeline/audio.py) | demux to 16 kHz mono wav, optionally denoised | no | yes |
 | 2 | [`pipeline/asr.py`](../qatf-backend/qatf/pipeline/asr.py) | transcribe with word-level timings | Whisper | no |
 | 2d | [`pipeline/health.py`](../qatf-backend/qatf/pipeline/health.py) | find decoder damage — repetition loops (blanked) and impossible word timings (reported, not corrected) | no | yes |
+| 2f | [`pipeline/enhance.py`](../qatf-backend/qatf/pipeline/enhance.py) | suggest misheard words when asked; fix spelling on [Finished](#finished-clips) jobs. Text only | your LLM | no |
 | 3 | [`pipeline/select.py`](../qatf-backend/qatf/pipeline/select.py) | pick which passages become clips | **your LLM** | no |
+| 2g | [`pipeline/emphasis.py`](../qatf-backend/qatf/pipeline/emphasis.py) | pick the phrases a Finished clip shows in large type. Runs after stage 4. Text only | your LLM | no |
 | 4 | [`pipeline/cuts.py`](../qatf-backend/qatf/pipeline/cuts.py) | snap cut points onto word boundaries | no | yes |
 | 4b | [`pipeline/detect.py`](../qatf-backend/qatf/pipeline/detect.py) | find faces (`--reframe track` only) | YuNet | no |
 | 4c | [`pipeline/framing.py`](../qatf-backend/qatf/pipeline/framing.py) | solve those into a crop path | no | yes |
 | 5 | [`pipeline/captions.py`](../qatf-backend/qatf/pipeline/captions.py) + [`encode.py`](../qatf-backend/qatf/pipeline/encode.py) | ASS generation, reframe, burn, encode | no | yes |
+| 5d–5f | [`pipeline/finish.py`](../qatf-backend/qatf/pipeline/finish.py) + [`motion.py`](../qatf-backend/qatf/pipeline/motion.py) | the other way to render: a [Finished clip](#finished-clips) | no | yes |
 
-Stage 4b is the third place a model runs and the only vision one. It is split
+Stage 4b is the only vision model. It is split
 from 4c for the reason stage 3 is split from stage 4: *a face is here and that
 one is talking* is a semantic claim, and turning it into geometry under limits
 the detector never sees is not. Semantic in, geometric out, so stage 5 stays
@@ -150,6 +155,7 @@ loose at the package top level.
 ```text
 qatf/
   core/            depends on nothing. imports no pipeline, no jobs, no HTTP
+    arabic.py      when two spellings are the same word
     config.py      Settings, read from the environment once
     constants.py   product decisions (9:16, caption budget, snap margins)
     db.py          the only module that imports sqlite3 — WAL, thread-local
@@ -164,12 +170,16 @@ qatf/
     fixups.py      2b. substitutions by value   text only, never timestamps
     edits.py       2c. corrections by position  text only, never timestamps
     health.py      2d. decoder-damage repair    blank a repetition loop, report a bad timing
+    enhance.py     2f. misheard words, spelling LLM, text only
+    emphasis.py    2g. big lines                LLM, text only
     select.py      3.  pick clips               LLM
     cuts.py        4.  snap to word bounds      deterministic
     detect.py      4b. find faces               OpenCV, cached against the video
     framing.py     4c. solve the crop path      deterministic
     captions.py    5a. ASS generation           deterministic
     encode.py      5b. reframe + burn + encode  ffmpeg
+    finish.py      5d, 5f. Finished clips       ffmpeg
+    motion.py      5e. client for qatf-motion   standard-library HTTP
   llm/             stage 3 providers — the only swappable part of the pipeline
     base.py        the contract: complete_json + declared Capabilities
     claude.py      Anthropic Messages API, official SDK
@@ -192,6 +202,9 @@ qatf.py            legacy shim for `python qatf.py`
 tests/             smoke_db.py, smoke_pipeline.py, smoke_llm.py, smoke_api.py,
                    _harness.py
 ```
+
+The Finished template and its server live outside the Python package, in
+[`qatf-motion/`](../qatf-motion/README.md).
 
 The package directory **shadows the sibling `qatf.py`** on import — Python's path
 finder checks directories before same-named modules — which is what stops the
@@ -334,6 +347,52 @@ against them.
 
 ---
 
+## Finished clips
+
+A job renders its clips one of two ways. **Captions-only**, the default, is the
+single ffmpeg pass above. **Finished** (`finish: "template"`) makes a clip that is
+ready to post: an opening title card, captions, zooms, music, an end card and up to
+two **big lines**, which are short phrases that fill the screen as they are spoken.
+
+ffmpeg cannot draw that, so a second, optional service does:
+[`qatf-motion/`](../qatf-motion/README.md), a Node server that renders a web-page
+template frame by frame with [Remotion](https://www.remotion.dev) and a headless
+Chrome.
+
+```mermaid
+flowchart LR
+    P[plan + corrected words] --> D["5d · prepare<br/>ffmpeg: cut, reframe,<br/>level the voice"]
+    D -->|manifest| M["5e · qatf-motion<br/>draws the frames,<br/>writes the music"]
+    M --> F["5f · deliver<br/>ffmpeg: mix, tag"]
+    F --> O[finished clip]
+    M -.unavailable or failed.-> C["captions-only render"]
+    C --> O2["captions-only clip<br/>+ finish_note"]
+```
+
+The backend and the service share a folder. What crosses between them is one JSON
+document, the **manifest**: file names inside that folder, the clip's words and
+pauses, its title, and which words are big lines. The service is never given
+the source video or a provider key.
+
+Four rules hold it in place:
+
+- **It is optional.** Without Node, Chrome or the service, captions-only works
+  exactly as before. A job that asked for Finished still completes, with captions,
+  and its record says why.
+- **It cannot move a cut.** It receives boundaries that stage 4 already snapped.
+- **Its two model calls return text.** One respells words
+  ([what the guard allows](security.md#the-spelling-pass)), the other quotes phrases
+  from the transcript. Code then finds those phrases in the words and takes the
+  times from there, at every render.
+- **Spoken words outrank a big line.** Every captioned word outside a big line stays
+  on screen for at least half a second. If a big line would prevent that, the line
+  gives way.
+
+ffmpeg crops first so that Chrome never decodes the full-size source. What a Finished
+clip costs in time and memory is in [quality.md](quality.md#finished-clips).
+
+---
+
 ## The job model
 
 ```mermaid
@@ -355,9 +414,10 @@ stateDiagram-v2
     done --> [*]
 ```
 
-`auto_render: false` stops at `planned`. Everything from `planned` onwards costs
-no model call and no re-transcription, which is what makes the hand-edit round
-trip cheap.
+`auto_render: false` stops at `planned`. Everything from `planned` onwards costs no
+re-transcription, and no model call for a captions-only job, which is what makes the
+hand-edit round trip cheap. A Finished job calls the model during a render only for
+what it has not asked yet: a clip you added, or a job you have just switched.
 
 ### Three things it deliberately does not do
 
@@ -422,10 +482,11 @@ Untuned and unmeasured beyond that: every constant in the `TRACK_*` block of
 which is why none of them appears in [quality.md](quality.md). Deliberately still
 behind selection quality — a perfectly tracked bad clip is still a bad clip.
 
-**3 · Missing basics.** No loudness normalisation (`loudnorm` is a one-line filter
+**3 · Missing basics.** No loudness normalisation on captions-only clips (`loudnorm` is a one-line filter
 add and the highest value-per-effort item here), no silence trimming, no
 scene-change detection.
 
 Related and already visible: `slugify` is ASCII-only, so an all-Arabic title
-produces `02-clip.mp4`. Fine while filenames are internal; not fine once a user
+produces `02-clip.mp4`. Titles are written in the language of the video, so every
+Arabic video does this. Fine while filenames are internal; not fine once a user
 sees them.

@@ -712,6 +712,32 @@ taken from YouTube carry no word ends, so a noisy YouTube job still gets few.
 right and 0 wrong, all hamza, madda or tanween (`فعلا` → `فعلًا`, `الان` →
 `الآن`). It cannot fix a misheard word: `السوابت` for `الثوابت` stayed.
 
+The guard keeps a fix inside one family of spellings, and **a few families hold two
+real words**: على "on" and علي "Ali", أن and إن, كتابه "his book" and كتابة
+"writing". There the model's reading of the sentence decides, and the guard would
+let a wrong one through. None of the 21 was one of these.
+
+**How long a big line can be read.** A big line used to leave when the next word
+started, so its last row was fully visible for 0.00 to 0.29 s on the six lines of
+one real job. Each now gets 0.53 s: it holds for 0.5 s (`BIG_HOLD`) after its last
+word lands. The words spoken meanwhile are captioned late, by 0.83 s at worst on
+that job.
+
+Placing every possible phrase of 2 to 5 words on the sample clip and three real
+clips, at recorded speed and 1.3x (2912 placements):
+
+```text
+                                                 before    after
+a word outside the big line is never shown          915        0
+a word outside the big line gets under 0.5 s       2604        0
+big lines kept                                     2636     2466
+```
+
+"After" is the rule that spoken words outrank a big line (`CAPTION_HOLD`, 0.5 s).
+The tightest case it allows is a four-word line up for exactly 0.5 s: the words fade
+in one after another, so the whole line is at full strength for about 8 of its 15
+frames.
+
 **Not measured:** H.264 and 1440p Finished timings, `track` and `blur` Finished
 timings, a GPU drawing the template, two Finished jobs at once, a Latin-language
 recording, a hand-tuned `PAUSE_DB`, and the spelling pass on any other speaker.

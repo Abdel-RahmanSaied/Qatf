@@ -35,22 +35,47 @@ Tajawal Bold font
     unmodified. The OFL allows bundling it with software; it forbids selling
     the font on its own and reserves its name for unmodified copies.
 
+Alexandria variable font
+    qatf-motion/public/fonts/Alexandria[wght].ttf
+
+    SIL Open Font License, Version 1.1.
+    Copyright 2022 The Alexandria Project Authors
+    (https://github.com/Gue3bara/Alexandria)
+    The full licence text travels with the file, at
+    qatf-motion/public/fonts/OFL.txt, and must be kept alongside any copy of
+    the font.
+
+    The face the Finished template draws in. Shipped unmodified, under the
+    same OFL conditions as Tajawal above.
+
 --------------------------------------------------------------------------------
 Runtime dependencies (not bundled — installed separately)
 --------------------------------------------------------------------------------
 
-No dependency licence conflicts with this Apache-2.0 release. Dependencies are
+**Remotion is not open source, and only the optional motion service uses it.**
+qatf-motion/, which renders Finished clips, depends on the remotion and
+@remotion/* packages. They are source-available under the Remotion License:
+free for an individual, a non-profit, or a for-profit organisation of up to 3
+employees; any larger for-profit needs a paid Company License from
+https://www.remotion.dev/license. The terms also forbid selling or sublicensing
+a derivative of Remotion. Everything outside qatf-motion/ works without it, and
+the code in qatf-motion/ written for this project is Apache-2.0 like the rest.
+
+No other dependency licence conflicts with this Apache-2.0 release. Dependencies are
 installed from their own distributions rather than vendored here, so their terms
 travel with them, not with this source. `docs/licensing.md` carries the
 per-package audit — including the weak-copyleft packages (MPL-2.0) and the
 binaries described next, neither of which constrains this release.
 
-**Copyleft reaches this project as binaries, not as source.** Three places, and
-all three matter only to someone REDISTRIBUTING a build rather than using the
+**Copyleft reaches this project as binaries, not as source.** Four places, and
+all four matter only to someone REDISTRIBUTING a build rather than using the
 source:
 
-- **The Docker images** built from this repository bundle a GPL-licensed ffmpeg
-  from the base distribution.
+- **The backend Docker image** built from this repository bundles a GPL-licensed
+  ffmpeg from the base distribution.
+- **The motion Docker image** bundles Remotion's own ffmpeg build, configured
+  with `--enable-gpl`, libx264, libx265 and libfdk-aac, and a Chrome headless
+  shell.
 - **The `av` (PyAV) wheel**, a dependency of faster-whisper and therefore
   present in every install, bundles an LGPL-v3 FFmpeg build together with
   `libx264` and `libx265`, which are GPL-2.0-or-later.
