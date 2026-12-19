@@ -31,7 +31,8 @@ environment (`docker compose` forwards `REMOTION_LICENSE_KEY` from your shell or
 | `MOTION_ROOT` | none, required | The directory renders may read and write. The service refuses to start without it. |
 | `PORT` | `3001` | Listen port. |
 | `MOTION_HOST` | `127.0.0.1` | Bind address. The image sets `0.0.0.0`. |
-| `MOTION_GL` | `swangle` | Chrome GL backend. Right for Docker; use `angle` on a machine with a GPU. |
+| `MOTION_GPU` | unset | `1` draws and encodes on an NVIDIA card, and draws a clip again in software if the card fails. Under Docker Desktop use [`docker-compose.gpu.yaml`](../docker-compose.gpu.yaml), which sets up the drivers too. |
+| `MOTION_GL` | `swangle`, or `angle-egl` with `MOTION_GPU` | Chrome GL backend, by hand. The log names what Chrome really draws with. |
 | `REMOTION_LICENSE_KEY` | unset | See above. |
 
 ## Docker

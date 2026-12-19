@@ -1,16 +1,19 @@
 # qatf-motion: the Remotion render service. Reached by the backend at
 # http://motion:3001 on the compose network; it publishes no port, because the
 # server has no authentication.
-FROM node:22-slim AS base
+# trixie, not the default bookworm: drawing on the graphics card under Docker
+# Desktop goes through Mesa's D3D12 driver, and bookworm's Mesa 22 cannot use it.
+FROM node:22-trixie-slim AS base
 
 # Chrome headless shell's system libraries, per Remotion's Linux dependency
-# list (Debian). ca-certificates lets the one-off browser download below verify TLS.
+# list (Debian), and Mesa for MOTION_GPU. ca-certificates lets the one-off browser download below verify TLS.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
       libnss3 libdbus-1-3 libatk1.0-0 libgbm-dev libasound2 libxrandr2 \
       libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 \
       libatk-bridge2.0-0 libpango-1.0-0 libcairo2 libcups2 \
+      libgl1-mesa-dri libegl1 libegl-mesa0 libgles2 libgl1 \
  && rm -rf /var/lib/apt/lists/*
 
 # Same uid as the backend (qatf-backend/Dockerfile): both write into the shared

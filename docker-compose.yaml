@@ -33,6 +33,10 @@ services:
       # measured ~21s on an RTX 5070 against 0.1s warm. The default cache sits
       # in the container's home and dies with it; keep it on the data volume.
       CUDA_CACHE_PATH: /data/.nv-cache
+      # `video` is NVENC: without it the card transcribes but cannot encode.
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+      # auto | gpu | cpu. auto takes the card when a test encode works.
+      QATF_ENCODER: "${QATF_ENCODER:-auto}"
       # Finished clips: the Remotion render service below. Environment only,
       # never an editable setting.
       QATF_MOTION_URL: http://motion:3001
@@ -40,6 +44,8 @@ services:
     volumes:
       - ./qatf-data:/data
       - ./media:/media:ro
+      # The speech model, about 3 GB. Without this it dies with the container.
+      - whisper:/home/qatf/.cache/huggingface
     # GPU for faster-whisper. Drop this block on a host with no NVIDIA GPU —
     # compose refuses to start a service whose device reservation it cannot
     # satisfy. `device: auto` then falls back to CPU on its own.
@@ -118,5 +124,6 @@ services:
     #       devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
 
 volumes:
+  whisper:
   ollama:
   hf:

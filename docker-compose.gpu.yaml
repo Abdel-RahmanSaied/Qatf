@@ -1,0 +1,27 @@
+# Draw and encode Finished clips on an NVIDIA card, under Docker Desktop on
+# Windows (WSL2). Without this file the motion service works on any machine, in
+# software. To use it on every `docker compose` command, put this in .env:
+#
+#   COMPOSE_FILE=docker-compose.yaml;docker-compose.gpu.yaml     (":" on Linux)
+#
+# Check it took: `docker compose logs motion` names what Chrome draws with.
+
+services:
+  motion:
+    environment:
+      MOTION_GPU: "1"
+      NVIDIA_DRIVER_CAPABILITIES: all
+      # WSL2 offers no OpenGL or Vulkan driver of NVIDIA's, only Direct3D 12.
+      # Mesa turns Chrome's OpenGL into that, on the card named here.
+      GALLIUM_DRIVER: d3d12
+      MESA_D3D12_DEFAULT_ADAPTER_NAME: NVIDIA
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+    # A clip that needs more than this fails and falls back to captions only,
+    # rather than taking the memory of everything else on the machine.
+    mem_limit: 10g
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]

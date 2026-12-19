@@ -6,11 +6,12 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureBrowser, makeCancelSignal, renderMedia, selectComposition } from "@remotion/renderer";
+import { ensureBrowser, makeCancelSignal, openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
 import { VERSION } from "remotion/version";
 import { composeBed, writeWav } from "./music/compose.mjs";
 import { handle as serveMedia, register, release } from "./server/media.mjs";
 import { makeRenderRoute } from "./server/flow.mjs";
+import { drawsInSoftware, gpuSettings, nvencOptions } from "./server/gpu.mjs";
 import { discard, scrub, snapshot } from "./server/request.mjs";
 import { phraseOutcomes } from "./src/schedule.mjs";
 
@@ -37,12 +38,33 @@ const PORT = Number(process.env.PORT ?? 3001);
 // Loopback unless told otherwise: the service has no auth. Docker sets 0.0.0.0
 // and relies on publishing no port.
 const HOST = process.env.MOTION_HOST ?? "127.0.0.1";
-const GL = /** @type {import("@remotion/renderer").ChromiumOptions["gl"]} */ (process.env.MOTION_GL ?? "swangle");
+/** @typedef {import("@remotion/renderer").ChromiumOptions["gl"]} Gl */
+const { gpu: GPU, gl, concurrency: CONCURRENCY } = gpuSettings(process.env);
+const GL = /** @type {Gl} */ (gl);
 // Unset or empty means no key: no usage report, rendering stays offline.
 const LICENSE_KEY = process.env.REMOTION_LICENSE_KEY || null;
 
-/** @type {{ ready: true } | { ready: false, reason: string }} */
+/** @type {{ ready: true, renderer: string } | { ready: false, reason: string }} */
 let health = { ready: false, reason: "starting" };
+
+/** What Chrome really draws with: a driver that cannot load falls back in silence. */
+const rendererName = async () => {
+  const browser = await openBrowser("chrome", { chromiumOptions: { gl: GL }, logLevel: "error" });
+  try {
+    const page = await browser.newPage({
+      context: () => null, logLevel: "error", indent: false, pageIndex: 0, onBrowserLog: null, onLog: () => {},
+    });
+    const name = await page.evaluateHandle(() => {
+      const ctx = document.createElement("canvas").getContext("webgl2");
+      if (!ctx) return "no webgl";
+      const info = ctx.getExtension("WEBGL_debug_renderer_info");
+      return ctx.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : ctx.RENDERER);
+    });
+    return name.toString().replace(/^JSHandle:/, "");
+  } finally {
+    await browser.close({ silent: true });
+  }
+};
 
 const checkReady = async () => {
   if (!fs.existsSync(path.join(BUNDLE, "index.html"))) {
@@ -51,10 +73,14 @@ const checkReady = async () => {
   }
   try {
     const b = await ensureBrowser({ logLevel: "error" });
-    health =
-      b.type === "local-puppeteer-browser" || b.type === "user-defined-path"
-        ? { ready: true }
-        : { ready: false, reason: `chrome not usable (${b.type})` };
+    if (b.type !== "local-puppeteer-browser" && b.type !== "user-defined-path") {
+      health = { ready: false, reason: `chrome not usable (${b.type})` };
+      return;
+    }
+    const renderer = await rendererName();
+    console.log(`drawing with: ${renderer}`);
+    if (GPU && drawsInSoftware(renderer)) console.error("MOTION_GPU is set, but Chrome cannot use the graphics card: clips will be slow");
+    health = { ready: true, renderer };
   } catch (e) {
     health = { ready: false, reason: `chrome not usable: ${e instanceof Error ? e.message.split("\n")[0] : "unknown"}` };
   }
@@ -102,41 +128,56 @@ const render = async (res, prepared) => {
   const started = Date.now();
   try {
     const inputProps = { manifest };
-    const chromiumOptions = { gl: GL };
-    // 4. the composition's fps and length come from the manifest via calculateMetadata.
-    const composition = await selectComposition({
-      serveUrl: BUNDLE,
-      id: "Finished",
-      inputProps,
-      chromiumOptions,
-      cancelSignal,
-      logLevel: "error",
-    });
-    // 5. render. x264Preset exists for H.264 only; Remotion has none for H.265.
-    let lastSent = 0;
-    await renderMedia({
-      serveUrl: BUNDLE,
-      composition,
-      inputProps,
-      codec: m.codec,
-      crf: m.crf,
-      scale: m.scale,
-      colorSpace: "bt709",
-      muted: true,
-      overwrite: true,
-      outputLocation: paths.output,
-      cancelSignal,
-      chromiumOptions,
-      licenseKey: LICENSE_KEY,
-      logLevel: "error",
-      ...(m.codec === "h264" ? { x264Preset: /** @type {import("@remotion/renderer").X264Preset} */ (m.preset) } : {}),
-      onProgress: ({ renderedFrames }) => {
-        const now = Date.now();
-        if (now - lastSent < PROGRESS_EVERY_MS) return;
-        lastSent = now;
-        send({ type: "progress", seconds: renderedFrames / composition.fps });
-      },
-    });
+    /** Steps 4 and 5, on the graphics card or in software. @param {boolean} gpu */
+    const draw = async (gpu) => {
+      const chromiumOptions = { gl: gpu || !GPU ? GL : /** @type {Gl} */ ("swangle") };
+      // 4. the composition's fps and length come from the manifest via calculateMetadata.
+      const composition = await selectComposition({
+        serveUrl: BUNDLE,
+        id: "Finished",
+        inputProps,
+        chromiumOptions,
+        cancelSignal,
+        logLevel: "error",
+      });
+      // 5. render. x264Preset exists for H.264 only; Remotion has none for H.265.
+      const software = m.codec === "h264"
+        ? { crf: m.crf, x264Preset: /** @type {import("@remotion/renderer").X264Preset} */ (m.preset) }
+        : { crf: m.crf };
+      let lastSent = 0;
+      await renderMedia({
+        serveUrl: BUNDLE,
+        composition,
+        inputProps,
+        codec: m.codec,
+        scale: m.scale,
+        colorSpace: "bt709",
+        muted: true,
+        overwrite: true,
+        outputLocation: paths.output,
+        cancelSignal,
+        chromiumOptions,
+        concurrency: CONCURRENCY,
+        licenseKey: LICENSE_KEY,
+        logLevel: "error",
+        ...(gpu ? nvencOptions(m.crf) : software),
+        onProgress: ({ renderedFrames }) => {
+          const now = Date.now();
+          if (now - lastSent < PROGRESS_EVERY_MS) return;
+          lastSent = now;
+          send({ type: "progress", seconds: renderedFrames / composition.fps });
+        },
+      });
+    };
+    try {
+      await draw(GPU);
+    } catch (e) {
+      // A card that is full fails here, after it was fine at startup. The same
+      // clip in software is slow but has the look that was asked for.
+      if (!GPU || res.destroyed || !res.writable) throw e;
+      console.error(`render failed on the graphics card, drawing in software: ${scrub(e, { root: ROOT, paths, m, media })}`);
+      await draw(false);
+    }
     // 6. the bed, only when asked for.
     if (m.music) writeWav(paths.bed, composeBed(m));
     // 7. done. The paths go back exactly as the caller sent them: relative to the root.
@@ -166,7 +207,7 @@ const server = http.createServer((req, res) => {
   const url = (req.url ?? "").split("?")[0];
   if (url.startsWith("/media/")) return serveMedia(req, res);
   if (url === "/healthz" && req.method === "GET") {
-    return health.ready ? json(res, 200, { ready: true, version: VERSION }) : json(res, 503, health);
+    return health.ready ? json(res, 200, { ready: true, version: VERSION, renderer: health.renderer }) : json(res, 503, health);
   }
   if (url === "/render" && req.method === "POST") return void renderRoute(req, res);
   json(res, 404, { error: "not found" });

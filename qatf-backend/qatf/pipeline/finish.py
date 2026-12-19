@@ -471,7 +471,7 @@ def with_word_gaps(pauses: list[tuple[float, float]], clip: Clip, words: list[Wo
 
 def prepare_cmds(video: Path, clip: Clip, paths: ClipPaths, *, mode: str,
                  out_size: tuple[int, int], cmd_path: Path | None = None,
-                 x0: int | None = None) -> list[list[str]]:
+                 x0: int | None = None, gpu: bool = False) -> list[list[str]]:
     """The three ffmpeg commands of stage 5d, in the order they run.
 
     1. the clip cut and reframed at `PREP_SCALE` x `out_size` (1296x2304 for
@@ -493,8 +493,10 @@ def prepare_cmds(video: Path, clip: Clip, paths: ClipPaths, *, mode: str,
         "ffmpeg", "-y", *cut,
         "-filter_complex", filtergraph(mode, None, *size, cmd_path=cmd_path, x0=x0),
         "-map", "[v]", "-an",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(K.PREP_CRF),
-        "-g", str(K.PREP_GOP), "-pix_fmt", "yuv420p",
+        *(encode.gpu_video_args("h264", "veryfast", K.PREP_CRF) if gpu else
+          ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(K.PREP_CRF),
+           "-pix_fmt", "yuv420p"]),
+        "-g", str(K.PREP_GOP),
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-movflags", "+faststart", str(paths.prep),
     ]
@@ -812,8 +814,16 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
     size = (even(round(K.TARGET_W * scale)), even(round(K.TARGET_H * scale)))
     with _step("its video or sound could not be prepared"):
         # In order: the third reads what the first wrote.
-        for cmd in prepare_cmds(video, clip, paths, mode=opts.mode, out_size=size,
-                                cmd_path=cmd_path, x0=x0):
+        def commands(gpu: bool) -> list[list[str]]:
+            return prepare_cmds(video, clip, paths, mode=opts.mode, out_size=size,
+                                cmd_path=cmd_path, x0=x0, gpu=gpu)
+
+        # At 4K the prepared video is taller than H.264 on the card can be, so
+        # that one goes to the CPU. H.265 is no way out: Chrome cannot read it.
+        encode.run_encode(lambda gpu: commands(gpu)[0], codec="h264",
+                          size=(even(round(size[0] * K.PREP_SCALE)),
+                                even(round(size[1] * K.PREP_SCALE))))
+        for cmd in commands(False)[1:]:
             run(cmd)
         pauses = with_word_gaps(audio.pauses(_speech_wav(work), clip.start, clip.end),
                                 clip, words, opts.timing_source)

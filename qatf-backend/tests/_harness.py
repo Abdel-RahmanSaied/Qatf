@@ -7,12 +7,17 @@ obvious next step.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# The suites assert the CPU commands, and must read the same on a host with a
+# graphics card. The GPU checks set this themselves; a caller's own value wins.
+os.environ.setdefault("QATF_ENCODER", "cpu")
 
 _PASSED: list[str] = []
 _FAILED: list[str] = []

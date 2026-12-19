@@ -908,6 +908,7 @@ class Health(BaseModel):
             "providers": [],
             "cuda_devices": 1,
             "transcribe_device": "cuda",
+            "encode_device": "gpu",
             "caption_pill_ready": True,
             "motion_ready": False,
         }],
@@ -936,6 +937,10 @@ class Health(BaseModel):
                        "nvidia-smi reports")
     transcribe_device: str = Field(
         "cpu", description="what stage 2 will pick under device=auto")
+    encode_device: str = Field(
+        "cpu", description="where clips are encoded: `gpu` (NVENC) or `cpu`. From "
+                           "QATF_ENCODER; `auto` picks the GPU when a test encode "
+                           "works here. A frame the GPU cannot take goes to the CPU")
     #: whether the `youtube` pill style can actually render on this host — see
     #: `captions.resolve_style`. False means uharfbuzz is missing or fontconfig
     #: cannot resolve the default font, and every job that asks for the pill

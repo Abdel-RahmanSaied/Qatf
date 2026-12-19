@@ -27,7 +27,7 @@ from pathlib import Path
 from _harness import check, raises, report, section
 
 from qatf import pipeline
-from qatf.core import config, utils
+from qatf.core import config, errors, utils
 from qatf.core.config import Settings
 from qatf.core.constants import (
     CAPTION_MAX_CHARS,
@@ -1428,6 +1428,53 @@ enc.render(Path("in.mov"), Clip(0, 5, "t"), None, Path("o.mp4"), "crop",
 check("explicit h264 still works and stays untagged",
       _cmds[0][_cmds[0].index("-c:v") + 1] == "libx264" and "-tag:v" not in _cmds[0])
 _cmds.clear()
+# -- the same encodes on the graphics card. No card here: `run` is a fake.
+_real_probe = enc.gpu_encoder_works
+
+
+def _encode_on(device, works=True, fail=(), **kw):
+    """The encoders `render` ran, in order, and the last command."""
+    ran = []
+
+    def fake(cmd, quiet=True, on_output=None):
+        ran.append(cmd)
+        if cmd[cmd.index("-c:v") + 1] in fail:
+            raise errors.CommandFailed("command failed: ffmpeg\nOpenEncodeSessionEx failed")
+
+    os.environ["QATF_ENCODER"], enc.gpu_encoder_works = device, lambda: works
+    enc.run, saved = fake, enc.run
+    try:
+        enc.render(Path("in.mov"), Clip(0, 5, "t"), None, Path("o.mp4"), "crop", **kw)
+    finally:
+        os.environ["QATF_ENCODER"], enc.gpu_encoder_works, enc.run = "cpu", _real_probe, saved
+    return [x[x.index("-c:v") + 1] for x in ran], ran[-1]
+
+
+_ran, c = _encode_on("auto")
+check("auto encodes on the GPU when its encoder works", _ran == ["hevc_nvenc"])
+check("the GPU runs at the CPU's quality: cq is crf + 6, and no bitrate cap",
+      c[c.index("-cq") + 1] == "26" and c[c.index("-b:v") + 1] == "0"
+      and "-crf" not in c)
+check("a GPU H.265 clip is hvc1-tagged too", c[c.index("-tag:v") + 1] == "hvc1")
+check("the output path is still last", c[-1] == "o.mp4")
+check("auto without a working GPU encoder stays on the CPU",
+      _encode_on("auto", works=False)[0] == ["libx265"])
+check("cpu never touches the GPU", _encode_on("cpu")[0] == ["libx265"])
+check("auto finishes the clip on the CPU when the GPU fails mid-job",
+      _encode_on("auto", fail=("hevc_nvenc",))[0] == ["hevc_nvenc", "libx265"])
+raises("gpu never falls back", errors.CommandFailed, _encode_on, "gpu", fail=("hevc_nvenc",))
+raises("an unknown QATF_ENCODER is refused", errors.InvalidSetting, _encode_on, "cuda")
+_ran, c = _encode_on("auto", ten_bit=True)
+check("10-bit H.265 is main10 p010le on the GPU",
+      _ran == ["hevc_nvenc"] and c[c.index("-pix_fmt") + 1] == "p010le"
+      and c[c.index("-profile:v") + 1] == "main10")
+check("10-bit H.264 goes to the CPU: the GPU has no such mode",
+      _encode_on("auto", codec="h264", ten_bit=True)[0] == ["libx264"])
+check("a frame taller than GPU H.264 takes goes to the CPU",
+      _encode_on("auto", codec="h264", width=2592, height=4608)[0] == ["libx264"]
+      and _encode_on("auto", codec="h264", width=2160, height=3840)[0] == ["h264_nvenc"])
+_ran, c = _encode_on("auto", preset="ultrafast")
+check("the fast presets stay fast on the GPU", c[c.index("-preset") + 1] == "p1")
 # the one lever that measurably moves render time — veryfast measured 1.6x
 # faster than medium on h265, so it must actually reach ffmpeg
 enc.render(Path("in.mov"), Clip(0, 5, "t"), None, Path("o.mp4"), "crop",
@@ -3921,6 +3968,11 @@ check("the last frame reads the prepared video and writes the jpeg",
       str(_PX.prep) in _c3 and _c3[-1] == str(_PX.last))
 check("each prepare command ends with its output",
       [c[-1] for c in _prep] == [str(_PX.prep), str(_PX.voice), str(_PX.last)])
+_gpu_prep = finish.prepare_cmds(_vid, _clip, _PX, mode="crop", out_size=(1080, 1920),
+                                gpu=True)
+check("on the GPU only the prepared video changes, and it keeps its seek points",
+      "h264_nvenc" in _gpu_prep[0] and _gpu_prep[0][_gpu_prep[0].index("-g") + 1] == "15"
+      and _gpu_prep[1:] == _prep[1:], str(_gpu_prep[0]))
 _odd = finish.prepare_cmds(_vid, _clip, _PX, mode="blur", out_size=(1216, 2160))
 check("an odd product is rounded to even",
       "scale=1458:2592:" in _odd[0][_odd[0].index("-filter_complex") + 1])

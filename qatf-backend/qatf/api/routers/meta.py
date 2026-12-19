@@ -12,6 +12,7 @@ from ...core.utils import ffmpeg_available
 from ...llm import describe, provider_from_settings
 from ...llm.presets import resolve_model
 from ...pipeline import cuda_device_count, motion, resolve_device
+from ...pipeline.encode import resolve_encoder
 from ...pipeline.textlayout import pill_ready
 from ..deps import get_settings
 from ..schemas import Health, ProviderInfo
@@ -35,7 +36,7 @@ def healthz(settings: Settings = Depends(get_settings)) -> Health:
     into a job — a missing API key otherwise surfaces only *after* transcription
     has already run.
 
-    Two fields answer the question benchmarks get wrong:
+    These fields answer the question benchmarks get wrong:
 
     * `cuda_devices` — how many devices **CTranslate2** can actually target. Not
       what `nvidia-smi` reports: a card the installed CTranslate2 cannot use
@@ -44,6 +45,8 @@ def healthz(settings: Settings = Depends(get_settings)) -> Health:
     * `transcribe_device` — what stage 2 will pick under `device: auto`. If this
       says `cpu` on a machine with a GPU, a `large-v3` run is about to take a
       very long time.
+    * `encode_device` — where clips are encoded, `gpu` or `cpu` (`QATF_ENCODER`).
+      `gpu` was proved by encoding a frame at startup, unless it was forced.
     * `caption_pill_ready` — whether the `youtube` pill caption style can
       actually render on THIS host. False means uharfbuzz is not installed or
       fontconfig cannot resolve the default font, and every job that asks for
@@ -79,6 +82,7 @@ def healthz(settings: Settings = Depends(get_settings)) -> Health:
         providers=[ProviderInfo(**p) for p in describe()],
         cuda_devices=cuda_device_count(),
         transcribe_device=resolve_device("auto"),
+        encode_device=resolve_encoder(),
         caption_pill_ready=pill_ready(PILL_FONT,
                                       CAPTION_LOOKS[DEFAULT_CAPTION_STYLE].size),
         motion_ready=motion.probe_ready(settings.motion_url),

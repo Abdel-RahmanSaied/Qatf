@@ -59,8 +59,8 @@ ENV QATF_DATA_DIR=/data \
 # its own, so anything in front of it is the only gate. A demuxer bug should not
 # also be a root shell.
 RUN useradd --create-home --uid 10001 qatf \
- && mkdir -p /data /media \
- && chown -R qatf:qatf /data /media /app
+ && mkdir -p /data /media /home/qatf/.cache/huggingface \
+ && chown -R qatf:qatf /data /media /app /home/qatf
 USER qatf
 
 VOLUME ["/data", "/media"]

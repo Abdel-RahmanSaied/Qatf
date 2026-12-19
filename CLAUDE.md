@@ -95,6 +95,7 @@ qatf-motion/       the Finished template and its render service. Node + Remotion
   test/            vitest
 docker-compose.yaml  one `docker compose up` starts backend (:8000) + frontend (:3000)
                      + motion (no published port)
+docker-compose.gpu.yaml  overlay: motion draws and encodes on an NVIDIA card (WSL2)
 docs/              human-facing reference — see "Documentation" below
 ```
 
@@ -343,6 +344,30 @@ interchangeable enough that re-transcribing after a fallback would be waste.
 
 CPU with `large-v3` is slow enough to warrant the warning stage 2 logs;
 `--whisper small` is far quicker if the quality bar allows.
+
+### The graphics card in stage 5
+
+`QATF_ENCODER` (`auto` | `gpu` | `cpu`, default `auto`) follows the same rules: `auto`
+encodes a real frame once to find out, `gpu` never falls back, and `/healthz` reports
+`encode_device`. Every encode goes through `encode.run_encode`, which sends what NVENC
+cannot take (H.264 in 10-bit or over 4096 px) to the CPU and, under `auto`, a failed
+encode too, with a log line. `MOTION_GPU=1` does the same for the template: Chrome
+draws on the card, and a clip that fails there is drawn again in software.
+
+```text
+                                       CPU       GPU
+captions-only, 37.6 s at 1080p        98.3 s     9.7 s
+Finished, the same clip            332-338 s    72.8 s    (CPU: a 36.8 s clip)
+motion container's memory            7.7 GiB   2.7 GB
+```
+
+- **`cq = crf + 6`** is measured, in `encode.GPU_CQ_OFFSET` and again in
+  `qatf-motion/server/gpu.mjs`. Change both or neither. Files are ~17% larger.
+- **No `-hwaccel`.** Decoding an 8K source on the card was 1.7x slower.
+- **Mesa and ANGLE fall back to software without an error.** Read the service's
+  `drawing with:` log line; nothing else tells you.
+- **Three pages at once.** Eight crashed one run in three on 12 GB.
+- The suites force `QATF_ENCODER=cpu` in `_harness.py`.
 
 ### Transcription quality (stage 2) — measured on real Arabic
 
@@ -642,7 +667,7 @@ sequential, -preset medium (current)   10.42s
 sequential, -preset veryfast            6.62s   1.57x
 ```
 
-**`-preset` is the only real lever in stage 5.** Now a flag on both front ends,
+**`-preset` is the only real lever in stage 5 on a CPU** (a card is 10x, above). Now a flag on both front ends,
 defaulting to `medium` — a clip is rendered once and watched many times, so the
 default must not trade quality for minutes.
 
@@ -854,7 +879,7 @@ caption lag behind speech, worst on that job     0.83 s
 ```
 
 About 96% of a Finished clip is Chrome drawing frames, so `--preset` is not the
-lever here.
+lever here. These are CPU figures; the card's are under "The graphics card in stage 5".
 
 ---
 
@@ -1297,7 +1322,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   once from every earlier version, a failed step keeps the old version and no half
   of itself, and a corrupt file raises rather than quietly returning an empty
   database.
-- `tests/smoke_pipeline.py` (944 checks): timestamp formatting and carry, slugify,
+- `tests/smoke_pipeline.py` (958 checks): timestamp formatting and carry, slugify,
   caption grouping under both budgets, ASS escaping, RTL detection and the
   no-per-word-tags rule, filtergraph escaping and mode rejection, encoder flags
   (no forced `-r`, crf forwarded), device resolution and the CUDA-to-CPU
@@ -1334,7 +1359,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   `json_object` rather than erroring, that vLLM keeps `json_schema`, refusal and
   truncation handling, the context guard, and `parse_response` across all three
   output tiers. Proves request *shape*, not that any endpoint accepts it.
-- `tests/smoke_api.py` (427 checks): job state machine, transcript cache round
+- `tests/smoke_api.py` (428 checks): job state machine, transcript cache round
   trip, the transcript correction round trip (correction reaches the burned-in
   captions, cut points provably unchanged, retiming/add/remove all refused, the
   overlay stays out of the cache file), plan replace with and without re-snap,
@@ -1360,7 +1385,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   the Finished job: options, `finish_used`, `finish_note`, `spelling`, the order of the
   text passes, both kinds of fallback, the big lines left out, a partial render body,
   and a 422 for a field no request model has.
-- `qatf-motion`'s `npm test` (101 checks, vitest; run in its Linux test image, where the
+- `qatf-motion`'s `npm test` (108 checks, vitest; run in its Linux test image, where the
   symlink tests do not skip): what is on screen when, with a sweep that puts a phrase
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
@@ -1402,6 +1427,13 @@ Be honest about this in any session. It is the difference between a demo and a t
   English title on an Arabic recording, 1080p and 4K, and a clip whose Chrome, then
   whose whole service, was killed mid-render (captions-only, with a note).
 
+- **The graphics card has drawn and encoded a real clip** (2026-12-19, RTX 5070 under
+  Docker Desktop): one 1080p clip of the owner's recording, Finished and captions-only,
+  decoded in full, tags and colour checked, and compared by eye with the CPU version.
+  `verify_render.py` passes 43 of 43 with `QATF_ENCODER=gpu`. A service started with
+  `MOTION_GPU=1` and no card finished its clip in software. Never tried: a Linux host's
+  card, 10-bit or 1440p on the card.
+
 **UNVERIFIED — never executed:**
 - **Every provider except OpenRouter and Ollama, against its real endpoint.**
   OpenRouter has served a real request (Claude Opus 5, json_object tier).
@@ -1417,7 +1449,7 @@ Be honest about this in any session. It is the difference between a demo and a t
 - **Finished clips, beyond what is listed above.** Nobody has listened to any other
   clip, and no file has been opened on a real iPhone: `hvc1` is read off the file,
   not seen on a device. Never timed or rendered on real footage: H.264, 1440p,
-  `track`, `blur`, a GPU drawing the template, two Finished jobs at once. Never run: a
+  `track`, `blur`, a whole 4K clip on a GPU, two Finished jobs at once. Never run: a
   Latin-language recording, a caption-track (YouTube) job, a title in a third
   language. A dropped phrase, two big lines close together, and a big line on a
   clip's last words are proved by tests only. What Linux does to a render that
@@ -1475,10 +1507,8 @@ Be honest about this in any session. It is the difference between a demo and a t
   tatweel fragments (`كـ كـ طبيعتنا`) and splits words (`إن ما ما فيش` for
   «إنما مافيش»). A whole-line cue hid those; a pill gives each its own beat.
   If the pill looks wrong on real footage, check stage 2 before stage 5a.
-- **The API on a GPU host.** It has now run a real video end to end with a real
-  key, but `transcribe_device` was `cpu` throughout — `cuda_devices: 0`. Nothing
-  about the server's GPU behaviour, or `QATF_WORKERS > 1` contending for one, has
-  been executed.
+- **`QATF_WORKERS > 1` on one graphics card.** The API has transcribed, drawn and
+  encoded on a card (2026-12-19), always one job at a time.
 - **The entire Arabic path.** See below.
 
 ---
@@ -1721,8 +1751,8 @@ C++                           right      right           ++C        right
 - **`av` is pinned below 19.** PyAV 19 dropped the `metadata_errors` argument that
   faster-whisper 1.2.1 still passes to `open()`, so every transcription died on it.
   Lift the pin only with a faster-whisper that stops passing it.
-- **Recreating the `qatf` container loses the speech model** (~3 GB, its cache is not
-  on a volume). Use `docker compose restart qatf` when nothing in the image changed.
+- **The speech model lives on the `whisper` volume** (~3 GB). Until 2026-12-19 it was
+  inside the container, and recreating that lost it. `docker compose down -v` still does.
 - **ASS `WrapStyle`.** Must be `0`. With `2` (no wrapping) caption lines overflow
   the 1080px frame and get clipped at both edges. Caught only by looking at a
   rendered frame.

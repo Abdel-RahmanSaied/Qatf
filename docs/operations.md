@@ -76,6 +76,39 @@ It is deliberately **not** in the transcript cache key: a CPU and a GPU
 transcript of the same audio are interchangeable enough that re-transcribing
 after a fallback would be waste.
 
+### Encoding and drawing
+
+Two more steps can use the card. `/healthz` reports the first as `encode_device`.
+
+| Step | Switch | Default |
+| --- | --- | --- |
+| encoding every clip (NVENC) | `QATF_ENCODER` = `auto`, `gpu` or `cpu` | `auto`: the card, if a test encode works at startup |
+| drawing Finished clips (Chrome) | `docker-compose.gpu.yaml`, below | software |
+
+- Under `auto`, a clip the card cannot encode is made on the CPU, and the log says
+  why. `gpu` never falls back: the clip fails instead.
+- The card cannot encode H.264 in 10-bit, or H.264 wider or taller than 4096. Those
+  go to the CPU, and so does the intermediate video of a 4K Finished clip.
+- In Docker the container needs the `video` driver capability. Compose sets it.
+- Reading the source video and finding faces stay on the CPU. Decoding on the card
+  [measured slower](quality.md#encoding-on-the-graphics-card).
+
+**Drawing on the card, under Docker Desktop on Windows.** Add one line to `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yaml;docker-compose.gpu.yaml      # ":" on Linux
+```
+
+```bash
+docker compose up -d motion
+docker compose logs motion | grep "drawing with"    # must name your card
+```
+
+If that line says `llvmpipe` or `SwiftShader`, Chrome is drawing in software. If the
+card fails during a clip, the service draws that clip again in software, which is
+slow but has the same look. A separate file because it mounts `/usr/lib/wsl`, which
+only WSL2 has. Drawing on the card of a Linux host was never tried.
+
 ### If CUDA is present but unused
 
 See [troubleshooting.md](troubleshooting.md#cublas64_12dll-is-not-found--or-the-gpu-is-never-used).
@@ -189,14 +222,11 @@ shell or `.env`.
 The `qatf` service **reserves one NVIDIA GPU**. Delete its `deploy:` block on a host
 without one: Compose refuses to start a service whose reservation it cannot satisfy.
 
-**Restart the `qatf` container instead of recreating it when you can.** Whisper's model
-(about 3 GB for `large-v3`) is downloaded on first use and kept inside the container,
-not on a volume, so a new container downloads it again.
+Whisper's model (about 3 GB for `large-v3`) is downloaded on first use and kept on the
+`whisper` volume, so a new container still has it. `docker compose down -v` deletes it.
 
-```bash
-docker compose restart qatf                  # keeps the model
-docker compose up -d --build qatf            # new image: the next job downloads it again
-```
+**Coming from a version without that volume?** The model is inside the old container.
+Copy it out before you recreate it, or the next job downloads it again.
 
 ### The motion service
 
@@ -223,12 +253,14 @@ backend, and both run as the same user so that each can delete the other's files
 | `QATF_MOTION_ROOT` | backend or CLI | `/data` | the shared folder, as this side sees it |
 | `MOTION_ROOT` | service | `/data` | the shared folder, as the service sees it. It refuses to start without one |
 | `PORT` / `MOTION_HOST` | service | `3001` / `0.0.0.0` | the host is `127.0.0.1` outside Docker |
-| `MOTION_GL` | service | `swangle` | how Chrome draws: `swangle` in software, `angle` on a GPU (not tested here) |
+| `MOTION_GPU` | service | unset; `1` in `docker-compose.gpu.yaml` | draw and encode [on the card](#encoding-and-drawing) |
+| `MOTION_GL` | service | unset | names Chrome's drawing backend by hand. Otherwise `swangle`, or `angle-egl` with `MOTION_GPU` |
 | `REMOTION_LICENSE_KEY` | service | empty | see below |
 
 - **Give it memory.** A render peaks at several gigabytes, and a 4K one at far more:
   [the figures](quality.md#finished-clips). Under Docker Desktop the limit is the one
-  set for Docker, not the machine's.
+  set for Docker, not the machine's. `docker-compose.gpu.yaml` caps the service at
+  10 GB.
 - **If a render is killed,** by Linux for memory or by you, the clip is made with
   captions only. If the whole service went down, so are the clips after it, and
   `finish_note` says so. Compose sets no restart policy, so start it again with
@@ -352,6 +384,7 @@ python -m qatf.api                 # same
 | `QATF_WORKERS` | `1` | concurrent jobs |
 | `QATF_MAX_UPLOAD_MB` | `2048` | |
 | `QATF_HOST` / `QATF_PORT` | `127.0.0.1` / `8000` | |
+| `QATF_ENCODER` | `auto` | `auto`, `gpu` or `cpu`: [where clips are encoded](#encoding-and-drawing) |
 | `QATF_MOTION_URL` / `QATF_MOTION_ROOT` | unset / the data directory | [the motion service](#the-motion-service) |
 
 ### Set `QATF_MEDIA_ROOT` deliberately

@@ -274,6 +274,8 @@ with TestClient(app) as client:
           "caption_pill_ready" in health, json.dumps(health))
     check("caption_pill_ready is a boolean",
           isinstance(health.get("caption_pill_ready"), bool), json.dumps(health))
+    check("encode_device reports where clips are encoded",
+          health.get("encode_device") == "cpu", json.dumps(health))
     check("motion_ready reaches the response",
           "motion_ready" in health, json.dumps(health))
     check("motion_ready is a real boolean, false with no motion URL",

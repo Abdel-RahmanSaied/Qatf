@@ -14,7 +14,10 @@ bicubic, `+faststart` is free — and running clips concurrently returns only
 
 from __future__ import annotations
 
+import os
+import subprocess
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 from ..core.constants import (
@@ -23,9 +26,9 @@ from ..core.constants import (
     TARGET_H,
     TARGET_W,
 )
-from ..core.errors import ReframeNotConfigured
+from ..core.errors import CommandFailed, InvalidSetting, ReframeNotConfigured
 from ..core.types import Clip, Track, Word
-from ..core.utils import log, run, slugify
+from ..core.utils import binary, log, run, slugify
 from .captions import build_ass
 
 #: `track` is `crop` with a moving x. It is deliberately a third mode rather
@@ -91,6 +94,88 @@ PRESETS = ("veryslow", "slower", "slow", "medium", "fast", "faster",
 #: many times, so the default should not trade quality for minutes. Reach for a
 #: faster preset while iterating on framing, fonts or captions.
 DEFAULT_PRESET = "medium"
+
+
+#: Where stage 5 encodes: `auto` takes the graphics card when its encoder works
+#: here and the CPU otherwise, `gpu` refuses to fall back, `cpu` never asks.
+#: From `QATF_ENCODER`, like `QATF_FFMPEG`: it describes the host, not a job.
+ENCODER_DEVICES = ("auto", "gpu", "cpu")
+
+#: NVENC per codec: the encoder, and the widest or tallest frame it takes. The
+#: H.264 one has no 10-bit mode.
+GPU_ENCODERS = {"h264": ("h264_nvenc", 4096), "h265": ("hevc_nvenc", 8192)}
+
+#: NVENC's `-cq` is not x264/x265's `-crf`. Measured on 20 s of real 1080x1920
+#: speech: cq = crf + 6 gives the same SSIM (0.9911 against libx265's 0.9909) for
+#: a file about 17% larger, in 4 s instead of 54 s. Numbers in docs/quality.md.
+GPU_CQ_OFFSET = 6
+
+#: The named presets on NVENC's p1 (fast) to p7 scale. Any preset not here is p7:
+#: it costs almost nothing extra.
+GPU_PRESETS = {"veryfast": "p4", "superfast": "p2", "ultrafast": "p1"}
+
+
+def encoder_device() -> str:
+    device = os.environ.get("QATF_ENCODER", "").strip().lower() or "auto"
+    if device not in ENCODER_DEVICES:
+        raise InvalidSetting(f"QATF_ENCODER must be one of {', '.join(ENCODER_DEVICES)}")
+    return device
+
+
+@lru_cache(maxsize=1)
+def gpu_encoder_works() -> bool:
+    """Encode one frame on the graphics card, once per process.
+
+    ffmpeg lists `hevc_nvenc` on a machine with no card at all, and a container
+    can see the card without its video library, so only an encode answers this."""
+    cmd = [binary("ffmpeg"), "-v", "error", "-f", "lavfi",
+           "-i", "color=black:size=640x360:rate=30", "-frames:v", "1",
+           "-c:v", "hevc_nvenc", "-f", "null", "-"]
+    try:
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def resolve_encoder() -> str:
+    """`gpu` or `cpu`: what an encode starts on here."""
+    device = encoder_device()
+    if device == "auto":
+        return "gpu" if gpu_encoder_works() else "cpu"
+    return device
+
+
+def gpu_video_args(codec: str, preset: str, crf: int, *, ten_bit: bool = False) -> list[str]:
+    """The NVENC counterpart of a `CODECS` row at the same quality."""
+    args = ["-c:v", GPU_ENCODERS[codec][0], "-preset", GPU_PRESETS.get(preset, "p7"),
+            "-tune", "hq", "-rc", "vbr", "-cq", str(max(1, min(51, crf + GPU_CQ_OFFSET))),
+            "-b:v", "0", "-spatial-aq", "1", "-temporal-aq", "1", "-rc-lookahead", "32",
+            "-pix_fmt", "p010le" if ten_bit else "yuv420p",
+            "-profile:v", CODECS[codec]["profile_10bit" if ten_bit else "profile"]]
+    return args + (["-tag:v", "hvc1"] if codec == "h265" else [])
+
+
+def run_encode(build: Callable[[bool], list[str]], *, codec: str, size: tuple[int, int],
+               ten_bit: bool = False,
+               on_output: Callable[[str], None] | None = None) -> None:
+    """Run the command `build(gpu)` returns, on the card when it can take the job.
+
+    A card that is busy or out of memory fails at encode time, after every check
+    said yes. Under `auto` the CPU then makes the same clip and the log says so."""
+    kwargs = {} if on_output is None else {"on_output": on_output}
+    limit = GPU_ENCODERS[codec][1]
+    fits = max(size) <= limit and not (codec == "h264" and ten_bit)
+    if fits and resolve_encoder() == "gpu":
+        try:
+            return run(build(True), **kwargs)
+        except CommandFailed as exc:
+            if encoder_device() == "gpu":
+                raise
+            # The first line is the command; ffmpeg's own words follow it.
+            why = " | ".join(str(exc).splitlines()[1:][-4:])
+            log(f"      WARNING the graphics card could not encode this, using the CPU: {why}")
+    run(build(False), **kwargs)
 
 
 def parse_resolution(value: str) -> tuple[int, int] | None:
@@ -283,29 +368,35 @@ def render(video: Path, clip: Clip, ass_path: Path | None,
         raise ValueError(f"unknown preset {preset!r}, expected one of {PRESETS}")
     spec = CODECS[codec]
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        "ffmpeg", "-y",
-        # -ss BEFORE -i is a fast seek, and resets timestamps to 0 — which is
-        # why ASS cue times are written relative to the clip start.
-        "-ss", f"{clip.start:.3f}",
-        "-i", str(video),
-        "-t", f"{clip.duration:.3f}",
-        "-filter_complex", filtergraph(mode, ass_path, width, height,
-                                       cmd_path=cmd_path, x0=x0),
-        "-map", "[v]", "-map", "0:a?",
+    cpu_args = [
         "-c:v", spec["encoder"], "-preset", preset, "-crf", str(crf),
         "-pix_fmt", spec["pix_fmt_10bit"] if ten_bit else spec["pix_fmt"],
         "-profile:v", spec["profile_10bit"] if ten_bit else spec["profile"],
         *spec["extra"],
     ]
-    if fps:
-        cmd += ["-r", str(fps)]
-    cmd += [
-        "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
-        "-movflags", "+faststart",
-    ]
+
+    def command(gpu: bool, *tail: str) -> list[str]:
+        return [
+            "ffmpeg", "-y",
+            # -ss BEFORE -i is a fast seek, and resets timestamps to 0 — which is
+            # why ASS cue times are written relative to the clip start.
+            # No -hwaccel: the frames go back to the CPU for the crop and the
+            # captions, and decoding an 8K source that way measured 1.7x SLOWER.
+            "-ss", f"{clip.start:.3f}",
+            "-i", str(video),
+            "-t", f"{clip.duration:.3f}",
+            "-filter_complex", filtergraph(mode, ass_path, width, height,
+                                           cmd_path=cmd_path, x0=x0),
+            "-map", "[v]", "-map", "0:a?",
+            *(gpu_video_args(codec, preset, crf, ten_bit=ten_bit) if gpu else cpu_args),
+            *(["-r", str(fps)] if fps else []),
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+            "-movflags", "+faststart", *tail, str(out_path),
+        ]
+
+    where = dict(codec=codec, size=(width, height), ten_bit=ten_bit)
     if on_progress is None:
-        run(cmd + [str(out_path)])
+        run_encode(command, **where)
         return out_path
 
     def on_output(line: str) -> None:
@@ -323,7 +414,8 @@ def render(video: Path, clip: Clip, ass_path: Path | None,
 
     # The output path stays LAST: it is what callers (and the test fakes) read
     # the destination from.
-    run(cmd + ["-progress", "pipe:1", "-nostats", str(out_path)], on_output=on_output)
+    run_encode(lambda gpu: command(gpu, "-progress", "pipe:1", "-nostats"),
+               on_output=on_output, **where)
     return out_path
 
 

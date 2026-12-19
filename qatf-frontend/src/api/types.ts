@@ -317,6 +317,8 @@ export interface Health {
   providers: ProviderInfo[];
   cuda_devices: number;
   transcribe_device: string;
+  /** Where clips are encoded: `gpu` or `cpu`. */
+  encode_device: string;
   /** Whether the `youtube` pill caption style can actually render on this
    * host. False means uharfbuzz is missing or fontconfig cannot resolve the
    * default font, and every job that asks for it will silently fall back to

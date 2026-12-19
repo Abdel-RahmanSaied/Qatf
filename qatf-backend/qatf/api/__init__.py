@@ -31,8 +31,9 @@ from ..core.config import Settings
 from ..core.constants import CAPTION_LOOKS, DEFAULT_CAPTION_STYLE, PILL_FONT
 from ..core.dotenv import find_and_load
 from ..core.errors import QatfError
-from ..core.utils import prime_ffmpeg_probe
+from ..core.utils import log, prime_ffmpeg_probe
 from ..jobs import JobStore
+from ..pipeline.encode import resolve_encoder
 from ..pipeline.motion import prime_probe as prime_motion_probe
 from ..pipeline.textlayout import prime_pill_probe
 from . import routers
@@ -203,6 +204,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # pays for it — /healthz is polled far harder than anything else and
         # measured p99 > 1s when it probed inline. See core.utils.
         prime_ffmpeg_probe()
+        # Encodes one frame on the graphics card, once. A bad QATF_ENCODER stops
+        # the server here rather than failing every job later.
+        log(f"video encoding: {resolve_encoder()}")
         # Same for the pill-caption check: an fc-match spawn per request
         # otherwise, on any host missing the default font. See textlayout.
         prime_pill_probe(PILL_FONT, CAPTION_LOOKS[DEFAULT_CAPTION_STYLE].size)

@@ -349,6 +349,7 @@ environment always wins** over a `.env` entry.
 | `QATF_LLM_THINKING` | `on` | `off` = as little deliberation as the model allows; see [providers.md](providers.md) |
 | `QATF_LLM_MAX_TOKENS` | `16000` | |
 | `QATF_LLM_TIMEOUT` | `600` | seconds |
+| `QATF_ENCODER` | `auto` | `auto`, `gpu` (NVENC, never falls back) or `cpu` |
 | `QATF_FFMPEG` / `QATF_FFPROBE` | on `PATH` | explicit binary paths |
 | `QATF_MOTION_URL` / `QATF_MOTION_ROOT` | unset | the motion service and the folder it shares, for `--finish template` |
 | `ANTHROPIC_API_KEY` etc. | — | per-provider; see [providers.md](providers.md) |

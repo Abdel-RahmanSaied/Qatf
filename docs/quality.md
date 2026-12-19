@@ -379,6 +379,34 @@ atypical. At fixed CRF a faster preset normally costs bitrate. That result is a
 synthetic-source artifact; re-measure on real footage before believing the speed
 is free.
 
+### Encoding on the graphics card
+
+Measured 2026-12-19 on an RTX 5070, encoding the same 20 s of real 1080x1920
+speech. `cq` is NVENC's quality number, `crf` is x264's and x265's:
+
+```text
+                              time      size      SSIM
+libx265 medium, crf 20      54.0 s    9.9 MB    0.9909
+hevc_nvenc p7, cq 26         4.1 s   11.6 MB    0.9911   <- what crf 20 becomes
+hevc_nvenc p7, cq 27         5.0 s   10.0 MB    0.9904
+libx265 medium, crf 28      35.5 s    2.8 MB    0.9837
+hevc_nvenc p7, cq 34         4.3 s    3.4 MB    0.9840
+libx264 medium, crf 20       9.6 s   12.5 MB    0.9903
+h264_nvenc p7, cq 25         3.4 s   16.9 MB    0.9914
+h264_nvenc p7, cq 27         4.1 s   13.0 MB    0.9901
+```
+
+So `cq = crf + 6` keeps the quality a job asked for, for an H.265 file about 17%
+larger. On a whole clip (37.6 s, 1080p, captions burned in) the command went from
+**98.3 s to 9.7 s**, and the file from 21.6 to 24.7 MB.
+
+**Decoding on the card is slower, so it is not used.** 15 s cut from an 8K AV1
+source: 11.2 s decoding on the CPU, 18.6 s on the card, because every frame then
+travels back for the crop and the captions.
+
+The preset table above is about the CPU encoders. On the card every preset from
+`veryslow` to `faster` runs NVENC's best one, which costs almost nothing.
+
 ### Do not parallelise clip rendering
 
 **1.21× on 16 cores.** The render is x264-encode-bound and x264 already saturates
@@ -686,6 +714,29 @@ drawing frames**, so `--preset` is not the lever here. The multiple is
 against H.265; captions-only H.264 is ~3x quicker, so against that it is larger.
 Not timed.
 
+**On a graphics card: 4.5x faster.** Measured 2026-12-19 on an RTX 5070 (12 GB),
+Docker Desktop, `docker-compose.gpu.yaml`. The whole command, for the first clip of
+the same recording:
+
+```text
+1080p                        clip      Finished    per second of clip
+drawn and encoded on CPU     36.8 s    332-338 s   9.0-9.2 s
+drawn and encoded on GPU     37.6 s    72.8 s      1.9 s
+```
+
+Drawing alone, 300 frames: 109.3 s in software, 105.4 s with only the encoding
+moved to the card, 16.1 s with both. Drawing is what has to move. Against a
+captions-only clip that the card also encodes, the multiple is now 7.5x: the
+encoder sped up more than the drawing did.
+
+Memory went down: 2.7 GB at the peak for the motion container, and about 1.7 GB of
+the card's. The GPU clip matches the CPU one at SSIM 0.993, with the same text in
+the same place in every frame compared by eye.
+
+**Three pages at once, not more.** Three drew 18.6 frames a second and four 17.9.
+Eight crashed one run in three, and sixteen never started. 4K on the card was
+timed for 90 frames only: 2.3 frames a second, with 7.7-8.5 GB of the card in use.
+
 **One encode is also the better picture**, against a near-lossless render of the
 same frames: VMAF 97.6 / SSIM 0.9925 for the shipped route, 97.2 / 0.9921 for the
 re-encode, at the same size (16.6 and 16.5 MB).
@@ -739,7 +790,7 @@ in one after another, so the whole line is at full strength for about 8 of its 1
 frames.
 
 **Not measured:** H.264 and 1440p Finished timings, `track` and `blur` Finished
-timings, a GPU drawing the template, two Finished jobs at once, a Latin-language
+timings, a whole 4K Finished clip on a GPU, two Finished jobs at once, a Latin-language
 recording, a hand-tuned `PAUSE_DB`, and the spelling pass on any other speaker.
 
 ---
