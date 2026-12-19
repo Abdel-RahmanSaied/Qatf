@@ -280,5 +280,76 @@ check("the once-per-job marker needs no column: imported takes kind='spelling'",
        .fetchone())[1] is not None)
 db.close(p6)
 
+section("core/db — two threads opening one old database")
+# A step is an ALTER TABLE, which fails the second time. The version used to be
+# read before any lock, so two threads could both decide to run it.
+def _old(path: Path, version: int) -> None:
+    raw = sqlite3.connect(path)
+    raw.execute("PRAGMA journal_mode=WAL")
+    for stmt in db._MIGRATIONS[:version]:
+        raw.executescript(stmt)
+    raw.execute(f"PRAGMA user_version = {version}")
+    raw.commit()
+    raw.close()
+
+
+def _race(path: Path, threads: int = 2) -> list[str]:
+    gate, errors = threading.Barrier(threads), []
+
+    def opener() -> None:
+        gate.wait()
+        try:
+            db.connect(path)
+        except Exception as exc:                      # noqa: BLE001
+            errors.append(f"{type(exc).__name__}: {exc}")
+        finally:
+            db.close(path)
+
+    pool = [threading.Thread(target=opener) for _ in range(threads)]
+    for th in pool:
+        th.start()
+    for th in pool:
+        th.join()
+    return errors
+
+
+for _version in range(1, db.SCHEMA_VERSION):
+    _errors: list[str] = []
+    _reached = set()
+    for _round in range(60 if _version == 5 else 20):
+        _path = TMP / f"race-{_version}-{_round}.db"
+        _old(_path, _version)
+        _errors += _race(_path)
+        _raw = sqlite3.connect(_path)
+        _reached.add(_raw.execute("PRAGMA user_version").fetchone()[0])
+        _raw.close()
+    check(f"two threads open a v{_version} database at once, every round",
+          not _errors and _reached == {db.SCHEMA_VERSION},
+          f"{len(_errors)} errors {_errors[:1]} {_reached}")
+
+section("core/db — a step that fails leaves nothing of itself")
+p7 = TMP / "failed-step.db"
+_old(p7, 5)
+_steps = db._MIGRATIONS
+db._MIGRATIONS = [*_steps, "CREATE TABLE half (x); CREATE TABLE jobs (y);"]
+try:
+    db.connect(p7)
+    _failed = ""
+except sqlite3.OperationalError as exc:
+    _failed = str(exc)
+finally:
+    db._MIGRATIONS = _steps
+_raw = sqlite3.connect(p7)
+_tables = {r[0] for r in _raw.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+check("the error reaches the caller", "already exists" in _failed, _failed)
+check("the steps before it are kept, and the version is the last good one",
+      _raw.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION)
+check("the failed step's first statement was rolled back with it", "half" not in _tables,
+      str(sorted(_tables)))
+_raw.close()
+check("and the same database opens once the step is fixed",
+      db.connect(p7).execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION)
+db.close(p7)
+
 db.close_all()
 raise SystemExit(report())

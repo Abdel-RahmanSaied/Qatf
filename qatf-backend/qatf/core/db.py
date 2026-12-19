@@ -22,6 +22,7 @@ handing exactly one worker the row — is a separate feature and is not here.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -164,25 +165,47 @@ def connect(path: Path) -> sqlite3.Connection:
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(key, timeout=BUSY_TIMEOUT_MS / 1000)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
-    con.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    con.execute("PRAGMA foreign_keys=ON")
-    _migrate(con)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        con.execute("PRAGMA foreign_keys=ON")
+        _migrate(con)
+    except BaseException:
+        con.close()
+        raise
     handles[key] = con
     return con
 
 
+def _statements(script: str) -> Iterator[str]:
+    """The script's statements one by one. `executescript` would commit whatever
+    transaction is open before it runs, which is the one thing a step needs kept."""
+    pending = ""
+    for piece in re.split(r"(?<=;)", script):
+        pending += piece
+        if sqlite3.complete_statement(pending):
+            yield pending
+            pending = ""
+    if pending.strip():
+        yield pending
+
+
 def _migrate(con: sqlite3.Connection) -> None:
     """Apply every migration the file has not seen, in one transaction each.
+
+    The version is read again INSIDE each step's write lock. Two threads can open
+    the same old file at once, and the one that waited would otherwise repeat the
+    step the first has just done: `ADD COLUMN` twice is an error, and it failed the
+    job. A step that fails takes all of itself back, version included.
 
     `PRAGMA user_version` rather than a table of our own: it costs no row, it
     cannot itself be half-written, and it is readable with any sqlite client
     when something has gone wrong.
 
     If `version` is AHEAD of `len(_MIGRATIONS)` — a database written by a
-    newer build of qatf, opened by an older one — `range(version, len(...))`
-    is empty and this is a silent no-op: nothing is applied, nothing is
+    newer build of qatf, opened by an older one — the loop never runs
+    and this is a silent no-op: nothing is applied, nothing is
     downgraded, and the connection proceeds against whatever tables that newer
     version left behind. That is deliberate, not an oversight: the only
     alternative is refusing to open the file, which turns "downgraded qatf
@@ -192,11 +215,21 @@ def _migrate(con: sqlite3.Connection) -> None:
     still — that is exactly the kind of destructive guess this module refuses
     to make elsewhere (see `read_cache`/`write_cache` in `pipeline.asr`, which
     never merge a correction overlay into the cache for the same reason)."""
-    version = con.execute("PRAGMA user_version").fetchone()[0]
-    for index in range(version, len(_MIGRATIONS)):
-        with con:
-            con.executescript(_MIGRATIONS[index])
-            con.execute(f"PRAGMA user_version={index + 1}")
+    def version() -> int:
+        return con.execute("PRAGMA user_version").fetchone()[0]
+
+    while version() < len(_MIGRATIONS):             # current: no lock taken at all
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            index = version()
+            if index < len(_MIGRATIONS):
+                for statement in _statements(_MIGRATIONS[index]):
+                    con.execute(statement)
+                con.execute(f"PRAGMA user_version={index + 1}")
+        except BaseException:
+            con.rollback()
+            raise
+        con.commit()
 
 
 @contextmanager
