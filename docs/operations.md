@@ -201,8 +201,7 @@ docker compose up -d --build qatf            # new image: the next job downloads
 ### The motion service
 
 `motion` draws [Finished clips](architecture.md#finished-clips). It builds from
-`./qatf-motion`: Node, [Remotion](https://www.remotion.dev) and a headless Chrome, an
-image of about 1.4 GB. A plain `docker compose up` builds and starts it.
+`./qatf-motion`: Node, [Remotion](https://www.remotion.dev) and a headless Chrome. A plain `docker compose up` builds and starts it.
 
 **It is optional.** Captions-only jobs never use it. To leave it out, name the
 services you want: `docker compose up qatf frontend`. A job that asks for Finished
@@ -421,9 +420,11 @@ Each suite prints its own `N passed, 0 failed`.
 the picture. One part of it renders two short Finished clips and runs only when
 `QATF_MOTION_URL` and `QATF_MOTION_ROOT` point at a running motion service.
 
-**Every suite must stay green, and new behaviour gets a check.** CI runs the Python
-and frontend suites on every push and pull request, but not `qatf-motion`'s. They are but they run locally in seconds — there is
-rarely a reason to find out from CI rather than before you push.
+**Every suite must stay green, and new behaviour gets a check.** CI runs all of them
+on every push and pull request, `qatf-motion`'s included. The one thing it does not
+run is the part of `verify_render.py` that needs a motion service. The smoke suites
+run locally in seconds, so there is rarely a reason to find out from CI rather than
+before you push.
 
 `load_api.py` is a load *test*, not a benchmark: it asserts and exits non-zero.
 It found two things a sequential suite could not — `/healthz` spawning a process

@@ -106,6 +106,34 @@ jobs:
         # type gate as well as the bundle.
         run: npm run build
 
+  motion:
+    name: motion
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: qatf-motion
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: qatf-motion/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        # Linux, so the file-symlink checks on the service's file boundary run.
+        # No Chrome is needed: these are the schedule, the layout, the manifest
+        # rules and the server's request order, not a render.
+        run: npm test
+
+      - name: Typecheck
+        run: npm run typecheck
+
   render:
     name: render verification (needs ffmpeg)
     runs-on: ubuntu-latest

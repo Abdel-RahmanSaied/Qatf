@@ -246,6 +246,7 @@ Every push and pull request runs [CI](.github/workflows/ci.yml):
 | --- | --- |
 | `backend` | `ruff` + all five suites, on Python 3.10 **and** 3.12 |
 | `frontend` | `npm test` and `npm run build` (which is the `tsc` type gate) |
+| `motion` | `npm test` and the type check of the Finished-clip service |
 | `render` | `verify_render.py` with real ffmpeg installed |
 | `docker` | Builds the frontend image, validates both compose files |
 | `dco` | Every commit carries a sign-off |

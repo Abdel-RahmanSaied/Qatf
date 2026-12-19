@@ -691,13 +691,24 @@ file names, the clip's words and pauses, the title, the phrases as word indexes.
   so an Arabic video gives files named `NN-clip.mp4`. `title_direction` follows the
   title, not the clip, and is a **required** manifest field: deploy the backend and
   `qatf-motion` together, or every Finished clip is refused and falls back.
-- **To re-render a job as it is, `POST /render` with no body.** Any body, even
-  `{}`, replaces the job's options, and the default `finish` is `captions`.
+- **`POST /render` changes only the options it is sent.** They are merged over the
+  job's own and the result is checked before any clip is deleted, so no body, or
+  `{}`, renders the job as it is. Every request model that carries options refuses a
+  field it does not know (`schemas.OptionsIn`); `JobOptions` itself must not, because
+  stored records are read through it.
+- **A big line left out is reported, never dropped in silence.** The service's `done`
+  line carries `phrases` (`shown`, `title` or `captions`, in manifest order);
+  `finish.py` adds the ones it could not place and names clip and reason in
+  `finish_note`, never the phrase. Such a clip is still Finished.
+- **The title's highlight is resolved once**, by `emphasis.accent_run`: whole words by
+  `token_key`, returned as the title's own text with its punctuation. The template
+  splits at that run and the editor's warning mirrors the same rule.
 - The API falls back to captions-only when the service is not ready. The CLI does
   too, but **refuses** up front without `QATF_MOTION_ROOT` or with `-o` outside it:
   nothing correct can be done there.
-- `source` and `WxH` render at 1080p, 10-bit renders as 8-bit, and `--preset`
-  applies to H.264 only. The first two are noted on the job.
+- `source` and any `WxH` but the named sizes written out render at 1080p, 10-bit
+  renders as 8-bit, and `--preset` applies to H.264 only. The first two are noted on
+  the job.
 
 ### Measured
 
@@ -1091,14 +1102,16 @@ Be honest about this in any session. It is the difference between a demo and a t
   corrupted job record, that concurrent renders are refused with 409, and holds
   budgets for per-job list cost, `/healthz` serial cost and poll latency during
   an upload.
-- `tests/smoke_db.py` (31 checks): `core/db.py` in isolation from `jobs` and
+- `tests/smoke_db.py` (40 checks): `core/db.py` in isolation from `jobs` and
   `pipeline` — WAL and `busy_timeout` are actually on, the schema version is
   stamped, connecting twice neither duplicates nor drops a table, a v1 database
   migrates forward to v2 without losing a row a v1 client wrote, each thread
   gets its own connection object while the same thread reuses one, a failed
-  transaction leaves nothing behind, and a corrupt file raises rather than
-  quietly returning an empty database.
-- `tests/smoke_pipeline.py` (915 checks): timestamp formatting and carry, slugify,
+  transaction leaves nothing behind, two threads opening one old file migrate it
+  once from every earlier version, a failed step keeps the old version and no half
+  of itself, and a corrupt file raises rather than quietly returning an empty
+  database.
+- `tests/smoke_pipeline.py` (944 checks): timestamp formatting and carry, slugify,
   caption grouping under both budgets, ASS escaping, RTL detection and the
   no-per-word-tags rule, filtergraph escaping and mode rejection, encoder flags
   (no forced `-r`, crf forwarded), device resolution and the CUDA-to-CPU
@@ -1119,7 +1132,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   `json_object` rather than erroring, that vLLM keeps `json_schema`, refusal and
   truncation handling, the context guard, and `parse_response` across all three
   output tiers. Proves request *shape*, not that any endpoint accepts it.
-- `tests/smoke_api.py` (399 checks): job state machine, transcript cache round
+- `tests/smoke_api.py` (427 checks): job state machine, transcript cache round
   trip, the transcript correction round trip (correction reaches the burned-in
   captions, cut points provably unchanged, retiming/add/remove all refused, the
   overlay stays out of the cache file), plan replace with and without re-snap,
@@ -1135,14 +1148,15 @@ Be honest about this in any session. It is the difference between a demo and a t
   `pipeline.audio.run`, `pipeline.encode.run`, `pipeline.asr.transcribe` and
   `pipeline.select.pick_clips`, so it proves nothing about those four. Also
   the Finished job: options, `finish_used`, `finish_note`, `spelling`, the order of the
-  text passes, and both kinds of fallback.
+  text passes, both kinds of fallback, the big lines left out, a partial render body,
+  and a 422 for a field no request model has.
 
-- `qatf-motion`'s `npm test` (97 checks, vitest; run in its Linux test image, where the
+- `qatf-motion`'s `npm test` (101 checks, vitest; run in its Linux test image, where the
   symlink tests do not skip): what is on screen when, with a sweep that puts a phrase
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
   and request order. No Chrome: it proves the plan of a clip, not the picture.
-- `qatf-frontend`'s `npm test` (79 checks, vitest): the client-side rule mirrors, the
+- `qatf-frontend`'s `npm test` (91 checks, vitest): the client-side rule mirrors, the
   progress arithmetic and the API client.
 
 - **The whole product has now run on real material** — a 12-minute 4K ProRes

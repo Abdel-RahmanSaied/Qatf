@@ -320,9 +320,8 @@ curl -X POST localhost:8000/jobs \
        "channel_handle": "@yourchannel"}'
 ```
 
-Put the options at the top level of the body, as here. `POST /jobs` ignores a field
-it does not know, so options nested under another key are answered `202` and the job
-runs with the defaults.
+Put the options at the top level of the body, as here. A field the API does not have is
+refused with `422`, and that includes options nested under another key.
 
 Finished clips are drawn by a second, optional service — see
 [operations.md](operations.md#the-motion-service). They take several times longer
@@ -335,7 +334,7 @@ than captions-only ones; [quality.md](quality.md#finished-clips) has the timings
 | `channel_handle` | shown on the end card |
 | `music` | `false` leaves the music out |
 | `captions` | `false` removes the word-by-word captions only. The title, big lines and end card stay |
-| `resolution` | `1080p`, `1440p` or `4k`. `source` and `WxH` are made at 1080p, and `finish_note` says so |
+| `resolution` | `1080p`, `1440p` or `4k`, or the same size written out. `source` and any other `WxH` are made at 1080p, and `finish_note` says so |
 | `ten_bit` | made in 8-bit, and `finish_note` says so |
 | `preset` | used for `h264` only. The template has no preset for `h265` |
 | `caption_style`, `font`, `per_line` | used only by a clip that falls back to captions |
@@ -349,7 +348,7 @@ end card.
 | Field | |
 | --- | --- |
 | `finish_used` | the look that was rendered: `template` or `captions`. Empty before a render |
-| `finish_note` | why it is not exactly what you asked for, in words, for the whole job or for the clips it names. Empty when there is nothing to say |
+| `finish_note` | why it is not exactly what you asked for, in words, for the whole job or for the clips it names. It also names each clip with a big line left out, and why. Empty when there is nothing to say |
 | `spelling` | `null` if the spelling check never ran, else `{fixed, refused, note}` |
 | `caption_style_used` | empty when the template drew every clip |
 
@@ -373,12 +372,15 @@ edits:
 - **`emphasis`** holds up to 2 phrases of at most 120 characters, quoted from what is
   said in the clip. `null` means nobody has asked yet, so the next render asks the
   model. `[]` means no big lines, and stays that way.
-- **`title_accent`** is the part of the title drawn highlighted, quoted from the title.
+- **`title_accent`** is the part of the title drawn highlighted, quoted from the title
+  in whole words. Punctuation attached to those words is highlighted with them. Words
+  that are not in the title highlight nothing.
 
 They are text, so editing them never moves a cut. Each render looks the phrase up in
-the clip's words again. One that is no longer there is skipped, and only the server
-log says so. A phrase spoken while the opening title is still up, or one that would
-leave other spoken words unreadable, also stays in the ordinary captions.
+the clip's words again. One that is no longer there is skipped. A phrase spoken while
+the opening title is still up, or one that would leave other spoken words unreadable,
+also stays in the ordinary captions. `finish_note` names each clip this happened to,
+and the reason.
 
 ### Spelling is fixed automatically
 
@@ -561,18 +563,20 @@ clips you want, in the order you want them numbered.
 `POST /render` **deletes the previous clips first.** Download anything you want
 to keep before re-rendering.
 
-> **To render a job again as it is, send no body at all.** A body replaces the job's
-> whole options object, and that includes `{}`: every field you leave out goes back
-> to its default, so `{}` turns a Finished job into a captions-only one. To change an
-> option, send the full set. Only the options for rendering take effect, since the
-> transcript and plan already exist.
+> **Send only the options you want to change**, such as `{"finish": "template"}`.
+> Every option you leave out keeps the job's own value, so no body (or `{}`) renders
+> the job again as it is. The result is checked before anything is deleted: a `422`
+> leaves the job and its clips untouched. Only the options for rendering take effect,
+> since the transcript and plan already exist.
 
 ---
 
 ## `JobOptions`
 
 Every field has a working default, so `{"path": "talk.mov"}` is a complete
-request. Same names and defaults as the CLI flags.
+request. Same names and defaults as the CLI flags. A field that is not in this table is
+refused with `422`, on every endpoint that takes options: a misspelled name would
+otherwise render with the default and say nothing.
 
 | Field | Default | Range / values |
 | --- | --- | --- |

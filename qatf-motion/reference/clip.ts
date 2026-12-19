@@ -6,7 +6,7 @@ export const END_SECONDS = 3.2;
 
 export const title = ["هل السعي", "وحده كافي", "لتحقيق النجاح؟"];
 export const titleAccent = 1;
-export const video = { name: "ليه ساعات بنسعى ومبنوصلش؟", handle: "@Abdel-RahmanSaied" };
+export const video = { name: "ليه ساعات بنسعى ومبنوصلش؟", handle: "@qatf.team" };
 /** Centre of the face, as a share of the frame. */
 export const face = { x: 0.539, y: 0.335 };
 

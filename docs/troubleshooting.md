@@ -225,9 +225,14 @@ curl -s localhost:8000/jobs/$ID | jq '{finish_used, finish_note}'
 | the source has more than the 120 frames a second | convert the source to a lower rate |
 | its video or sound could not be prepared | the server log has ffmpeg's error. A video with no sound track ends here |
 
-`finish_note` empty and `finish_used` `captions` usually means the job was re-rendered
-with a body: `{}` puts `finish` back to `captions`. Send no body to render a job
-[as it is](api.md#the-hand-edit-round-trip).
+`finish_note` empty and `finish_used` `captions` means the job asks for captions: look
+at `finish` in its `options`. To change it, render again with
+`{"finish": "template"}`; every other option
+[stays as it is](api.md#the-hand-edit-round-trip).
+
+A note beside `finish_used: "template"` is not a fallback. It can say that
+[a big line was left out](#a-big-line-i-typed-does-not-appear), or that the size is not
+the one you asked for, about clips that are Finished.
 
 **If the service stopped, nothing starts it again by itself.** Compose sets no restart
 policy for it, and until you do, every Finished job gets captions only:
@@ -236,7 +241,7 @@ policy for it, and until you do, every Finished job gets captions only:
 docker compose ps -a motion
 docker compose up -d motion
 curl -s localhost:8000/healthz | jq .motion_ready     # may take half a minute to turn true
-curl -X POST localhost:8000/jobs/$ID/render           # no body
+curl -X POST localhost:8000/jobs/$ID/render           # the job as it is
 ```
 
 Rendering again asks the model nothing new and transcribes nothing.
@@ -245,15 +250,22 @@ Rendering again asks the model nothing new and transcribes nothing.
 
 ## A big line I typed does not appear
 
-Three causes, and only the server log mentions the first:
+**Read `finish_note` on the job.** It names each clip that lost a big line, and why:
 
-- **The phrase is not in the clip's words.** It must be quoted as the captions read,
+- **"Its words are no longer in the clip."** The phrase must be quoted as the captions read,
   after any corrections. Differences in hamza, taa marbuta and vowel marks are
   forgiven; a different or missing word is not. Read the words in
   `GET /jobs/{id}/transcript`.
-- **It is spoken while the opening title is still up.** That is the first few seconds.
-- **There was no room for it.** Every other spoken word must stay readable, so a phrase
-  in very fast speech, or right next to another one, goes back to ordinary captions.
+- **"Spoken while the opening title was on screen."** That is the first few seconds.
+- **"The captions beside it would have been too quick to read."** Every other spoken
+  word must stay readable, so a phrase in very fast speech, or right next to another
+  one, goes back to ordinary captions.
+- **"It shares words with the clip's other big line."** Only the first of two that
+  overlap is drawn.
+
+If `finish_note` says nothing and a line is missing, the motion service is older than
+the backend: the server log says so. Rebuild it with
+`docker compose up -d --build motion`.
 
 ---
 
@@ -269,7 +281,7 @@ guesses from the sentence. See
 
 **Fix.** In the web UI, open the word in the transcript and put the original back. Over
 HTTP, the original is the `was` of that edit: set the word's `text` to it, `PUT` the
-whole transcript, and render again with no body. The check runs once per job, so it
+whole transcript, and render again. The check runs once per job, so it
 stays undone.
 
 **If the word is wrong but was not changed,** Whisper misheard it. The check cannot fix
@@ -302,8 +314,8 @@ ran before. Event Viewer shows event **3077** under *Applications and Services L
 Microsoft > Windows > CodeIntegrity > Operational*.
 
 **Cause.** Smart App Control, a Windows security feature, blocks programs it does not
-recognise. It has blocked the copy of ffmpeg under `tools\ffmpeg\bin` and the Python
-inside a virtual environment.
+recognise. It has blocked an ffmpeg downloaded as a plain folder and the Python inside a
+virtual environment.
 
 **Fix.** Leave it on and run qatf in Docker, which it does not affect:
 
@@ -592,7 +604,8 @@ isn't reproducible) to actually force a re-transcription.
 
 **Normal for an Arabic video.** Titles are written in the language spoken in the
 video, and `slugify` is ASCII-only, so an all-Arabic title leaves nothing to put in
-the name. The title itself is safe in the plan. Fine while filenames are internal; not fine once a user sees them. Known gap.
+the name. The title itself is safe in the plan, and in the web UI. This is a known gap: only
+the file's name is affected.
 
 ---
 

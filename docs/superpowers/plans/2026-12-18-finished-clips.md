@@ -104,7 +104,7 @@ git commit -m "feat(motion): bring the approved finished-clip template into the 
   - `pauses` and `face` as in `clip.ts`.
   - `title "هل السعي وحده كافي لتحقيق النجاح؟"`, `title_accent "وحده كافي"`.
   - `emphasis [{from:11,to:13},{from:44,to:47}]`.
-  - `end_card {label:"الفيديو كامل على القناة", title:"ليه ساعات بنسعى ومبنوصلش؟", handle:"@Abdel-RahmanSaied"}`.
+  - `end_card {label:"الفيديو كامل على القناة", title:"ليه ساعات بنسعى ومبنوصلش؟", handle:"@qatf.team"}`.
   - `scale 1`, `codec "h264"`, `crf 20`, `preset "medium"`, `music true`.
   - Paths `sample/prep.mp4`, `sample/voice.wav`, `sample/last.jpg`, `sample/motion.mp4`, `sample/bed.wav`.
 - [ ] **Step 2: Write the failing tests**
@@ -718,7 +718,7 @@ check("source resolution renders at 1080p and says so", finish.finish_scale("sou
 - [ ] **Step 1: Write the failing test** in `rules.test.ts`:
 
 ```ts
-expect(channelHandleError("@Abdel-RahmanSaied")).toBeNull();
+expect(channelHandleError("@qatf.team")).toBeNull();
 expect(channelHandleError("@a.b_c")).toBeNull();
 expect(channelHandleError("no-at")).not.toBeNull();
 expect(channelHandleError("@" + "a".repeat(31))).not.toBeNull();

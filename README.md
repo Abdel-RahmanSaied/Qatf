@@ -595,9 +595,9 @@ and absent from `sys.modules` until something happened to call it.
 
 ## Testing
 
-The Python and web UI suites run on [CI](.github/workflows/ci.yml) for every push and
-pull request; the motion service's do not yet. **Well over a thousand checks need no ffmpeg, GPU, API key or network**,
-so you can run them locally in seconds:
+Every suite runs on [CI](.github/workflows/ci.yml) for every push and pull request: the
+Python ones, the web UI's and the motion service's. **Well over a thousand checks need no
+ffmpeg, GPU, API key or network**, so you can run them locally in seconds:
 
 ```bash
 cd qatf-backend
@@ -710,7 +710,7 @@ there is a shipped bug proving it.
 
 Every push and pull request runs the full suite on
 [CI](.github/workflows/ci.yml): both Python versions, lint, all five backend
-suites, the frontend tests and type check, a real ffmpeg render verification,
+suites, the frontend and motion service tests and type checks, a real ffmpeg render verification,
 and the Docker build. Sign your commits off with `git commit -s` — that is the
 [DCO](https://developercertificate.org), certifying you wrote the code and can
 contribute it under Apache-2.0.

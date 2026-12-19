@@ -1,4 +1,10 @@
-"""Stage 2f — the model proposes per-word corrections.
+"""Stage 2f — the model proposes per-word corrections, in two passes.
+
+`suggest` matches words against a list of terms, and only when a person asks for
+it. `spell` is the automatic spelling pass of a Finished job, once per job. Both
+keep the boundary and the positional contract below. They differ in what a
+replacement may be: a listed term (or empty) for `suggest`, and for `spell` only
+another spelling of the same word, which `validate_spelling` decides.
 
 The THIRD model call in this pipeline, and the boundary it must not cross is the
 same one stages 1, 4 and 5 respect: this changes `Word.text` and nothing else.
@@ -12,7 +18,7 @@ triples. A model asked to "fix this transcript" merges tokens, splits `A I` into
 `AI` and drops fillers — each of which changes the word count, which
 `edits.diff` refuses outright. A positional contract cannot express those.
 
-**The replacement must be a listed term or empty.** The model sees only text, so
+**In `suggest`, the replacement must be a listed term or empty.** The model sees only text, so
 it is guessing from context rather than correcting transcription — `من` -> `مين`
 is unfixable by rule because `من` is one of the most common words in Arabic, and
 a model will happily "fix" a correct word into a plausible wrong one.
