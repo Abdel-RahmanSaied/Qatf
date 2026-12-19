@@ -275,6 +275,10 @@ class JobOptions(BaseModel):
     def _lengths_ordered(self) -> JobOptions:
         if self.min_len > self.max_len:
             raise ValueError("min_len must be <= max_len")
+        return self
+
+    @model_validator(mode="after")
+    def _known_names(self) -> JobOptions:
         # reject a bad resolution at the API boundary rather than three minutes
         # into a job, when the worker finally reaches stage 5
         from ..pipeline.encode import parse_resolution
@@ -298,7 +302,32 @@ class JobOptions(BaseModel):
         return self
 
 
-class JobCreate(JobOptions):
+class OptionsIn(JobOptions):
+    """The same options, as a caller sends them: a field this API does not have is
+    refused, because dropping it renders something other than what was asked for.
+
+    Only requests are this strict. A stored job's options are read through
+    `JobOptions`, which must keep accepting a record a newer server wrote."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RenderOptions(OptionsIn):
+    """The options to change for this render. A field you leave out keeps the job's
+    own value, whatever default is shown for it here."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "examples": [{"finish": "template", "channel_handle": "@qatf.team"}],
+    })
+
+    @model_validator(mode="after")
+    def _lengths_ordered(self) -> RenderOptions:
+        # A partial body has only one of the two, and the other is the job's, not
+        # the default. The route judges the merged set by `JobOptions`.
+        return self
+
+
+class JobCreate(OptionsIn):
     """Job from a video already on the server's filesystem."""
 
     model_config = ConfigDict(json_schema_extra={
@@ -322,7 +351,7 @@ class JobCreate(JobOptions):
     )
 
 
-class JobFromUrl(JobOptions):
+class JobFromUrl(OptionsIn):
     """Job from a video the server downloads.
 
     Separate from `JobCreate` rather than making `path` optional: two required
@@ -486,7 +515,9 @@ class ClipModel(BaseModel):
     title_accent: str | None = Field(
         None, max_length=TITLE_ACCENT_MAX,
         description="the part of `title` the finished template draws in the "
-                    "accent colour.")
+                    "accent colour: whole words of it, with any punctuation "
+                    "attached to them. Words that are not in the title "
+                    "colour nothing.")
 
     @field_validator("title_accent")
     @classmethod
@@ -809,8 +840,10 @@ class JobResponse(BaseModel):
         "", description="why the clips are not exactly the finish that was "
                         "asked for: a fallback for the whole job or for the "
                         "clips it names, a resolution or bit depth the "
-                        "template does not render, or no big lines. Empty when "
-                        "there is nothing to say.")
+                        "template does not render, no big lines chosen, or a "
+                        "big line left out of a clip. Read it with "
+                        "`finish_used`: a note beside `template` describes "
+                        "Finished clips. Empty when there is nothing to say.")
     spelling: SpellingReport | None = Field(
         None, description="what the automatic spelling pass did. Null when it "
                           "never ran, which is not the same as fixing nothing.")

@@ -23,6 +23,7 @@ from ...core.constants import VIDEO_SUFFIXES
 from ...core.errors import UnsupportedSource, UploadTooLarge
 from ...jobs import RUNNING_STATES, JobState, JobStore
 from ..deps import (
+    describe_errors,
     get_settings,
     get_store,
     reject_if_running,
@@ -44,7 +45,7 @@ from ..openapi import (
     TOO_LARGE,
     merge,
 )
-from ..schemas import JobCreate, JobFromUrl, JobList, JobOptions, JobResponse
+from ..schemas import JobCreate, JobFromUrl, JobList, JobResponse, OptionsIn
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -118,17 +119,14 @@ async def create_from_upload(
     whatever fronts the server — see `docs/security.md`.
     """
     try:
-        parsed = JobOptions(**json.loads(options or "{}"))
-    except (json.JSONDecodeError, TypeError) as exc:
+        parsed = OptionsIn.model_validate(json.loads(options or "{}"))
+    except json.JSONDecodeError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             f"options is not valid JSON: {exc}") from exc
     except ValidationError as exc:
-        # Where and why, never what: `str(exc)` carries `input_value`. Same
-        # shape as the global 422 handler.
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "; ".join(f"options.{'.'.join(str(p) for p in e['loc'])}: {e['msg']}"
-                      for e in exc.errors())) from exc
+        # Where and why, never what: `str(exc)` carries `input_value`.
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            describe_errors(exc.errors(), ("options",))) from exc
 
     name = Path(file.filename or "upload.mp4").name
     if Path(name).suffix.lower() not in VIDEO_SUFFIXES:

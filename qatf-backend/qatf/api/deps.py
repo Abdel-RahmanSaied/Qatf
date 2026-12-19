@@ -5,6 +5,7 @@ No pipeline logic. Anything here is either plumbing or a security boundary.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import HTTPException, Request, status
@@ -100,6 +101,31 @@ def reject_if_running(job: Job) -> None:
     if JobState(job.state) in RUNNING_STATES:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"job is {job.state} — cancel it first")
+
+
+#: Options whose KEYS are the caller's own words, so a location stops at them.
+_FREE_KEYS = ("fixups",)
+
+
+def describe_errors(errors: Iterable[dict], prefix: tuple[str, ...] = ()) -> str:
+    """A validation failure as one line: where it is and why, never what was sent.
+
+    A location is normally a field of ours. Two kinds of it are the caller's own
+    words: the name of a field this API does not have, and a key inside `fixups`.
+    Both are left out."""
+    lines: list[str] = []
+    for err in errors:
+        loc, msg = [str(part) for part in err["loc"]], err["msg"]
+        if err["type"] == "extra_forbidden":
+            loc = loc[:-1]
+            msg = "unknown field: send only the fields this endpoint documents"
+        for key in _FREE_KEYS:
+            if key in loc:
+                loc = loc[:loc.index(key) + 1]
+        line = f"{'.'.join([*prefix, *loc]) or 'body'}: {msg}"
+        if line not in lines:
+            lines.append(line)
+    return "; ".join(lines)
 
 
 def safe_output_path(job: Job, root: Path, name: str) -> Path:

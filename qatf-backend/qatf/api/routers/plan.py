@@ -7,6 +7,7 @@ the endpoint pair that makes reviewing and editing a plan real.
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Depends, HTTPException, status
+from pydantic import ValidationError
 
 from ... import pipeline
 from ...core.errors import EmptyPlan, NoTranscript
@@ -15,13 +16,21 @@ from ...jobs import JobState, JobStore
 from ...jobs.worker import baseline_words, caption_words
 from ...llm.presets import resolve_model
 from ...pipeline import enhance
-from ..deps import clip_models, get_store, reject_if_running, require_job, to_response
+from ..deps import (
+    clip_models,
+    describe_errors,
+    get_store,
+    reject_if_running,
+    require_job,
+    to_response,
+)
 from ..openapi import NO_PLAN, NO_TRANSCRIPT, NOT_FOUND, RUNNING, TIMING_LOCKED, merge
 from ..schemas import (
     ClipModel,
     JobOptions,
     JobResponse,
     PlanUpdate,
+    RenderOptions,
     SuggestionModel,
     SuggestRequest,
     SuggestResponse,
@@ -296,9 +305,11 @@ def put_plan(job_id: str, body: PlanUpdate,
     responses=merge(NOT_FOUND, RUNNING, NO_PLAN),
 )
 def render_job(job_id: str,
-               options: JobOptions | None = Body(
+               options: RenderOptions | None = Body(
                    None,
-                   description="optional full replacement of the job's options. "
+                   description="the job's options to change for this render, and "
+                               "only those: a field left out keeps the job's own "
+                               "value, and one this API does not have is a 422. "
                                "Only the stage-5 fields take effect here "
                                "(reframe, codec, preset, resolution, ten_bit, "
                                "crf, font, captions, per_line, finish, template, "
@@ -315,10 +326,11 @@ def render_job(job_id: str,
     **Re-rendering deletes the previous clips first.** Download anything you want
     to keep before calling this again.
 
-    **To render the job again as it is, send no body at all.** A body replaces the
-    job's options object wholesale, and every field it leaves out goes back to its
-    default: `{}` turns a Finished job into a captions-only one. Send the full
-    set, not a patch.
+    **Send only what you want to change.** Each field in the body replaces the job's
+    own, and one you leave out stays as it is, so no body (or `{}`) renders the job
+    again unchanged. `null` clears a field that can be empty. The result is checked
+    as a whole before anything is deleted: a `422` leaves the job and its clips
+    untouched.
 
     The exception to "no model call" is `finish: "template"`: the first such
     render of a job runs the automatic spelling pass, and asks for big lines for
@@ -329,7 +341,13 @@ def render_job(job_id: str,
     reject_if_running(job)
     if not job.clips:
         raise EmptyPlan("job has no plan to render")
-    if options is not None:
-        store.update(job_id, options=options.model_dump())
+    if options is not None and (sent := options.model_dump(exclude_unset=True)):
+        merged = {**job.options, **sent}
+        try:
+            JobOptions(**merged)
+        except ValidationError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                describe_errors(exc.errors())) from exc
+        store.update(job_id, options=merged)
     store.submit_render(job_id)
     return to_response(store, require_job(store, job_id))

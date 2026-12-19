@@ -18,6 +18,7 @@ Exits non-zero on any failure.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import time
@@ -1493,7 +1494,9 @@ def job_motion(url, manifest, *, on_progress=None, should_stop=None, timeout=360
     on_progress(manifest["duration"] + 3.0)      # the end card's seconds count too
     if HOOKS.get("motion"):
         HOOKS["motion"](manifest, should_stop)
-    return motion.MotionResult(video=manifest["output"], bed=manifest["bed"])
+    return motion.MotionResult(
+        video=manifest["output"], bed=manifest["bed"],
+        phrases=HOOKS.get("phrases", ["shown"] * len(manifest["emphasis"])))
 
 
 def job_run(cmd, quiet=True, on_output=None):
@@ -2039,6 +2042,136 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
             stopped = start(auto_render=auto, until=ENDED | {"planned"})
             check(f"cancel during {where} (auto_render {auto}): cancelled, nothing rendered",
                   stopped["state"] == "cancelled" and not RENDERED, stopped["state"])
+
+    # -- big lines that were left out -----------------------------------------------
+    def outcomes(*per_clip):
+        """The service's word on each phrase, clip by clip."""
+        def _say(manifest, _stop):
+            n = int(Path(manifest["output"]).name.split("-")[0])
+            HOOKS["phrases"] = per_clip[n - 1]
+        return _say
+
+    def lined(lines, **options):
+        """A done job whose clips carry `lines`, rendered once more."""
+        job = start(finish="captions", **options)
+        plan = jc.get(f"/jobs/{job['id']}/plan").json()
+        for c, wanted in zip(plan, lines, strict=True):
+            c["emphasis"] = wanted
+        r = jc.put(f"/jobs/{job['id']}/plan", json={"clips": plan})
+        assert r.status_code == 200, r.text
+        return job["id"]
+
+    reset()
+    start()
+    _spoken = [[w["text"] for w in m["words"]] for m in MANIFESTS]
+    _two = [[" ".join(ws[4:6]), " ".join(ws[10:12])] for ws in _spoken]
+    ljob = lined([_two[0], _two[1], ["SECRETLINE never said"]])
+    reset(motion=outcomes(["title", "shown"], ["shown", "captions"], []))
+    left = rerender(ljob, {"finish": "template"})
+    note = left["finish_note"]
+    check("each big line left out is reported by clip number and reason",
+          all(x in note for x in ("clip 1", "clip 2", "clip 3", "opening title",
+                                  "captions", "no longer")), note)
+    check("and the note never quotes a phrase",
+          "SECRETLINE" not in note and not any(w in note for ws in _two for p in ws
+                                               for w in p.split()), note)
+    check("it is still a Finished render in the record, not a fallback",
+          left["state"] == "done" and left["finish_used"] == "template"
+          and left["caption_style_used"] == "" and len(delivered()) == 3
+          and not captioned() and "without the finished look" not in note,
+          f"{left['finish_used']} {left['caption_style_used']!r}")
+    reset(motion=outcomes(["shown", "shown"], ["shown", "shown"], []))
+    jc.put(f"/jobs/{ljob}/plan", json={"clips": [
+        {**c, "emphasis": w} for c, w in zip(left["clips"], [_two[0], _two[1], []],
+                                             strict=True)]})
+    check("with every line shown there is nothing to say",
+          rerender(ljob, {"finish": "template"})["finish_note"] == "")
+    reset(motion=outcomes(["title", "title"], ["title", "shown"], []))
+    grouped = rerender(ljob)["finish_note"]
+    check("clips with the same reason are named together, the reason once",
+          "clips 1 and 2" in grouped and grouped.count("opening title") == 1, grouped)
+
+    # -- POST /render changes only what it is sent -------------------------------------
+    reset()
+    kept_id = start(channel_handle="@qatf.team", crf=23)["id"]
+    was = jc.get(f"/jobs/{kept_id}").json()
+    reset()
+    same = rerender(kept_id, {})
+    check("{} renders the job as it is", same["options"] == was["options"]
+          and same["finish_used"] == "template" and len(delivered()) == 3,
+          f"{same['finish_used']} {same['options']}")
+    reset()
+    one = rerender(kept_id, {"crf": 30, "channel_handle": None})
+    check("a partial body changes the fields it names and no other",
+          one["options"] == {**was["options"], "crf": 30, "channel_handle": None}
+          and one["finish_used"] == "template", str(one["options"]))
+    reset()
+    full = rerender(kept_id, JobOptions().model_dump())
+    check("a full set still replaces everything",
+          full["options"] == JobOptions().model_dump() and full["finish_used"] == "captions",
+          str(full["options"]))
+    clips_dir = FSETTINGS.data_dir / kept_id / "clips"
+    files = sorted(p.name for p in clips_dir.glob("*.mp4"))
+    for label, body in [("a value that breaks its own rule", {"crf": 99}),
+                        ("a value that breaks a rule with a stored one", {"min_len": 600}),
+                        ("a preset nobody has", {"preset": "SECRETPRESET"})]:
+        r = jc.post(f"/jobs/{kept_id}/render", json=body)
+        now_ = jc.get(f"/jobs/{kept_id}").json()
+        check(f"{label} is refused before anything is deleted or stored",
+              r.status_code == 422 and "SECRET" not in r.text and files != []
+              and sorted(p.name for p in clips_dir.glob("*.mp4")) == files
+              and now_["state"] == "done" and now_["options"] == full["options"],
+              f"{r.status_code} {r.text[:160]}")
+    jstore.update(kept_id, options={**full["options"], "min_len": 90, "max_len": 120})
+    r = jc.post(f"/jobs/{kept_id}/render", json={"min_len": 100})
+    check("a partial body is judged with the stored options, not with the defaults",
+          r.status_code == 202, r.text[:160])
+    wait(jc, kept_id, ENDED)
+    jstore.update(kept_id, options={**full["options"], "from_a_newer_server": 1})
+    again = rerender(kept_id, {"crf": 21})
+    check("a stored option this server does not know does not block a render",
+          again["state"] == "done" and again["options"]["crf"] == 21, str(again["error"]))
+
+    # -- a field nobody reads is refused ------------------------------------------------
+    n_jobs = len(jstore.list())
+    _bad = {"SECRETFIELD": "SECRETVALUE"}
+    for label, r in [
+            ("POST /jobs", jc.post("/jobs", json={"path": "talk.mp4", **_bad})),
+            ("POST /jobs with the options nested",
+             jc.post("/jobs", json={"path": "talk.mp4", "options": {"finish": "template"}})),
+            ("POST /jobs/url", jc.post("/jobs/url", json={
+                "url": "https://youtu.be/j5HVqFaa2Ts", **_bad})),
+            ("POST /jobs/upload", jc.post("/jobs/upload", data={"options": json.dumps(_bad)},
+                                          files={"file": ("a.mp4", b"\0" * 16, "video/mp4")})),
+            ("POST /jobs/{id}/render", jc.post(f"/jobs/{kept_id}/render", json=_bad))]:
+        check(f"{label}: an unknown field is a 422 that names the rule",
+              r.status_code == 422 and "unknown field" in r.json()["detail"],
+              f"{r.status_code} {r.text[:160]}")
+        check(f"{label}: and echoes neither the field nor its value",
+              "SECRET" not in r.text and "template" not in r.text, r.text[:200])
+    check("and none of them started a job or touched the one there",
+          len(jstore.list()) == n_jobs
+          and jc.get(f"/jobs/{kept_id}").json()["state"] == "done")
+    r = jc.post("/jobs", json={"path": "talk.mp4", "fixups": {"SECRETKEY": 5}})
+    check("a 422 inside fixups does not echo the caller's word either",
+          r.status_code == 422 and "fixups" in r.text and "SECRET" not in r.text, r.text[:200])
+    _ts = (Path(__file__).resolve().parents[2] / "qatf-frontend" / "src" / "api"
+           / "types.ts").read_text(encoding="utf-8")
+    _block = _ts.split("export interface JobOptions {")[1].split("\n}")[0]
+    _sent = set(re.findall(r"^  (\w+)\??:", _block, re.M))
+    check("every option the web UI sends is one this API accepts",
+          len(_sent) > 20 and _sent <= set(JobOptions.model_fields),
+          str(_sent - set(JobOptions.model_fields)))
+
+    # -- leftovers of a crash -----------------------------------------------------------
+    _left = FSETTINGS.data_dir / kept_id / ".work" / "finish"
+    for finish_as in ("template", "captions"):
+        _left.mkdir(parents=True, exist_ok=True)
+        (_left / "09-dead-prep.mp4").write_bytes(b"x")
+        reset()
+        rerender(kept_id, {"finish": finish_as})
+        check(f"a {finish_as} render clears what a crash left behind",
+              not list(_left.glob("*")) and (_left.parent / "qatf.db").exists())
 
     # -- switching back -----------------------------------------------------------------------
     reset()

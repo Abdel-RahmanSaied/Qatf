@@ -36,6 +36,7 @@ from ..jobs import JobStore
 from ..pipeline.motion import prime_probe as prime_motion_probe
 from ..pipeline.textlayout import prime_pill_probe
 from . import routers
+from .deps import describe_errors
 from .schemas import ErrorResponse
 
 __all__ = ["app", "create_app"]
@@ -266,10 +267,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         `detail` as a string, and the default 422 returned a list of objects —
         so a generated client broke on the most common failure of all.
         """
-        problems = "; ".join(
-            f"{'.'.join(str(p) for p in err['loc'][1:]) or 'body'}: {err['msg']}"
-            for err in exc.errors()
-        )
+        problems = describe_errors({**err, "loc": err["loc"][1:]} for err in exc.errors())
         return JSONResponse(status_code=422,
                             content={"detail": problems or "invalid request body"})
 
