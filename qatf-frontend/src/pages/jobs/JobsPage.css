@@ -103,10 +103,10 @@
 .job-row {
   position: relative;
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) auto;
-  gap: 1.1rem;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  gap: 1rem;
   align-items: center;
-  padding: .85rem 1rem .85rem .85rem;
+  padding: .7rem 1rem .7rem .7rem;
   background: var(--ink-raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -117,10 +117,10 @@
 .job-row:has(.job-link:focus-visible) { outline: 2px solid var(--saffron); outline-offset: 2px; }
 
 .job-thumb {
-  width: 72px;
+  width: 54px;
   aspect-ratio: 9 / 16;
   background: var(--ink-sunken);
-  border-radius: 10px;
+  border-radius: 8px;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -142,8 +142,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
@@ -206,6 +206,17 @@
 }
 .job-msg.is-error { color: var(--clay); }
 
+.job-hint {
+  font-size: .86rem;
+  color: var(--parchment);
+  opacity: .82;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* a title in the other language still starts under the name above it */
+  text-align: match-parent;
+}
+
 .job-actions {
   position: relative;
   z-index: 1;
@@ -216,14 +227,8 @@
   justify-content: flex-end;
 }
 
-.job-cue {
-  padding: .2rem .6rem;
-  border-radius: 999px;
-  font-size: .75rem;
-  font-weight: 600;
-  color: #1B1305;
-  background: var(--saffron);
-}
+/* Deleting is rare and final, so the button stays quiet until it is aimed at. */
+.job-delete:hover:not(:disabled) { color: var(--clay); border-color: var(--clay); background: rgba(210,100,75,.1); }
 
 .job-go {
   color: var(--dim);
@@ -234,13 +239,13 @@
 
 @media (max-width: 560px) {
   .job-row {
-    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-columns: 48px minmax(0, 1fr);
     grid-template-areas:
       "thumb main"
       "actions actions";
     gap: .75rem;
   }
-  .job-thumb   { grid-area: thumb; width: 56px; }
+  .job-thumb   { grid-area: thumb; width: 48px; }
   .job-main    { grid-area: main; }
   .job-actions { grid-area: actions; justify-content: flex-start; }
   .job-go      { margin-inline-start: auto; }
@@ -253,4 +258,3 @@
 /* The title is the video's file name now — a person's word, not an id — so it
    sets in the UI face; the id follows in the meta line for anyone who needs it. */
 .job-link { font-family: var(--font-ui); font-size: 1rem; font-weight: 600; }
-.job-id { font-size: .74rem; color: var(--dim); }

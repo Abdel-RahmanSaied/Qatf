@@ -182,3 +182,13 @@ export function problemText(exc: unknown, t: Pick<Dict, "common">, fallback?: st
   if (exc instanceof ApiError) return exc.status === 0 ? t.common.unreachable : exc.message;
   return fallback ?? t.common.genericError;
 }
+
+/** A line that tells two jobs made from the same file apart: the title of the
+ * first clip picked from it. null when there is none to show. */
+export function firstClipTitle(clips: readonly { title: string }[]): string | null {
+  for (const clip of clips) {
+    const title = clip.title.trim();
+    if (title !== "") return title;
+  }
+  return null;
+}

@@ -200,7 +200,6 @@ export const en = {
     showAll: "Show all videos",
     clipsMade: (n: number) => `${plural(n, "clip", "clips")} made`,
     clipsPlanned: (n: number) => `${plural(n, "clip", "clips")} picked`,
-    needsReview: "Needs your review",
     deleteTitle: "Delete this video and all its clips",
     deleteBlocked: "Stop it first — a video that is still being worked on can't be deleted",
     confirmDelete: (name: string) => `Delete “${name}” and all its clips? This can't be undone.`,

@@ -1416,7 +1416,7 @@ Be honest about this in any session. It is the difference between a demo and a t
   at every position and asserts that no spoken word is lost; text layout; the
   manifest's bounds; the music's events; and the server's file boundary, media tokens
   and request order. No Chrome: it proves the plan of a clip, not the picture.
-- `qatf-frontend`'s `npm test` (146 checks, vitest): the client-side rule
+- `qatf-frontend`'s `npm test` (148 checks, vitest): the client-side rule
   mirrors in `src/lib/rules.ts`, `src/lib/format.ts`'s progress-bar arithmetic and
   time reading, which made file belongs to which clip (`src/lib/clips.ts`), and the
   API client. Type-checked separately by `npm run build` (`tsc --noEmit`

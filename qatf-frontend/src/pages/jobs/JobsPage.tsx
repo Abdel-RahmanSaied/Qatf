@@ -12,7 +12,7 @@ import { StateBadge } from "../../components/StateBadge";
 import { Thumb } from "../../components/Thumb";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
-import { failureKind, problemText, statusKind, videoName } from "../../lib/display";
+import { failureKind, firstClipTitle, problemText, statusKind, videoName } from "../../lib/display";
 import "./JobsPage.css";
 
 /** The API refuses both of these, so the UI must not offer them:
@@ -195,6 +195,7 @@ export default function JobsPage() {
         <ul className="job-list">
           {visible.map((job) => {
             const name = videoName(job);
+            const hint = firstClipTitle(job.clips);
             // Only what the badge and the counts do not already say.
             const kind = statusKind(job);
             const note =
@@ -226,8 +227,11 @@ export default function JobsPage() {
                     )}
                     {job.language && <span>{languageName(job.language)}</span>}
                     {job.word_count > 0 && <span>{t.common.words(job.word_count)}</span>}
-                    {name !== job.id && <span className="mono job-id">{job.id}</span>}
                   </div>
+
+                  {/* Several jobs can come from one file and share its name; what
+                      was picked from each is what tells them apart. */}
+                  {hint && <div className="job-hint" dir="auto">{hint}</div>}
 
                   {note && (
                     <div className={job.state === "failed" ? "job-msg is-error" : "job-msg"}>
@@ -239,7 +243,6 @@ export default function JobsPage() {
                 </div>
 
                 <div className="job-actions">
-                  {job.state === "planned" && <span className="job-cue">{tj.needsReview}</span>}
                   {canCancel(job.state) && (
                     <button type="button" className="btn btn-sm" onClick={() => onCancel(job.id)}>
                       <Icon name="pause" size={14} />
@@ -248,7 +251,7 @@ export default function JobsPage() {
                   )}
                   <button
                     type="button"
-                    className="btn btn-sm btn-icon btn-danger"
+                    className="btn btn-sm btn-icon btn-ghost job-delete"
                     disabled={!canDelete(job.state)}
                     aria-label={`${t.common.delete}: ${name}`}
                     title={canDelete(job.state) ? tj.deleteTitle : tj.deleteBlocked}

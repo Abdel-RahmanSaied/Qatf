@@ -206,7 +206,6 @@ export const ar: Dict = {
     showAll: "عرض كل الفيديوهات",
     clipsMade: (n: number) => `${count(n, CLIP)} جاهزة`,
     clipsPlanned: (n: number) => `${count(n, CLIP)} مختارة`,
-    needsReview: "يحتاج مراجعتك",
     deleteTitle: "حذف هذا الفيديو وكل مقاطعه",
     deleteBlocked: "أوقفه أولًا — لا يمكن حذف فيديو ما زال العمل عليه جاريًا",
     confirmDelete: (name: string) => `هل تريد حذف «${name}» وكل مقاطعه؟ لا يمكن التراجع عن ذلك.`,

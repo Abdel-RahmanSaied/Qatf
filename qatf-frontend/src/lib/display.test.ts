@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import { en } from "../i18n/en";
 import {
-  deviceKind, failureKind, finishNoteKind, problemText, providerName, safeLink,
+  deviceKind, failureKind, finishNoteKind, firstClipTitle, problemText, providerName, safeLink,
   statusKind, videoName, youtubeId,
 } from "./display";
 
@@ -221,5 +221,16 @@ describe("problemText", () => {
     // the fallback is for faults only: a server reason still wins
     expect(problemText(new ApiError(422, "title: too long"), en, "Couldn't save."))
       .toBe("title: too long");
+  });
+});
+
+describe("firstClipTitle", () => {
+  it("is the first title that says something", () => {
+    expect(firstClipTitle([{ title: "  قالوا PHP ماتت  " }, { title: "b" }])).toBe("قالوا PHP ماتت");
+    expect(firstClipTitle([{ title: "   " }, { title: "second" }])).toBe("second");
+  });
+  it("is null when there is nothing to show", () => {
+    expect(firstClipTitle([])).toBeNull();
+    expect(firstClipTitle([{ title: "" }])).toBeNull();
   });
 });
