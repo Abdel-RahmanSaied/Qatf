@@ -362,9 +362,26 @@ def place_phrases(words: list[Word],
     return spans, lost
 
 
-def _shown_words(clip: Clip, words: list[Word]) -> list[Word]:
+def shown_words(clip: Clip, words: list[Word]) -> list[Word]:
     """The clip's own words, blanks (a removed word) left out."""
     return [w for w in emphasis.clip_words(clip, words) if w.text.strip()]
+
+
+def manifest_words(words: list[Word], *, captions: bool = True) -> list[dict]:
+    """Words as a manifest carries them. A stutter keeps its place, uncaptioned."""
+    return [{"text": w.text, "start": w.start, "end": w.end,
+             "caption": captions and not w.text.rstrip().endswith(TATWEEL)}
+            for w in words]
+
+
+def check_encoding(codec: str, preset: str) -> None:
+    """Refuse a codec or preset the motion service would refuse."""
+    if codec not in MOTION_CODECS:
+        raise FinishOptionInvalid(
+            f"codec: Finished clips render {' or '.join(MOTION_CODECS)}")
+    if preset not in MOTION_PRESETS:
+        raise FinishOptionInvalid(
+            f"preset: Finished clips take one of {', '.join(MOTION_PRESETS)}")
 
 
 def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Path,
@@ -383,21 +400,13 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
 
     `captions=False` (the job's own option) marks every word as not captioned.
     The words stay: the big lines are drawn from them, and are not captions."""
-    if codec not in MOTION_CODECS:
-        raise FinishOptionInvalid(
-            f"codec: Finished clips render {' or '.join(MOTION_CODECS)}")
-    if preset not in MOTION_PRESETS:
-        raise FinishOptionInvalid(
-            f"preset: Finished clips take one of {', '.join(MOTION_PRESETS)}")
-
+    check_encoding(codec, preset)
     duration = round(clip.end - clip.start, 3)
     rel: list[Word] = []
-    for w in _shown_words(clip, words):
+    for w in shown_words(clip, words):
         start = _seconds(w.start - clip.start, duration)
         rel.append(Word(w.text, start, max(start, _seconds(w.end - clip.start, duration))))
-    out_words = [{"text": w.text, "start": w.start, "end": w.end,
-                  "caption": captions and not w.text.rstrip().endswith(TATWEEL)}
-                 for w in rel]
+    out_words = manifest_words(rel, captions=captions)
 
     spans, lost = place_phrases(rel, clip.emphasis)
     for reason in lost:
@@ -469,6 +478,19 @@ def with_word_gaps(pauses: list[tuple[float, float]], clip: Clip, words: list[Wo
 
 # -- stages 5d and 5f: prepare and deliver ---------------------------------------
 
+def prep_encode_args(gpu: bool) -> list[str]:
+    """How a video the service reads is encoded: near-lossless H.264 at a short
+    GOP, because Remotion seeks, tagged BT.709."""
+    return [
+        *(encode.gpu_video_args("h264", "veryfast", K.PREP_CRF) if gpu else
+          ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(K.PREP_CRF),
+           "-pix_fmt", "yuv420p"]),
+        "-g", str(K.PREP_GOP),
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-movflags", "+faststart",
+    ]
+
+
 def prepare_cmds(video: Path, clip: Clip, paths: ClipPaths, *, mode: str,
                  out_size: tuple[int, int], cmd_path: Path | None = None,
                  x0: int | None = None, gpu: bool = False) -> list[list[str]]:
@@ -493,12 +515,7 @@ def prepare_cmds(video: Path, clip: Clip, paths: ClipPaths, *, mode: str,
         "ffmpeg", "-y", *cut,
         "-filter_complex", filtergraph(mode, None, *size, cmd_path=cmd_path, x0=x0),
         "-map", "[v]", "-an",
-        *(encode.gpu_video_args("h264", "veryfast", K.PREP_CRF) if gpu else
-          ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(K.PREP_CRF),
-           "-pix_fmt", "yuv420p"]),
-        "-g", str(K.PREP_GOP),
-        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-        "-movflags", "+faststart", str(paths.prep),
+        *prep_encode_args(gpu), str(paths.prep),
     ]
     voice_cmd = [
         "ffmpeg", "-y", *cut, "-vn", "-map", "0:a:0",
@@ -533,21 +550,38 @@ def deliver_cmd(paths: ClipPaths, *, duration: float, codec: str, preset: str,
     H.265 is tagged `hvc1` whether copied or re-encoded: without it QuickTime,
     Safari and iOS refuse a valid file. BT.709 colour is tagged always. The
     output path is last."""
-    if codec not in CODECS:
-        raise ValueError(f"unknown codec, expected one of {tuple(CODECS)}")
-    if preset not in PRESETS:
-        raise ValueError(f"unknown preset, expected one of {PRESETS}")
-    d = f"{duration:.3f}"
-    cmd = ["ffmpeg", "-y", "-i", str(paths.motion), "-i", str(paths.voice)]
-    voice = f"apad=whole_dur={d},aformat=channel_layouts=stereo"
+    voice = padded_voice(duration)
+    sounds = [paths.voice]
     if music:
-        cmd += ["-i", str(paths.bed)]
-        graph = (f"[1:a]{voice},asplit=2[vsc][vmix];"
+        sounds.append(paths.bed)
+        graph = (f"{voice},asplit=2[vsc][vmix];"
                  f"[2:a]volume={K.BED_GAIN}[bed];"
                  f"[bed][vsc]{K.DUCK}[ducked];"
                  "[vmix][ducked]amix=inputs=2:normalize=0:duration=first[a]")
     else:
-        graph = f"[1:a]{voice}[a]"
+        graph = f"{voice}[a]"
+    return mux_cmd(paths.motion, sounds, graph, paths.out, duration=duration,
+                   codec=codec, preset=preset, crf=crf, reencode=reencode)
+
+
+def padded_voice(duration: float) -> str:
+    """The start of a delivery graph: the voice, input 1, padded with silence to
+    exactly `duration`."""
+    return f"[1:a]apad=whole_dur={duration:.3f},aformat=channel_layouts=stereo"
+
+
+def mux_cmd(motion_video: Path, sounds: list[Path], graph: str, out: Path, *,
+            duration: float, codec: str, preset: str, crf: int,
+            reencode: bool) -> list[str]:
+    """The delivery command under any mix: `graph` turns `sounds`, inputs 1 and
+    up, into `[a]`. What it does to the video is in `deliver_cmd`."""
+    if codec not in CODECS:
+        raise ValueError(f"unknown codec, expected one of {tuple(CODECS)}")
+    if preset not in PRESETS:
+        raise ValueError(f"unknown preset, expected one of {PRESETS}")
+    cmd = ["ffmpeg", "-y", "-i", str(motion_video)]
+    for sound in sounds:
+        cmd += ["-i", str(sound)]
     if reencode:
         # An encoder writes the colour tags of the FRAMES it is given, and the
         # motion video's carry none, so the output flags alone leave the
@@ -570,7 +604,7 @@ def deliver_cmd(paths: ClipPaths, *, duration: float, codec: str, preset: str,
     cmd += [
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
         "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
-        "-t", d, "-movflags", "+faststart", str(paths.out),
+        "-t", f"{duration:.3f}", "-movflags", "+faststart", str(out),
     ]
     return cmd
 
@@ -847,7 +881,7 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
             paths, duration=manifest["duration"] + (K.END_SECONDS if card else 0.0),
             codec=opts.codec, preset=opts.preset, crf=opts.crf,
             reencode=reencode, music=opts.music))
-    _, lost = place_phrases(_shown_words(clip, words), clip.emphasis)
+    _, lost = place_phrases(shown_words(clip, words), clip.emphasis)
     return lost + [p for p in result.phrases or [] if p != "shown"]
 
 

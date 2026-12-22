@@ -5389,4 +5389,230 @@ _clash = pipeline.replan_promo(PromoPlan([Piece(1.0, 2.3), Piece(1.6, 2.3)]), ws
 check("an overlap an edit made is flagged",
       [p.problem for p in _clash.pieces] == [None, "overlap"])
 
+section("promo render: holds, starts and re-timed words")
+from qatf.core.errors import PromoNotReady  # noqa: E402
+from qatf.pipeline import promo_render  # noqa: E402
+
+# 2, 3, 1.5 and 1 seconds, played out of the episode's order
+_four = [Piece(10.0, 12.0), Piece(30.0, 33.0, beat=True), Piece(20.0, 21.5), Piece(40.0, 41.0)]
+_holds = promo_render.holds_for(_four)
+check("the beat and the last piece hold", _holds == [0, 0.9, 0, 0.4], str(_holds))
+check("a beat that is also last holds once, for the longer time",
+      promo_render.holds_for([*_four[:1], *_four[2:], _four[1]]) == [0, 0, 0, 0.9])
+check("no pieces, no holds", promo_render.holds_for([]) == [])
+_starts = promo_render.starts_for(_four, _holds)
+check("each piece starts after the ones before it and their holds",
+      _near(_starts, [0, 2.0, 5.9, 7.4]), str(_starts))
+_pw = [Word("p1", 10.2, 11.0), Word("", 11.1, 11.3), Word("كـ", 11.4, 11.5),
+       Word("next", 11.99, 12.3), Word("p3", 20.1, 21.0),
+       Word("p2", 30.0, 30.4), Word("p2b", 32.5, 33.005), Word("p4", 40.2, 40.8)]
+_rt = promo_render.retime(_pw, _four, _holds)
+check("words follow the pieces' order, without the blank and the neighbour's",
+      [w.text for w in _rt] == ["p1", "كـ", "p2", "p2b", "p3", "p4"], str(_rt))
+check("the second piece's first word starts where the first piece ends",
+      _near([_rt[2].start], [2.0]))
+check("no word reaches into a hold",
+      all(any(s - 1e-9 <= w.start <= w.end <= s + (p.end - p.start) + 1e-9
+              for s, p in zip(_starts, _four, strict=True)) for w in _rt)
+      and _near([_rt[3].end], [5.0]))
+check("the transcript itself is not re-timed", _pw[0] == Word("p1", 10.2, 11.0))
+
+section("promo render: the ffmpeg commands")
+_pwork = Path(tempfile.mkdtemp())
+_PP = promo_render.promo_paths(_pwork, _pwork / "clips", 4)
+check("every intermediate file is in <work>/promo, and only the promo is outside",
+      all(p.parent == _pwork / "promo" for p in [
+          *_PP.pieces_video, *_PP.pieces_voice, _PP.video, _PP.voice, _PP.first_frame,
+          _PP.thumb, _PP.motion, _PP.sfx])
+      and _PP.out == _pwork / "clips" / "promo.mp4")
+_every = [*_PP.pieces_video, *_PP.pieces_voice, _PP.video, _PP.voice, _PP.first_frame,
+          _PP.thumb, _PP.motion, _PP.sfx]
+check("no two of them share a name",
+      len(set(_every)) == 14 and len(_PP.pieces_video) == len(_PP.pieces_voice) == 4)
+
+_fps = 30000 / 1001
+
+
+def _piece_cmds(i, piece=None, hold=None, **kw):
+    kw = {"mode": "crop", "out_size": (1512, 2688), "x0": None, "cmd_path": None,
+          "gpu": False, "at": _starts[i], "fps": _fps, **kw}
+    return promo_render.piece_cmds(_vid, piece or _four[i], i, _PP,
+                                   hold=_holds[i] if hold is None else hold, **kw)
+
+
+def _arg(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+_pv, _pa = _piece_cmds(1)
+_pv0, _pa0 = _piece_cmds(0)
+check("a piece is cut before it is decoded, video and voice",
+      all(c.index("-ss") < c.index("-t") < c.index("-i") for c in (_pv, _pa)))
+check("only a piece with a hold is frozen, on its last frame",
+      "tpad=stop_mode=clone:stop_duration=0.9" in _arg(_pv, "-filter_complex")
+      and "tpad" not in " ".join(_pv0))
+check("the piece is drawn at the size asked for",
+      "scale=1512:2688" in _arg(_pv, "-filter_complex"))
+check("the piece is H.264 at the prepared quality, muted, at its own rate",
+      "libx264" in _pv and _arg(_pv, "-crf") == "14" and _arg(_pv, "-g") == "15"
+      and "-an" in _pv and "-r" not in _pv and _pv.count("bt709") == 3)
+check("the piece has no B-frames and starts at zero, which its length in the join needs",
+      _arg(_pv, "-bf") == "0" and _arg(_pv, "-bsf:v") == "setts=ts=PTS-STARTPTS")
+check("the voice fades at both ends and is silent through the hold",
+      _arg(_pa, "-af") == "afade=t=in:d=0.008,afade=t=out:st=2.992000:d=0.008,apad=pad_dur=0.9",
+      _arg(_pa, "-af"))
+check("a voice with no hold is not padded: a zero there can mean for ever",
+      "apad" not in " ".join(_pa0))
+check("the voice is 48 kHz PCM, and not normalised piece by piece",
+      _arg(_pa, "-ar") == "48000" and "pcm_s16le" in _pa and "loudnorm" not in " ".join(_pa))
+check("each command ends with its own piece's file",
+      (_pv[-1], _pa[-1]) == (str(_PP.pieces_video[1]), str(_PP.pieces_voice[1])))
+check("on the card only the video changes",
+      "h264_nvenc" in _piece_cmds(1, gpu=True)[0] and _piece_cmds(1, gpu=True)[1] == _pa)
+_ptrack = _arg(_piece_cmds(0, mode="track", cmd_path=Path("w/p.cmd"), x0=438)[0],
+               "-filter_complex")
+check("track mode passes its crop path and start through",
+      "sendcmd=f='w/p.cmd'" in _ptrack and "x=438" in _ptrack)
+
+
+def _frames(cmd, rate):
+    """How many frames a piece keeps: its last `trim` stops half a frame early."""
+    ends = re.findall(r"trim=duration=([\d.]+)", _arg(cmd, "-filter_complex"))
+    return round(float(ends[-1]) * rate + 0.5)
+
+
+# The joined video must never be more than half a frame from the voice. Rounded
+# piece by piece the errors add up, so this checks every join, not one length.
+_worst = 0.0
+for _seed in range(200):
+    _rr = _random.Random(_seed)
+    _rate = _rr.choice([24000 / 1001, 25.0, _fps, 30.0, 50.0, 60000 / 1001])
+    _seven = [Piece(_a := _rr.uniform(0, 500), _a + _rr.uniform(0.5, 6), beat=k == 4)
+              for k in range(7)]
+    _h = promo_render.holds_for(_seven)
+    _at = promo_render.starts_for(_seven, _h)
+    _sum = 0
+    for _k, _p in enumerate(_seven):
+        _sum += _frames(promo_render.piece_cmds(
+            _vid, _p, 0, _PP, mode="crop", out_size=(108, 192), hold=_h[_k], x0=None,
+            cmd_path=None, gpu=False, at=_at[_k], fps=_rate)[0], _rate)
+        _worst = max(_worst, abs(_sum / _rate - (_at[_k] + _p.end - _p.start + _h[_k])) * _rate)
+check("over seven pieces the video is never half a frame from the voice",
+      0.25 < _worst <= 0.501, f"{_worst:.3f} frames")
+
+_join = promo_render.join_cmds(_PP)
+check("the join is the video, the voice and the first frame",
+      [c[-1] for c in _join] == [str(_PP.video), str(_PP.voice), str(_PP.first_frame)])
+check("the videos are joined without encoding them again",
+      _arg(_join[0], "-f") == "concat" and _arg(_join[0], "-c") == "copy"
+      and "-r" not in _join[0])
+check("the whole voice is normalised, once",
+      " ".join(" ".join(c) for c in _join).count("loudnorm=I=-16:TP=-1.5") == 1
+      and "loudnorm" in " ".join(_join[1]))
+check("the lists name the pieces in order, by file name only",
+      [Path(_arg(c, "-i")).read_text(encoding="utf-8").splitlines() for c in _join[:2]]
+      == [[f"file '{p.name}'" for p in ps] for ps in (_PP.pieces_video, _PP.pieces_voice)])
+check("the first frame is the first piece's",
+      _arg(_join[2], "-i") == str(_PP.pieces_video[0]) and _arg(_join[2], "-frames:v") == "1")
+
+_pkw = dict(duration=13.8, codec="h265", preset="slow", crf=22, reencode=False)
+_pd = promo_render.deliver_cmd(_PP, **_pkw)
+_pdj = " ".join(_pd)
+check("deliver mixes the voice and the sounds, with nothing ducked",
+      [_pd[i + 1] for i, a in enumerate(_pd) if a == "-i"]
+      == [str(_PP.motion), str(_PP.voice), str(_PP.sfx)]
+      and "amix=inputs=2:normalize=0" in _pdj and "sidechaincompress" not in _pdj)
+check("the voice is padded to the video and the file pinned to it",
+      "apad=whole_dur=13.800" in _pdj and _arg(_pd, "-t") == "13.800")
+check("the promo is copied, tagged hvc1 and BT.709, and written where it belongs",
+      _arg(_pd, "-c:v") == "copy" and "-tag:v hvc1" in _pdj and _pdj.count("bt709") == 3
+      and _pd[-1] == str(_PP.out))
+check("only H.265 is tagged hvc1",
+      "hvc1" not in promo_render.deliver_cmd(_PP, **{**_pkw, "codec": "h264"})
+      and promo_render.deliver_cmd(_PP, **{**_pkw, "reencode": True}).count("hvc1") == 1)
+
+section("promo render: what may be rendered")
+check("the search hint names the handle, else the show, else nothing",
+      [promo_render.search_text(h, s, "ltr") for h, s in
+       (("@me", "The Show"), (None, "The Show"), (" ", "The Show"), (None, None), ("", " "))]
+      == ["Search YouTube: @me", *["Search YouTube: The Show"] * 2, "", ""])
+check("and reads in the promo's language",
+      promo_render.search_text("@me", None, "rtl") == "ابحث على يوتيوب: @me")
+
+
+def _refusal(pieces, words=_pw, series="The Show", handle=None, title=""):
+    try:
+        promo_render.check_renderable(PromoPlan(pieces, episode_title=title), words,
+                                      series=series, handle=handle)
+    except PromoNotReady as exc:
+        return str(exc)
+    return ""
+
+
+_NOTHING = ("the end card gives nothing to search for: add a title, a show name or a "
+            "channel handle")
+check("a promo with only a show name is ready", _refusal(_four) == "")
+check("so is one with only a title, or only a handle",
+      _refusal(_four, series=None, title="T") == ""
+      and _refusal(_four, series=None, handle="@me") == "")
+check("no pieces is refused", _refusal([]) == "the promo has no pieces")
+check("an unplaced piece is refused",
+      _refusal([*_four, Piece(None, None, "q", problem="unmatched")])
+      == "a piece is not placed")
+_blank = [Word("", w.start, w.end) if w.text == "p3" else w for w in _pw]
+check("a piece whose only word was edited away is refused",
+      _refusal(_four, _blank) == "a piece has no words left in it")
+check("so is a piece with no length",
+      _refusal([Piece(5.0, 5.0)], [Word("x", 5.0, 5.0)]) == "a piece has no words left in it")
+check("nothing to search for is refused, and blanks are nothing",
+      _refusal(_four, series=" ", handle="", title=" ") == _NOTHING)
+
+section("promo render: the manifest")
+_pplan = PromoPlan(_four, hook="an app for $20?", hook_accent="$20", badge="b",
+                   cta="Watch the full episode on YouTube", cta_accent="on YouTube",
+                   episode_title="الحلقة الأولى", length_label="9:03")
+_mkw = dict(paths=_PP, root=_pwork, fps=_fps, holds=_holds,
+            face={"x": 0.5, "y": 0.3, "source": "default"}, series="The Show", handle="@me",
+            thumbnail=False, scale=1.0, codec="h265", crf=20, preset="medium",
+            timing_source="asr")
+_pm = promo_render.build_manifest(_pplan, _pw, **_mkw)
+_KEYS = {"version", "template", "video", "audio", "output", "sfx", "frame", "fps", "duration",
+         "words", "timing_source", "cuts", "holds", "face", "direction", "series", "hook",
+         "hook_accent", "hook_direction", "badge", "cta", "cta_accent", "episode_title",
+         "title_direction", "length_label", "search", "scale", "codec", "crf", "preset"}
+check("the manifest has the contract's fields and no others", set(_pm) == _KEYS,
+      str(set(_pm) ^ _KEYS))
+check("it asks for the promo template",
+      (_pm["template"], _pm["version"]) == ("promo", finish.MANIFEST_VERSION))
+check("its files are relative to the shared folder",
+      [_pm[k] for k in ("video", "audio", "frame", "output", "sfx")]
+      == [p.relative_to(_pwork).as_posix() for p in
+          (_PP.video, _PP.voice, _PP.first_frame, _PP.motion, _PP.sfx)]
+      and _pm["output"].endswith(".mp4") and _pm["sfx"].endswith(".wav"))
+check("the length is speech and holds, without the end card", _pm["duration"] == 8.8)
+check("the cuts say where each piece starts and which is the beat",
+      _pm["cuts"] == [{"at": 0.0, "beat": False}, {"at": 2.0, "beat": True},
+                      {"at": 5.9, "beat": False}, {"at": 7.4, "beat": False}]
+      and _pm["holds"] == [0.0, 0.9, 0.0, 0.4], str(_pm["cuts"]))
+check("words are in promo time, and a stutter is not captioned",
+      _pm["words"][:3] == [{"text": "p1", "start": 0.2, "end": 1.0, "caption": True},
+                           {"text": "كـ", "start": 1.4, "end": 1.5, "caption": False},
+                           {"text": "p2", "start": 2.0, "end": 2.4, "caption": True}])
+check("the accents are the texts' own characters",
+      (_pm["hook_accent"], _pm["cta_accent"]) == ("$20?", "on YouTube"))
+check("an accent that is not in its text colours nothing",
+      promo_render.build_manifest(
+          _dc.replace(_pplan, hook_accent="zzz"), _pw, **_mkw)["hook_accent"]
+      == "")
+check("each text has its own direction",
+      [_pm[k] for k in ("direction", "hook_direction", "title_direction")]
+      == ["ltr", "ltr", "rtl"])
+check("the end card's hint is the handle", _pm["search"] == "Search YouTube: @me")
+check("a thumbnail is named only when there is one",
+      promo_render.build_manifest(_pplan, _pw, **{**_mkw, "thumbnail": True})["thumbnail"]
+      == _PP.thumb.relative_to(_pwork).as_posix())
+check("the manifest is JSON", json.loads(json.dumps(_pm)) == _pm)
+raises("a codec the service cannot draw is refused", finish.FinishOptionInvalid,
+       promo_render.build_manifest, _pplan, _pw, **{**_mkw, "codec": "vp9"})
+
 raise SystemExit(report())
