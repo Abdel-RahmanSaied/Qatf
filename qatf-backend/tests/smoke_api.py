@@ -2353,7 +2353,7 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     bad = promo_job(series="The Show")
     check("a piece that is not found stays in the plan, and the message counts it",
           [p["problem"] for p in bad.promo["pieces"]] == [None, None, None, "unmatched"]
-          and "1 of 4" in bad.message, bad.message)
+          and "1 of 4 pieces need a look" in bad.message, bad.message)
     reset_promo()
     refused = promo_render_again(bad.id)
     check("and rendering it fails with the piece's number",
@@ -2412,6 +2412,21 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     up = promo_render_again(job.id)
     check("a service that came up since is used, not judged on the last answer",
           up.state == "done", str(up.error))
+    listed: list = []
+    _ready = motion.ready
+    motion.ready = lambda url, timeout=2.0: (
+        listed.append(("asked", pstore.require(job.id).outputs)) or True)
+    reset_promo(run=lambda cmd: listed.append(
+        (Path(cmd[-1]).name, pstore.require(job.id).outputs)))
+    promo_render_again(job.id)
+    motion.ready = _ready
+    check("the earlier file is listed until it is deleted, and not after",
+          listed[0] == ("asked", ["promo.mp4"])
+          and [o for name, o in listed if name != "asked"][0] == [], str(listed[:3]))
+    check("the final name only ever holds a whole file",
+          "promo.mp4" not in [name for name, _ in listed]
+          and [p.name for p in promo_file(job).parent.iterdir()] == ["promo.mp4"],
+          str(listed[-1:]))
     reset_promo(motion=explode(MotionFailed("the service broke")))
     broke = promo_render_again(job.id)
     check("a render that fails after the old file is gone lists nothing",
@@ -2446,6 +2461,23 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     check("the next render asks again, and draws the corrected words",
           len(SPELL_CALLS) == 1 and auto.spelling["fixed"] == 2
           and "Word30" in [w["text"] for w in MANIFESTS[0]["words"]])
+
+    def spelling_not_done():
+        """A promo whose first spelling pass failed, so that a render asks again."""
+        reset_promo(spell=explode(ProviderNotConfigured("no key")))
+        made = promo_job()
+        reset_promo()
+        return made
+
+    undone = promo_render_again(spelling_not_done().id)
+    check("a promo that cannot be drawn is refused before any model is asked",
+          "nothing to search for" in undone.error and not SPELL_CALLS, undone.error)
+    undone = spelling_not_done()
+    motion.ready = lambda url, timeout=2.0: False
+    undone = promo_render_again(undone.id, {"series": "The Show"})
+    motion.ready = lambda url, timeout=2.0: bool(url)
+    check("and so is one the service is not there for",
+          "motion service" in undone.error and not SPELL_CALLS, undone.error)
 
     # -- cancel --------------------------------------------------------------------------
     def cancel_promo(*_args):
@@ -2520,6 +2552,20 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
         check(f"a thumbnail that is {label} costs neither the job nor the video",
               linked.state == "planned" and files == ["source.mp4"], f"{linked.error} {files}")
 
+    def upload_meanwhile(url, dest, **kw):
+        found = fake_download(url, dest, **kw)
+        (Path(dest) / "thumbnail.jpg").write_bytes(b"chosen by a person")
+        return found
+
+    _fetch.download = upload_meanwhile
+    reset_promo()
+    linked, files = link_job(b"\x89PNG\r\n\x1a\n original")
+    _fetch.download = fake_download
+    check("a thumbnail uploaded during the download is not replaced by YouTube's",
+          files == ["source.mp4", "thumbnail.jpg"]
+          and (linked.source_dir(pstore.root) / "thumbnail.jpg").read_bytes()
+          == b"chosen by a person", str(files))
+
     def full_disk(cmd, **_):
         raise OSError("disk full")
 
@@ -2545,6 +2591,41 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     back = JobStore(PSETTINGS.data_dir, settings=PSETTINGS).require(auto.id)
     check("a restart fails a promo that was rendering and keeps its plan",
           back.state == "failed" and "restart" in back.error and back.promo == auto.promo)
+
+    def restarted(job_id, **record):
+        pstore.update(job_id, state="rendering", **record)
+        JobStore(PSETTINGS.data_dir, settings=PSETTINGS)
+        return pstore.require(job_id)
+
+    blank = {"outputs": [], "output_sizes": {}, "finish_used": ""}
+    promo_file(auto).write_bytes(b"the good one")
+    back = restarted(auto.id, **blank)
+    check("a restart lists the promo that is on disk, with its size",
+          (back.outputs, back.output_sizes, back.finish_used)
+          == (["promo.mp4"], {"promo.mp4": 12}, "promo"), str(back.outputs))
+    motion.ready = lambda url, timeout=2.0: False
+    reset_promo()
+    pstore.update(auto.id, **blank)
+    back = promo_render_again(auto.id)
+    motion.ready = lambda url, timeout=2.0: bool(url)
+    check("and a render refused after that lists it too",
+          back.state == "failed" and back.outputs == ["promo.mp4"]
+          and back.output_sizes == {"promo.mp4": 12}, str(back.outputs))
+    promo_file(auto).unlink()
+    (promo_file(auto).parent / "promo.part.mp4").write_bytes(b"half")
+    back = restarted(auto.id, outputs=["promo.mp4"], output_sizes={"promo.mp4": 12},
+                     finish_used="promo")
+    check("a restart lists nothing when only half a delivery is there",
+          back.outputs == [] and back.output_sizes == {} and back.finish_used == "",
+          str(back.outputs))
+    reset_promo()
+    promo_render_again(auto.id)
+    check("and the next render clears the half away",
+          [p.name for p in promo_file(auto).parent.iterdir()] == ["promo.mp4"])
+    kept = {"outputs": ["01-a.mp4"], "output_sizes": {"01-a.mp4": 5}, "finish_used": "captions"}
+    back = restarted(clips_job.id, **kept)
+    check("a clips job's outputs are left as they were by a restart",
+          back.state == "failed" and {k: getattr(back, k) for k in kept} == kept)
 
 (enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
  worker.probe_video, worker.probe_duration, worker.FETCH_PROGRESS_SECONDS,

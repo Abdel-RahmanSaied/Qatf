@@ -18,6 +18,7 @@ each piece by itself would let the errors add up instead.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import statistics
@@ -52,7 +53,8 @@ class PromoPaths:
     """The files one promo reads and writes.
 
     `motion` and `sfx` are written by the service and `thumb` is the caller's copy
-    of the thumbnail; the rest are stage 5d's. `out` is the delivered promo."""
+    of the thumbnail; the rest are stage 5d's. `out` is the delivered promo, and
+    `part` its name while it is being written: `out` is always a whole file."""
 
     pieces_video: list[Path]
     pieces_voice: list[Path]
@@ -62,6 +64,7 @@ class PromoPaths:
     thumb: Path
     motion: Path
     sfx: Path
+    part: Path
     out: Path
 
 
@@ -78,6 +81,7 @@ def promo_paths(work: Path, out_dir: Path, count: int) -> PromoPaths:
         thumb=base / "thumb.jpg",
         motion=base / "motion.mp4",
         sfx=base / "sfx.wav",
+        part=(Path(out_dir) / PROMO_OUTPUT).with_suffix(".part.mp4"),
         out=Path(out_dir) / PROMO_OUTPUT,
     )
 
@@ -346,12 +350,19 @@ def deliver_cmd(paths: PromoPaths, *, duration: float, codec: str, preset: str,
     graph = (f"{finish.padded_voice(duration)}[voice];"
              "[voice][2:a]amix=inputs=2:normalize=0:duration=first,"
              f"{K.PROMO_LIMITER}[a]")
-    return finish.mux_cmd(paths.motion, [paths.voice, paths.sfx], graph, paths.out,
+    return finish.mux_cmd(paths.motion, [paths.voice, paths.sfx], graph, paths.part,
                           duration=duration, codec=codec, preset=preset, crf=crf,
                           reencode=reencode)
 
 
 # -- the render ----------------------------------------------------------------------
+
+def check_service(url: str | None) -> None:
+    """Raise `MotionNotAvailable` unless the service's last answer was yes."""
+    if not motion.probe_ready(url):
+        raise MotionNotAvailable("the motion service is not ready, and a promo cannot "
+                                 "be made without it")
+
 
 #: What each piece is drawn at, over the output size: room for the closest zoom.
 PROMO_PREP_SCALE = max(K.PREP_SCALE, K.PROMO_ZOOM_MAX)
@@ -491,7 +502,8 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
                  work: Path, *, root: Path, url: str, opts: PromoOptions,
                  thumbnail: Path | None,
                  should_stop: Callable[[], bool] | None = None,
-                 on_progress: Callable[[float, float], None] | None = None) -> Path:
+                 on_progress: Callable[[float, float], None] | None = None,
+                 on_cleared: Callable[[], None] | None = None) -> Path:
     """Render the whole promo and return its file, or raise.
 
     There is no captions-only version to fall back to: without its header and its end
@@ -501,7 +513,8 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
 
     Everything that can be refused is refused before the previous promo is deleted.
     After that a failure or a stop (`MotionStopped`) leaves no promo at all, and either
-    way `<work>/promo` is gone.
+    way `<work>/promo` is gone. `on_cleared` is called once, when the previous promo
+    is gone.
 
     `on_progress(done, total)` counts seconds of speech and holds. The service counts
     the end card too, so `done` is held to `total`."""
@@ -511,9 +524,7 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
         raise FinishOptionInvalid(f"reframe: one of {', '.join(REFRAME_MODES)}")
     if not 0 <= opts.crf <= 51:
         raise FinishOptionInvalid("crf: 0 to 51")
-    if not motion.probe_ready(url):
-        raise MotionNotAvailable("the motion service is not ready, and a promo cannot "
-                                 "be made without it")
+    check_service(url)
     _halt(should_stop)
 
     scale, note = finish.finish_scale(opts.resolution)
@@ -548,6 +559,8 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
                 raise PromoNotReady("the thumbnail could not be read") from None
         paths.out.unlink(missing_ok=True)
         try:
+            if on_cleared:
+                on_cleared()
             w, h = (even(round(side * scale)) for side in (K.TARGET_W, K.TARGET_H))
             _cut_pieces(video, pieces, paths, holds=holds, fps=fps, tracks=tracks,
                         size=(even(round(w * PROMO_PREP_SCALE)),
@@ -571,8 +584,9 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
             paths.out.parent.mkdir(parents=True, exist_ok=True)
             run(deliver_cmd(paths, duration=total + K.PROMO_END_SECONDS, codec=opts.codec,
                             preset=opts.preset, crf=opts.crf, reencode=reencode))
+            os.replace(paths.part, paths.out)
         except BaseException:
-            finish._drop(paths.out)             # half a delivery is not a promo
+            finish._drop(paths.part)            # half a delivery is not a promo
             raise
     finally:
         shutil.rmtree(own, ignore_errors=True)

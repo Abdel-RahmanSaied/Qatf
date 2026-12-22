@@ -191,6 +191,9 @@ class JobStore:
             if job.state in RUNNING_STATE_VALUES:
                 job.state = JobState.failed.value
                 job.error = "interrupted by a server restart"
+                if job.is_promo:
+                    for key, value in job.promo_on_disk(self.root).items():
+                        setattr(job, key, value)
                 job.updated_at = now()
                 self._persist(job)
 

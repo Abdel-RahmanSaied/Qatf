@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
+from ..core.constants import PROMO_OUTPUT
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -136,6 +138,22 @@ class Job:
     @property
     def running(self) -> bool:
         return self.state in RUNNING_STATE_VALUES
+
+    @property
+    def is_promo(self) -> bool:
+        return self.options.get("kind") == "promo"
+
+    def promo_on_disk(self, root: Path) -> dict:
+        """The record's output fields for a promo job, read from its folder.
+
+        The file is the truth: it is there exactly while it is whole and good (see
+        `promo_render`), and a render can end, or the server stop, on either side of
+        its deletion."""
+        path = self.out_dir(root) / PROMO_OUTPUT
+        if not path.is_file():
+            return {"outputs": [], "output_sizes": {}, "finish_used": "", "finish_note": ""}
+        return {"outputs": [path.name], "output_sizes": {path.name: path.stat().st_size},
+                "finish_used": "promo"}
 
     # -- on-disk layout, all relative to the store root --------------------
 

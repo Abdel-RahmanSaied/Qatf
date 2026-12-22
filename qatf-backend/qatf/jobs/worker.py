@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import pipeline
-from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER, PROMO_OUTPUT
+from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER
 from ..core.errors import (
     EmptyPlan,
     NoSpeechFound,
@@ -187,10 +187,6 @@ def render_reporter(
     return report
 
 
-def is_promo(opts: dict) -> bool:
-    return opts.get("kind") == "promo"
-
-
 def keep_thumbnail(picture: Path, source_dir: Path) -> None:
     """Store our own copy of the picture stage 0 fetched, and delete the original.
 
@@ -234,7 +230,7 @@ def fetch_source(store: JobStore, job_id: str, job) -> object | None:
         language=job.options.get("language"),
         want_captions=want_captions,
         on_progress=fetch_reporter(store, job_id),
-        want_thumbnail=is_promo(job.options),
+        want_thumbnail=job.is_promo,
     )
     # It is deleted below, so be sure that it is not the video.
     if fetched.thumbnail is not None and fetched.thumbnail != fetched.video:
@@ -379,7 +375,7 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
     # the record would report a provider the run did not use.
     settings = store.settings_for_job()
     model = resolve_model(settings.llm_provider, settings.llm_model)
-    if is_promo(opts):
+    if job.is_promo:
         run_promo(store, job_id, words, transcript.timing_source, fetched,
                   settings, model)
         return
@@ -425,22 +421,18 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
 
 
 def promo_note(plan: PromoPlan) -> str:
-    """`out_of_range_note` for a promo: the pieces that need a person's decision."""
+    """`out_of_range_note` for a promo: the pieces a person should look at."""
     n = sum(1 for p in plan.pieces if p.problem)
-    return f" — {n} of {len(plan.pieces)} pieces need fixing, kept and flagged" if n else ""
+    return f" — {n} of {len(plan.pieces)} pieces need a look, kept and flagged" if n else ""
 
 
 def check_spelling(store: JobStore, job_id: str, settings) -> None:
-    """The spelling pass of a promo job, once per job, recorded as a Finished job's
-    is. One that failed is not marked done, so the next render asks again."""
+    """The spelling pass of a promo job, recorded as a Finished job's is."""
     job = store.require(job_id)
-    work = job.work_dir(store.root)
-    if pipeline.edits.spelling_done(work, job_id):
-        return
     # Read from the cache again, as `prepare_texts` does and for its reason.
     baseline, _ = baseline_words(store.transcript_for(job), job.options)
     store.update(job_id, spelling=pipeline.finish.spelling_pass(
-        baseline, work, job_id, settings))
+        baseline, job.work_dir(store.root), job_id, settings))
 
 
 def run_promo(store: JobStore, job_id: str, words: list[Word], timing_source: str,
@@ -480,7 +472,7 @@ def run_render(store: JobStore, job_id: str) -> None:
     this is what makes the hand-edit round trip cheap. A Finished job's two text
     passes are the exception, and they run only for what was never asked."""
     job = store.require(job_id)
-    if is_promo(job.options):
+    if job.is_promo:
         render_promo_job(store, job_id)
         return
     clips = clips_from_dicts(job.clips)
@@ -500,8 +492,9 @@ def render_promo_job(store: JobStore, job_id: str, *,
     captions-only version to fall back to.
 
     `render_promo` deletes the previous file itself, once nothing can refuse the
-    render any more, so nothing is deleted here. `spelling_checked` is for a caller
-    that ran the pass a moment ago: a failed one is not worth a second timeout."""
+    render any more, so nothing is deleted here and the file stays listed until then.
+    A spelling pass that failed is asked again, unless `spelling_checked` says that
+    was a moment ago: it is not worth a second timeout."""
     job = store.require(job_id)
     opts = job.options
     if not job.promo:
@@ -517,15 +510,22 @@ def render_promo_job(store: JobStore, job_id: str, *,
     whole = [Clip(0.0, length, "")]          # one file, so one clip to report on
     report = render_reporter(store, job_id, whole)
 
-    before = {key: getattr(job, key)
-              for key in ("outputs", "output_sizes", "finish_used", "finish_note")}
-    store.update(job_id, state=JobState.rendering.value, outputs=[], output_sizes={},
-                 finish_used="", finish_note="", message="[5/5] rendering the promo",
+    def current_words() -> list[Word]:
+        return caption_words(store.transcript_for(job), opts, work, job_id)[0]
+
+    store.update(job_id, state=JobState.rendering.value,
+                 message="[5/5] rendering the promo",
                  render_progress=render_reading(whole, 1, 0.0))
     try:
-        if not spelling_checked:
+        if not (spelling_checked or pipeline.edits.spelling_done(work, job_id)):
+            # `render_promo` checks these too, but only after the model was paid for.
+            pipeline.promo_render.check_renderable(
+                plan, current_words(), series=opts.get("series"),
+                handle=opts.get("channel_handle"))
+            pipeline.motion.prime_probe(settings.motion_url)
+            pipeline.promo_render.check_service(settings.motion_url)
             check_spelling(store, job_id, settings)
-        words, _, _, _ = caption_words(store.transcript_for(job), opts, work, job_id)
+        words = current_words()
         src = probe_video(job.video)
         resolution = opts.get("resolution", "1080p")
         # Asked now: `render_promo` reads the last answer, which may be old or none.
@@ -543,12 +543,10 @@ def render_promo_job(store: JobStore, job_id: str, *,
                 track_tier=opts.get("track_tier", DEFAULT_TRACK_TIER)),
             thumbnail=pipeline.thumbnail.path_for(job.source_dir(store.root)),
             should_stop=lambda: store.cancel_requested(job_id),
-            on_progress=lambda done, _total: report(1, 1, min(done, length)))
+            on_progress=lambda done, _total: report(1, 1, min(done, length)),
+            on_cleared=lambda: store.update(job_id, **job.promo_on_disk(store.root)))
     except Exception:
-        # Refused, the earlier promo is still there and still what the record said.
-        # Later than that, there is none.
-        if (out_dir / PROMO_OUTPUT).is_file():
-            store.update(job_id, **before)
+        store.update(job_id, **job.promo_on_disk(store.root))
         store.checkpoint(job_id)             # a stop, or a failure a stop caused
         raise
 

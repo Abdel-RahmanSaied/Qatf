@@ -5587,7 +5587,7 @@ check("the voice is padded to the video and the file pinned to it",
       "apad=whole_dur=13.800" in _pdj and _arg(_pd, "-t") == "13.800")
 check("the promo is copied, tagged hvc1 and BT.709, and written where it belongs",
       _arg(_pd, "-c:v") == "copy" and "-tag:v hvc1" in _pdj and _pdj.count("bt709") == 3
-      and _pd[-1] == str(_PP.out))
+      and _pd[-1] == str(_PP.part) and _PP.part.parent == _PP.out.parent)
 check("only H.265 is tagged hvc1",
       "hvc1" not in promo_render.deliver_cmd(_PP, **{**_pkw, "codec": "h264"})
       and promo_render.deliver_cmd(_PP, **{**_pkw, "reencode": True}).count("hvc1") == 1)
@@ -5872,7 +5872,9 @@ _err = _r.go()
 check("a promo is cut piece by piece, joined, drawn and delivered, in that order",
       _err is None and _r.result == _rout and _rout.read_bytes() == b"made"
       and _r.wrote == [*(f"piece-{n:02d}.{x}" for n in range(1, 5) for x in ("mp4", "wav")),
-                       "video.mp4", "voice.wav", "first.jpg", "promo.mp4"], repr(_err))
+                       "video.mp4", "voice.wav", "first.jpg", "promo.part.mp4"], repr(_err))
+check("it is delivered under another name, which is gone once it is whole",
+      [p.name for p in _rclips.iterdir()] == ["promo.mp4"])
 check("the service was asked for a promo, once, with every file it reads there",
       [m["template"] for m in _r.manifests] == ["promo"]
       and _r.here == ["video", "audio", "frame"])
@@ -5962,13 +5964,22 @@ _failed("a service that wrote no sound", MotionFailed, _Render(drawn=False), "",
 
 
 def _break_delivery(cmd):
-    if cmd[-1] == str(_rout):
-        _rout.write_bytes(b"half")
+    if Path(cmd[-1]).parent == _rclips:
+        Path(cmd[-1]).write_bytes(b"half")
         raise errors.CommandFailed("disk full")
 
 
 _failed("a delivery that breaks half way", errors.CommandFailed,
         _Render(at_run=_break_delivery))
+check("and the half that was written is gone too", list(_rclips.iterdir()) == [])
+_cleared = []
+_r = _Render(at_run=lambda cmd: _cleared.append("ran"))
+_r.go(on_cleared=lambda: _cleared.append(_rout.exists()))
+check("the caller hears that the earlier promo is gone, before the first cut",
+      _cleared[:2] == [False, "ran"] and _cleared.count(False) == 1, str(_cleared[:2]))
+_cleared.clear()
+_Render(ready=False).go(on_cleared=lambda: _cleared.append(1))
+check("and hears nothing when the render is refused", _cleared == [])
 _r = _Render()
 _failed("a stop between two pieces", MotionStopped, _r, "", "piece-01.wav",
         should_stop=lambda: len(_r.cmds) >= 2)
