@@ -31,6 +31,7 @@ from qatf import pipeline
 from qatf.api import create_app
 from qatf.api.schemas import JobOptions
 from qatf.core import constants as K
+from qatf.core import errors
 from qatf.core.config import EDITABLE, Settings
 from qatf.core.types import Clip, Keyframe, Track, Transcript, Word
 from qatf.jobs import RUNNING_STATE_VALUES, JobStore, worker
@@ -2271,7 +2272,7 @@ PSETTINGS = dataclasses.replace(FSETTINGS, data_dir=(SCRATCH / "data-promo").res
 _saved = (enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
           worker.probe_video, worker.probe_duration, worker.FETCH_PROGRESS_SECONDS,
           select.pick_promo, promo_render.run, promo_render.probe_fps,
-          promo_render.probe_duration, thumbnail.run, FSETTINGS)
+          promo_render.probe_duration, thumbnail.run, thumbnail.probe_video, FSETTINGS)
 FSETTINGS = PSETTINGS
 enhance.spell, emphasis.ask, motion.render = job_spell, job_ask, promo_motion
 motion.ready = lambda url, timeout=2.0: bool(url)
@@ -2599,9 +2600,13 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     check("a clips job from a link asks for no thumbnail", ASKED_THUMBNAIL[-1] is False)
 
     # -- the plan over HTTP -------------------------------------------------------------
-    from qatf.api.routers import promo as promo_routes
+    MEASURED: list[Path] = []
 
-    promo_routes.probe_video = lambda path: {"width": 1280, "height": 720}
+    def measure(path):
+        MEASURED.append(Path(path))
+        return {"width": 1280, "height": 720}
+
+    thumbnail.probe_video = measure
 
     def edges(body):
         return [(p["start"], p["end"]) for p in body["pieces"]]
@@ -2703,6 +2708,14 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     flat = bad_plan(piece={"start": 10.0, "end": 10.0})
     check("a piece on a word with no length can be saved back",
           pc.put(PROMO_URL, json={"plan": flat, "snap": False}).status_code == 200)
+
+    for field, names in (("badge", "header's label"), ("cta", "end card's line")):
+        r = pc.put(PROMO_URL, json={"plan": {**seen, field: "  "}})
+        reset_promo()
+        bare = promo_render_again(web.id)
+        check(f"a blank {field} can be saved, and it is the render that refuses it",
+              r.status_code == 200 and r.json()[field] == "  " and bare.state == "failed"
+              and names in bare.error and not RENDERED, f"{r.status_code} {bare.error}")
 
     # -- its neighbours -----------------------------------------------------------------
     pc.put(PROMO_URL, json={"plan": seen})
@@ -2824,6 +2837,35 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     r = pc.put(THUMB_URL, files={
         "file": ("t.png", b"\x89PNG\r\n\x1a\n".ljust(K.MAX_THUMBNAIL_BYTES, b"0"))})
     check("a picture exactly at the limit is taken", r.status_code == 200, r.text)
+
+    def no_ffmpeg(cmd, **_):
+        raise errors.FFmpegNotFound("/srv/SECRET/ffmpeg not found on PATH")
+
+    def no_ffprobe(path):
+        raise FileNotFoundError(2, "No such file or directory", "/srv/SECRET/ffprobe")
+
+    def bad_ffprobe(path):
+        raise errors.CommandFailed(f"ffprobe failed on {path}: moov missing SECRET")
+
+    said: list[str] = []
+    real_log, thumbnail.log = thumbnail.log, said.append
+    for label, run, probe, code in (
+            ("no ffmpeg", no_ffmpeg, measure, 503),
+            ("no ffprobe", None, no_ffprobe, 503),
+            ("a picture that cannot be measured", None, bad_ffprobe, 415)):
+        thumbnail.run = run or (lambda cmd: Path(cmd[-1]).write_bytes(b"newer"))
+        thumbnail.probe_video = probe
+        r = pc.put(THUMB_URL, files=picture)
+        check(f"{label}: {code}, no server path in the answer, and the earlier picture stays",
+              r.status_code == code and "SECRET" not in r.text and "/" not in r.text
+              and stored.read_bytes() == b"clean copy"
+              and [p.name for p in stored.parent.glob("thumbnail*")] == ["thumbnail.jpg"],
+              f"{r.status_code} {r.text} {stored.read_bytes()}")
+    thumbnail.run, thumbnail.probe_video = fake_thumbnail_run, measure
+    thumbnail.log = real_log
+    check("ffprobe's own reason is logged, without the path",
+          len(said) == 1 and said[0].endswith("moov missing SECRET"), str(said))
+
     for state in sorted(RUNNING_STATE_VALUES):
         pstore.update(web.id, state=state)
         r = pc.put(THUMB_URL, files=picture)
@@ -2863,7 +2905,9 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
           back.state == "failed" and back.outputs == ["promo.mp4"]
           and back.output_sizes == {"promo.mp4": 12}, str(back.outputs))
     promo_file(auto).unlink()
-    (promo_file(auto).parent / "promo.part.mp4").write_bytes(b"half")
+    half = auto.work_dir(pstore.root) / "promo" / "delivered.mp4"
+    half.parent.mkdir(parents=True, exist_ok=True)
+    half.write_bytes(b"half")
     back = restarted(auto.id, outputs=["promo.mp4"], output_sizes={"promo.mp4": 12},
                      finish_used="promo")
     check("a restart lists nothing when only half a delivery is there",
@@ -2872,7 +2916,8 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     reset_promo()
     promo_render_again(auto.id)
     check("and the next render clears the half away",
-          [p.name for p in promo_file(auto).parent.iterdir()] == ["promo.mp4"])
+          [p.name for p in promo_file(auto).parent.iterdir()] == ["promo.mp4"]
+          and not half.exists())
     kept = {"outputs": ["01-a.mp4"], "output_sizes": {"01-a.mp4": 5}, "finish_used": "captions"}
     back = restarted(clips_job.id, **kept)
     check("a clips job's outputs are left as they were by a restart",
@@ -2881,7 +2926,7 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
 (enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
  worker.probe_video, worker.probe_duration, worker.FETCH_PROGRESS_SECONDS,
  select.pick_promo, promo_render.run, promo_render.probe_fps,
- promo_render.probe_duration, thumbnail.run, FSETTINGS) = _saved
+ promo_render.probe_duration, thumbnail.run, thumbnail.probe_video, FSETTINGS) = _saved
 
 
 raise SystemExit(report())

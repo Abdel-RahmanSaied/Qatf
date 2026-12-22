@@ -938,15 +938,21 @@ check("transparency is put on black, then the JPEG pixel format",
       "premultiply=inplace=1" in _vf and _vf.endswith("format=yuvj420p"), _vf)
 
 
+_said: list[str] = []
+
+
 def _store(data: bytes, folder: Path, fake):
-    """(result or exception, file names left) of one `store` with ffmpeg faked."""
+    """(result or exception, file names left) of one `store` with ffmpeg faked. What it
+    logged is in `_said`."""
+    _said.clear()
+    saved_log, thumbnail.log = thumbnail.log, _said.append
     saved, thumbnail.run = thumbnail.run, fake
     try:
         result = thumbnail.store(data, folder)
     except Exception as exc:                          # noqa: BLE001 — returned to the check
         result = exc
     finally:
-        thumbnail.run = saved
+        thumbnail.run, thumbnail.log = saved, saved_log
     return result, sorted(p.name for p in folder.glob("*"))
 
 
@@ -997,6 +1003,27 @@ with tempfile.TemporaryDirectory() as _td:
     check("exactly the limit is accepted",
           _store(_PNG + b"\0" * (10 * 1024 * 1024 - len(_PNG)), _dir,
                  lambda cmd: Path(cmd[-1]).write_bytes(b"x"))[0] == _dir / "thumbnail.jpg")
+
+    def _ff_says(stderr):
+        def fake(cmd):
+            raise errors.CommandFailed(f"command failed: ffmpeg -i {_td}\n{stderr}")
+        return fake
+
+    for _why, _stderr, _want in [
+        ("its first line", "[png @ 0x5f] chunk too big\nsecond line", "chunk too big"),
+        ("cut short", "y" * 5000, "yyy"),
+        ("without control characters", "bad\x1b[2Jdata", "bad"),
+        ("or that there is none", "", "no reason"),
+    ]:
+        _res, _ = _store(_PNG, _dir, _ff_says(_stderr))
+        check(f"the operator is told ffmpeg's reason: {_why}",
+              len(_said) == 1 and _want in _said[0] and len(_said[0]) < 300
+              and _said[0].isprintable() and not any(
+                  t in _said[0] for t in ("second", "0x5f", _td)), str(_said)[:400])
+        check("and the caller only that it is no picture",
+              str(_res) == "the thumbnail could not be read as a picture", str(_res))
+    _store(_PNG, _dir, lambda cmd: None)
+    check("a picture ffmpeg passes over in silence is a line too", len(_said) == 1, str(_said))
 
 section("thumbnails: from stage 0")
 
@@ -1051,6 +1078,9 @@ _got, _ = _fetch(["source.mp4", "source.jpg", "source.webp"], ["source.webp"],
                  want_thumbnail=True)
 check("a half-downloaded thumbnail is not taken for the finished one",
       _got.thumbnail.name == "source.webp")
+_got, _ = _fetch(["source.image", "source.mp4"], ["source.image"], want_thumbnail=True)
+check("a thumbnail with an extension we do not know is not taken for the video",
+      getattr(_got, "video", Path("none")).name == "source.mp4", str(_got))
 check("a thumbnail alone is not a video",
       isinstance(_fetch(["source.jpg"], ["source.jpg"], want_thumbnail=True)[0],
                  errors.SourceNotFetchable))
@@ -4732,6 +4762,7 @@ section("cli — finished clips")
 # calls `pipeline.<module>.<name>`; a `from x import f` binding could not be
 # faked. No subprocess, no network, no ffmpeg.
 import contextlib as _ctx  # noqa: E402
+import errno  # noqa: E402
 import io as _io  # noqa: E402
 
 from qatf.cli import parser as _cli_parser  # noqa: E402
@@ -5310,6 +5341,22 @@ for _why, _bad in {
 }.items():
     raises(f"a piece with {_why} is malformed", ModelResponseError,
            select.parse_promo_response, json.dumps({"pieces": [_bad]}))
+import traceback as _tb  # noqa: E402
+
+for _bad, _says in [
+    ({"at_mmss": "SECRET", "quote": "SECRET"}, '"at_mmss"'),
+    ({"quote": "SECRET"}, '"at_mmss"'),
+    ({"at_mmss": "01:05", "said": "SECRET"}, '"quote"'),
+    ({"at_mmss": "01:05", "quote": ["SECRET"]}, '"quote"'),
+    ("SECRET", "not an object"),
+]:
+    try:
+        select.parse_promo_response(json.dumps({"pieces": [_raw_piece, _bad]}))
+        _err, _trace = "", ""
+    except ModelResponseError as _exc:
+        _err, _trace = str(_exc), "".join(_tb.format_exception(_exc))
+    check(f"a malformed piece is named by number and trouble ({_says}), not by its words",
+          "piece 2" in _err and _says in _err and "SECRET" not in _trace, _err)
 raises("an empty promo response is refused", ModelResponseError,
        select.parse_promo_response, " ")
 raises("prose is refused for a promo too", ModelResponseError,
@@ -5462,12 +5509,12 @@ _PP = promo_render.promo_paths(_pwork, _pwork / "clips", 4)
 check("every intermediate file is in <work>/promo, and only the promo is outside",
       all(p.parent == _pwork / "promo" for p in [
           *_PP.pieces_video, *_PP.pieces_voice, _PP.video, _PP.voice, _PP.first_frame,
-          _PP.thumb, _PP.motion, _PP.sfx])
+          _PP.thumb, _PP.motion, _PP.sfx, _PP.part])
       and _PP.out == _pwork / "clips" / "promo.mp4")
 _every = [*_PP.pieces_video, *_PP.pieces_voice, _PP.video, _PP.voice, _PP.first_frame,
-          _PP.thumb, _PP.motion, _PP.sfx]
+          _PP.thumb, _PP.motion, _PP.sfx, _PP.part]
 check("no two of them share a name",
-      len(set(_every)) == 14 and len(_PP.pieces_video) == len(_PP.pieces_voice) == 4)
+      len(set(_every)) == 15 and len(_PP.pieces_video) == len(_PP.pieces_voice) == 4)
 
 _fps = 30000 / 1001
 
@@ -5585,9 +5632,9 @@ check("and a Finished clip's sound has none", "alimiter" not in " ".join(finish.
     crf=20, reencode=False, music=True)))
 check("the voice is padded to the video and the file pinned to it",
       "apad=whole_dur=13.800" in _pdj and _arg(_pd, "-t") == "13.800")
-check("the promo is copied, tagged hvc1 and BT.709, and written where it belongs",
+check("the promo is copied, tagged hvc1 and BT.709, and written among the intermediates",
       _arg(_pd, "-c:v") == "copy" and "-tag:v hvc1" in _pdj and _pdj.count("bt709") == 3
-      and _pd[-1] == str(_PP.part) and _PP.part.parent == _PP.out.parent)
+      and _pd[-1] == str(_PP.part))
 check("only H.265 is tagged hvc1",
       "hvc1" not in promo_render.deliver_cmd(_PP, **{**_pkw, "codec": "h264"})
       and promo_render.deliver_cmd(_PP, **{**_pkw, "reencode": True}).count("hvc1") == 1)
@@ -5601,9 +5648,14 @@ check("and reads in the promo's language",
       promo_render.search_text("@me", None, "rtl") == "ابحث على يوتيوب: @me")
 
 
+def _rplan(pieces):
+    """A plan with nothing wrong around its pieces."""
+    return PromoPlan(pieces, episode_title="T", badge="b", cta="c")
+
+
 def _refusal(pieces, words=_pw, series="The Show", handle=None, title=""):
     try:
-        promo_render.check_renderable(PromoPlan(pieces, episode_title=title), words,
+        promo_render.check_renderable(_dc.replace(_rplan(pieces), episode_title=title), words,
                                       series=series, handle=handle)
     except PromoNotReady as exc:
         return str(exc)
@@ -5716,6 +5768,11 @@ for _field, _cap in _CAPS.items():
     check(f"a {_field} the service would refuse is refused, by name and without its text",
           [_with_text(_field, "\u0645" * n) for n in (_cap, _cap + 1)]
           == ["", f"the promo's {_field} is longer than {_cap} characters"])
+for _field, _names in (("badge", "header's label"), ("cta", "end card's line")):
+    check(f"a promo without its {_field} is refused, and the reason says which",
+          all(_names in _with_text(_field, t) and _field in _with_text(_field, t)
+              for t in ("", " \n")), _with_text(_field, ""))
+check("a hook may be left out", _with_text("hook", "") == "")
 check("an accent has no limit of its own: only its run in the text is sent",
       _with_text("hook_accent", "z" * 500) == _with_text("cta_accent", "z" * 500) == ""
       and promo_render.build_manifest(_dc.replace(_pplan, hook_accent="z" * 500), _pw,
@@ -5898,9 +5955,55 @@ _err = _r.go()
 check("a promo is cut piece by piece, joined, drawn and delivered, in that order",
       _err is None and _r.result == _rout and _rout.read_bytes() == b"made"
       and _r.wrote == [*(f"piece-{n:02d}.{x}" for n in range(1, 5) for x in ("mp4", "wav")),
-                       "video.mp4", "voice.wav", "first.jpg", "promo.part.mp4"], repr(_err))
-check("it is delivered under another name, which is gone once it is whole",
-      [p.name for p in _rclips.iterdir()] == ["promo.mp4"])
+                       "video.mp4", "voice.wav", "first.jpg", "delivered.mp4"], repr(_err))
+_seen = []
+_Render(at_run=lambda cmd: _seen.append(
+    (Path(cmd[-1]).parent == _rwork / "promo", list(_rclips.iterdir())))).go()
+check("nothing unfinished is ever in the clips folder, where any file can be downloaded",
+      _seen and all(s == (True, []) for s in _seen)
+      and [p.name for p in _rclips.iterdir()] == ["promo.mp4"], str(_seen[-1:]))
+
+# The CLI's -o can be on another disk than its work folder, where a rename fails.
+_real_replace, _real_copy, _moves = os.replace, promo_render.shutil.copyfile, []
+
+
+def _two_disks(src, dst):
+    if Path(src).parent != Path(dst).parent:
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+    _moves.append((Path(src).name, _rout.exists()))
+    _real_replace(src, dst)
+
+
+def _disk_full(src, dst, **kw):
+    Path(dst).write_bytes(b"half")
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def _in_use(src, dst):
+    raise PermissionError(errno.EACCES, "in use")
+
+
+try:
+    os.replace = _two_disks
+    _err = _Render().go()
+    check("on another disk it is copied beside the promo, then renamed whole",
+          _err is None and _rout.read_bytes() == b"made" and len(_moves) == 1
+          and _moves[0][0].startswith(".") and _moves[0][1] is False
+          and [p.name for p in _rclips.iterdir()] == ["promo.mp4"], f"{_err!r} {_moves}")
+    promo_render.shutil.copyfile = _disk_full
+    _err = _Render().go()
+    check("a copy that breaks half way leaves nothing",
+          getattr(_err, "errno", 0) == errno.ENOSPC and list(_rclips.iterdir()) == [],
+          repr(_err))
+    promo_render.shutil.copyfile = _real_copy
+    os.replace = _in_use
+    _err = _Render().go()
+    check("any other failure to rename is not answered with a copy",
+          type(_err) is PermissionError and list(_rclips.iterdir()) == [], repr(_err))
+finally:
+    os.replace, promo_render.shutil.copyfile = _real_replace, _real_copy
+_r = _Render()
+_r.go()
 check("the service was asked for a promo, once, with every file it reads there",
       [m["template"] for m in _r.manifests] == ["promo"]
       and _r.here == ["video", "audio", "frame"])
@@ -5945,7 +6048,7 @@ def _too_fast(path):
 
 _refused("the service not ready", MotionNotAvailable, "motion service", ready=False)
 _refused("an unplaced piece", PromoNotReady, "piece 1",
-         plan=PromoPlan([Piece(None, None, "q")]))
+         plan=_rplan([Piece(None, None, "q")]))
 _refused("a stop already asked for", MotionStopped, stop=lambda: True)
 _refused("a codec Finished refuses", finish.FinishOptionInvalid, "codec",
          opts=_dc.replace(_ropts, codec="vp9"))
@@ -5961,9 +6064,11 @@ _refused("a thumbnail that is gone", PromoNotReady, "the thumbnail could not be 
 check("and the reason does not say where it was", "gone.jpg" not in str(
     _Render().go(thumbnail=_rroot / "gone.jpg")))
 _refused("a promo over the service's length", PromoNotReady, "longer than 120 seconds",
-         plan=PromoPlan([_four[0], Piece(20.0, 141.0)], episode_title="T"), source=500.0)
+         plan=_rplan([_four[0], Piece(20.0, 141.0)]), source=500.0)
 _refused("a promo with two beats", PromoNotReady, "only one piece can be the beat",
-         plan=PromoPlan([_four[1], _four[1]], episode_title="T"))
+         plan=_rplan([_four[1], _four[1]]))
+_refused("a promo that does not say where the episode is", PromoNotReady, "badge",
+         plan=_dc.replace(_pplan, badge=" "))
 _refused("a quality out of range", finish.FinishOptionInvalid, "crf: 0 to 51",
          opts=_dc.replace(_ropts, crf=52))
 _refused("a piece that starts past the end of the source", PromoNotReady,
@@ -5990,7 +6095,7 @@ _failed("a service that wrote no sound", MotionFailed, _Render(drawn=False), "",
 
 
 def _break_delivery(cmd):
-    if Path(cmd[-1]).parent == _rclips:
+    if Path(cmd[-1]).name == "delivered.mp4":
         Path(cmd[-1]).write_bytes(b"half")
         raise errors.CommandFailed("disk full")
 
@@ -6091,6 +6196,9 @@ check("a plan file is read, and a piece added by hand needs only its times",
 check("what a run writes is what the next one reads",
       _read(raw=json.dumps(promo_to_dict(_pplan), ensure_ascii=False).encode("utf-8"))
       == _pplan)
+check("also a piece on a word with no length",
+      getattr(_read(piece={"start": 2.3}), "pieces", [None])[0] == Piece(2.3, 2.3),
+      str(_read(piece={"start": 2.3})))
 check("a byte order mark, as Windows editors add, is no trouble",
       isinstance(_read(raw=b"\xef\xbb\xbf" + json.dumps(_good_file).encode()), PromoPlan))
 for _label, _kw, _want in [
@@ -6447,6 +6555,8 @@ try:
         ("no title, show name or handle", {"episode_title": " "}, "nothing to search for"),
         ("a hook that is too long", {"hook": "x" * 81}, "hook is longer than 80"),
         ("a bad length label", {"length_label": "9 min"}, "length label"),
+        ("a blank label", {"badge": " "}, "header's label"),
+        ("a blank end line", {"cta": ""}, "end card's line"),
         ("two beats", {"pieces": _two}, "only one piece can be the beat"),
         ("no pieces", {"pieces": []}, "no pieces"),
         ("too many pieces", {"pieces": _two[:1] * 15}, "more than 14 pieces"),
@@ -6456,7 +6566,8 @@ try:
     check("the title in the plan file is something to look for",
           _ptry("--plan", _file_with())[0] == 0, str(_logged)[-200:])
     check("and a plan that is only looked at may lack all of it",
-          _ptry("--plan-only", "--plan", _file_with(episode_title=""))[0] == 0)
+          _ptry("--plan-only", "--plan",
+                _file_with(episode_title="", badge="", cta=""))[0] == 0)
     _pcalls["spell"].clear()
     _code, _o, _text = _ptry("--plan", _file_with(pieces=[
         *_two[:1], {"start": None, "end": None, "quote": "lost line"}]))
@@ -6521,6 +6632,15 @@ try:
         clips_from_dicts(json.loads(_raw))                  # the reader takes it
         _took.append(_clips("--plan", str(_other)))
     check("every clips plan the reader takes is let through", _took == [None] * 4, str(_took))
+    if Path("/dev/fd").is_dir():
+        # --plan <(command): what one read takes, the next does not get
+        _pr, _pw_end = os.pipe()
+        os.write(_pw_end, _shapes[2])
+        os.close(_pw_end)
+        _got = _clips("--plan", f"/dev/fd/{_pr}")
+        check("a plan given through a pipe is left whole for the run to read",
+              _got is None and os.read(_pr, 1000) == _shapes[2], str(_got))
+        os.close(_pr)
     _clips("--series", "S", "--thumbnail", "t.png", "--episode-title", "T",
            "--promo-seconds", "30")
     _notes = [m for m in _logged if "--promo" in m]

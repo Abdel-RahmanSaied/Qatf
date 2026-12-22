@@ -14,7 +14,6 @@ from ... import pipeline
 from ...core.constants import MAX_THUMBNAIL_BYTES
 from ...core.errors import NoTranscript
 from ...core.types import promo_from_dict, promo_to_dict
-from ...core.utils import probe_video
 from ...jobs import JobState, JobStore
 from ..deps import get_store, promo_model, reject_if_running, require_promo
 from ..openapi import (
@@ -82,7 +81,8 @@ def put_promo(job_id: str, body: PromoUpdate,
     Send the whole plan as `GET` returned it, changed: reorder, remove or add
     pieces, retime one, move the beat, edit any text. To add a piece, only its
     `start` and `end` are needed. There is no partial update, so every text has to be
-    there; an empty one is drawn as nothing.
+    there. `hook`, the accents and `length_label` may be empty and are then not drawn;
+    `badge` and `cta` can be saved empty, but the render refuses a promo without them.
 
     **Leave `snap` on.** A typed time is a guess, and with `snap` each piece is cut
     on the words nearest to it. Saving the answer again moves nothing. With it off
@@ -151,9 +151,8 @@ def put_thumbnail(job_id: str,
     if job.state == JobState.rendering.value:
         reject_if_running(job)
     # One byte past the limit is enough for `store` to refuse it.
-    path = pipeline.thumbnail.store(file.file.read(MAX_THUMBNAIL_BYTES + 1),
-                                    job.source_dir(store.root))
-    return ThumbnailModel(**probe_video(path), size_bytes=path.stat().st_size)
+    return ThumbnailModel(**pipeline.thumbnail.store_measured(
+        file.file.read(MAX_THUMBNAIL_BYTES + 1), job.source_dir(store.root)))
 
 
 @router.get(

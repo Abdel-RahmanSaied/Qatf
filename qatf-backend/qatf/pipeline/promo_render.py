@@ -18,6 +18,7 @@ each piece by itself would let the errors add up instead.
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import shutil
@@ -54,7 +55,7 @@ class PromoPaths:
 
     `motion` and `sfx` are written by the service and `thumb` is the caller's copy
     of the thumbnail; the rest are stage 5d's. `out` is the delivered promo, and
-    `part` its name while it is being written: `out` is always a whole file."""
+    `part` the file it is while it is being written: `out` is always whole."""
 
     pieces_video: list[Path]
     pieces_voice: list[Path]
@@ -69,7 +70,8 @@ class PromoPaths:
 
 
 def promo_paths(work: Path, out_dir: Path, count: int) -> PromoPaths:
-    """Every intermediate under `<work>/promo`. Pure: creates nothing."""
+    """Every intermediate under `<work>/promo`, and only the promo in `out_dir`, where
+    any file can be downloaded by its name. Pure: creates nothing."""
     base = Path(work) / "promo"
     numbers = range(1, count + 1)
     return PromoPaths(
@@ -81,7 +83,7 @@ def promo_paths(work: Path, out_dir: Path, count: int) -> PromoPaths:
         thumb=base / "thumb.jpg",
         motion=base / "motion.mp4",
         sfx=base / "sfx.wav",
-        part=(Path(out_dir) / PROMO_OUTPUT).with_suffix(".part.mp4"),
+        part=base / "delivered.mp4",
         out=Path(out_dir) / PROMO_OUTPUT,
     )
 
@@ -267,6 +269,12 @@ def check_plan(plan: PromoPlan, *, series: str | None, handle: str | None) -> No
         text = (series or "").strip() if name == "series" else getattr(plan, name)
         if len(text) > limit:
             raise PromoNotReady(f"the promo's {name} is longer than {limit} characters")
+    if not plan.badge.strip():
+        raise PromoNotReady("the header's label (badge) is empty: it is what says that the "
+                            "full episode is on YouTube")
+    if not plan.cta.strip():
+        raise PromoNotReady("the end card's line (cta) is empty: it is what sends people to "
+                            "the full episode")
     if plan.length_label and not _LENGTH_LABEL.fullmatch(plan.length_label):
         raise PromoNotReady("the length label must look like 9:03 or 1:02:03, "
                             "or be left empty")
@@ -519,6 +527,27 @@ def _join(paths: PromoPaths, marks: list[int], fps: float) -> None:
         run(cmd)
 
 
+def _publish(part: Path, out: Path) -> None:
+    """Give the finished file its place, whole or not at all.
+
+    A rename is atomic, but only within one filesystem, and the CLI's output can be on
+    another than its work folder. Only then is it copied, to a hidden name beside its
+    place, and renamed from there."""
+    try:
+        os.replace(part, out)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    beside = out.with_name(f".{out.name}.part")
+    try:
+        shutil.copyfile(part, beside)
+        os.replace(beside, out)
+    except BaseException:
+        finish._drop(beside)
+        raise
+
+
 def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
                  work: Path, *, root: Path, url: str, opts: PromoOptions,
                  thumbnail: Path | None,
@@ -579,36 +608,32 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
                 # Its own message names the file, and where the server keeps it.
                 raise PromoNotReady("the thumbnail could not be read") from None
         paths.out.unlink(missing_ok=True)
-        try:
-            if on_cleared:
-                on_cleared()
-            w, h = (even(round(side * scale)) for side in (K.TARGET_W, K.TARGET_H))
-            _cut_pieces(video, pieces, paths, holds=holds, fps=fps, tracks=tracks,
-                        size=(even(round(w * PROMO_PREP_SCALE)),
-                              even(round(h * PROMO_PREP_SCALE))),
-                        opts=opts, should_stop=should_stop)
-            _halt(should_stop)
-            _join(paths, frame_marks(pieces, holds, fps), fps)
-            _halt(should_stop)
+        if on_cleared:
+            on_cleared()
+        w, h = (even(round(side * scale)) for side in (K.TARGET_W, K.TARGET_H))
+        _cut_pieces(video, pieces, paths, holds=holds, fps=fps, tracks=tracks,
+                    size=(even(round(w * PROMO_PREP_SCALE)),
+                          even(round(h * PROMO_PREP_SCALE))),
+                    opts=opts, should_stop=should_stop)
+        _halt(should_stop)
+        _join(paths, frame_marks(pieces, holds, fps), fps)
+        _halt(should_stop)
 
-            total = manifest["duration"]
+        total = manifest["duration"]
 
-            def drawn(seconds: float) -> None:
-                if on_progress:
-                    on_progress(min(seconds, total), total)
+        def drawn(seconds: float) -> None:
+            if on_progress:
+                on_progress(min(seconds, total), total)
 
-            motion.render(url, manifest, on_progress=drawn, should_stop=should_stop)
-            if not (paths.motion.is_file() and paths.sfx.is_file()):
-                raise MotionFailed("the motion service did not write the promo's video "
-                                   "and its sounds")
-            _halt(should_stop)
-            paths.out.parent.mkdir(parents=True, exist_ok=True)
-            run(deliver_cmd(paths, duration=total + K.PROMO_END_SECONDS, codec=opts.codec,
-                            preset=opts.preset, crf=opts.crf, reencode=reencode))
-            os.replace(paths.part, paths.out)
-        except BaseException:
-            finish._drop(paths.part)            # half a delivery is not a promo
-            raise
+        motion.render(url, manifest, on_progress=drawn, should_stop=should_stop)
+        if not (paths.motion.is_file() and paths.sfx.is_file()):
+            raise MotionFailed("the motion service did not write the promo's video "
+                               "and its sounds")
+        _halt(should_stop)
+        paths.out.parent.mkdir(parents=True, exist_ok=True)
+        run(deliver_cmd(paths, duration=total + K.PROMO_END_SECONDS, codec=opts.codec,
+                        preset=opts.preset, crf=opts.crf, reencode=reencode))
+        _publish(paths.part, paths.out)
     finally:
         shutil.rmtree(own, ignore_errors=True)
     return paths.out

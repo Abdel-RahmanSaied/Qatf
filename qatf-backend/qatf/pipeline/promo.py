@@ -221,7 +221,7 @@ def _check_file_piece(number: int, piece) -> None:
             raise PromoNotReady(f'piece {number}: "{key}" must be a number of seconds, '
                                 "0 or more, or null")
     start, end = piece["start"], piece["end"]
-    if start is not None and end is not None and end <= start:
+    if start is not None and end is not None and end < start:
         raise PromoNotReady(f"piece {number} ends before it starts")
     for key in ("quote", "role"):
         if not is_text(piece.get(key, "")):

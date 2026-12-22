@@ -30,7 +30,7 @@ from .. import __version__
 from ..core.config import Settings
 from ..core.constants import CAPTION_LOOKS, DEFAULT_CAPTION_STYLE, PILL_FONT
 from ..core.dotenv import find_and_load
-from ..core.errors import QatfError
+from ..core.errors import FFmpegNotFound, QatfError
 from ..core.utils import log, prime_ffmpeg_probe
 from ..jobs import JobStore
 from ..pipeline.encode import resolve_encoder
@@ -116,10 +116,11 @@ whole job or for the clips it names.
 
 `kind: "promo"` makes one short trailer of the whole video instead of clips, as
 `promo.mp4`: a few of its lines joined in story order, and an end card that sends
-people to the full video on YouTube. The job stops at `planned` so its plan can be
-reviewed with `GET` and `PUT /jobs/{id}/promo`; `PUT /jobs/{id}/thumbnail` sets the
-picture on the end card. It needs the motion service and never falls back: a promo
-that cannot be drawn in full fails, with the reason in `error`.
+people to the full video on YouTube. Unless you send `auto_render: true`, the job
+stops at `planned` so its plan can be reviewed with `GET` and `PUT /jobs/{id}/promo`.
+`PUT /jobs/{id}/thumbnail` sets the picture on the end card. It needs the motion
+service and never falls back: a promo that cannot be drawn in full fails, with the
+reason in `error`.
 
 ## Before you submit an hour of audio
 
@@ -265,6 +266,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _domain_error(request: Request, exc: QatfError) -> JSONResponse:
         """Domain errors carry their own status code, so routers can raise a
         meaningful exception instead of hand-mapping every case to HTTPException."""
+        if isinstance(exc, FFmpegNotFound):
+            # Its message names the path that is configured: for whoever runs the
+            # server, not for the caller.
+            log(f"{request.method} {request.url.path}: {exc}")
+            return JSONResponse(status_code=exc.status_code, content={
+                "detail": "ffmpeg or ffprobe was not found on the server"})
         return JSONResponse(status_code=exc.status_code, content={"detail": str(exc)})
 
     @app.exception_handler(RequestValidationError)

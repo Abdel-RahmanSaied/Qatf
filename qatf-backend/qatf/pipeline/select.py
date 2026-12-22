@@ -367,16 +367,22 @@ def parse_promo_response(raw: str) -> PromoDraft:
 
     As defensive as `parse_response`, and for the same reason. Only a piece that
     cannot be looked for is an error: one without a quote, or without a readable
-    `at_mmss`. Any other time a model adds is not read."""
+    `at_mmss`. Any other time a model adds is not read. The error names the piece and the
+    field, never the words: it is stored on the job and logged."""
     items, data = _load_array(raw, "pieces")
     pieces: list[DraftPiece] = []
-    for item in items:
+    for number, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            raise ModelResponseError(f"piece {number} in the response is not an object")
         try:
-            at, quote = mmss_to_seconds(item["at_mmss"]), _text(item["quote"])
-            if not quote:
-                raise ValueError("blank quote")
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ModelResponseError(f"malformed piece in response: {item!r}") from exc
+            at = mmss_to_seconds(item.get("at_mmss"))
+        except ValueError:
+            # from None: Python's own message quotes the value.
+            raise ModelResponseError(
+                f'piece {number} in the response has no readable "at_mmss"') from None
+        quote = _text(item.get("quote"))
+        if not quote:
+            raise ModelResponseError(f'piece {number} in the response has no "quote"')
         role = item.get("role")
         pieces.append(DraftPiece(
             at=at, quote=quote,

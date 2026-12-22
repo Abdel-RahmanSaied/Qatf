@@ -111,8 +111,8 @@ THUMBNAIL_TOO_LARGE = {413: _error("the picture is too large",
 BAD_THUMBNAIL = {415: _error("not a picture this server can read",
                              "the thumbnail must be a PNG, JPEG or WebP picture")}
 
-NO_FFMPEG = {503: _error("ffmpeg is missing on the server",
-                         "ffmpeg not found on PATH")}
+NO_FFMPEG = {503: _error("ffmpeg or ffprobe is missing on the server",
+                         "ffmpeg or ffprobe was not found on the server")}
 
 BAD_OPTIONS = {422: _error("options is not valid JSON",
                            "options is not valid JSON: Expecting value: line 1 column 1")}

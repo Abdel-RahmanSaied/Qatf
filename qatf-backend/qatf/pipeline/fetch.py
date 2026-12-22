@@ -349,7 +349,7 @@ def download(url: str, dest: Path, *, language: str | None = None,
         # is logged server-side, which is where it belongs.
         raise SourceNotFetchable(f"could not fetch the video: {type(exc).__name__}") from exc
 
-    video = _one_media_file(dest)
+    video = _one_media_file(dest, info)
     if video is None:
         raise SourceNotFetchable("the fetch reported success but produced no video file")
 
@@ -368,10 +368,19 @@ def download(url: str, dest: Path, *, language: str | None = None,
     )
 
 
-def _one_media_file(dest: Path) -> Path | None:
-    """The downloaded media, whatever container it landed in."""
+def _thumbnail_names(info: dict) -> list[str]:
+    """The names of the pictures yt-dlp says it finished."""
+    return [Path(entry["filepath"]).name for entry in info.get("thumbnails") or []
+            if entry.get("filepath")]
+
+
+def _one_media_file(dest: Path, info: dict) -> Path | None:
+    """The downloaded media, whatever container it landed in. Never a file yt-dlp calls
+    a thumbnail, whatever its extension."""
+    pictures = _thumbnail_names(info)
     candidates = [p for p in sorted(dest.glob(f"{STEM}.*"))
-                  if p.suffix.lower() not in (".json3", ".json", ".vtt", ".srt", ".ttml",
+                  if p.name not in pictures
+                  and p.suffix.lower() not in (".json3", ".json", ".vtt", ".srt", ".ttml",
                                               *IMAGE_SUFFIXES)]
     return candidates[0] if candidates else None
 
@@ -381,8 +390,8 @@ def _thumbnail_file(dest: Path, info: dict) -> Path | None:
 
     Read from its own record, not by listing the folder: a download that broke
     half way leaves its file behind, next to the one that then worked."""
-    for entry in info.get("thumbnails") or []:
-        path = dest / Path(entry.get("filepath") or "").name
+    for name in _thumbnail_names(info):
+        path = dest / name
         if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file():
             return path
     return None

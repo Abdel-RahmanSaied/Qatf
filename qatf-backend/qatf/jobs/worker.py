@@ -22,8 +22,6 @@ from ..core.errors import (
     EmptyPlan,
     NoSpeechFound,
     QatfError,
-    ThumbnailInvalid,
-    UploadTooLarge,
 )
 from ..core.types import (
     Clip,
@@ -187,26 +185,6 @@ def render_reporter(
     return report
 
 
-def keep_thumbnail(picture: Path, source_dir: Path) -> None:
-    """Store our own copy of the picture stage 0 fetched, and delete the original.
-
-    The original goes whether or not it could be used: its bytes are never kept. A
-    promo does without a thumbnail, so nothing here fails the job."""
-    try:
-        # One may have been uploaded while the video was still downloading, and
-        # that one was chosen by a person.
-        if pipeline.thumbnail.path_for(source_dir) is None:
-            pipeline.thumbnail.store(picture.read_bytes(), source_dir)
-    except (ThumbnailInvalid, UploadTooLarge, OSError) as exc:
-        log(f"stage 0: the thumbnail was not used: {type(exc).__name__}: {exc}")
-    finally:
-        try:
-            picture.unlink(missing_ok=True)
-        except OSError as exc:
-            log(f"stage 0: the fetched thumbnail was not deleted: "
-                f"{type(exc).__name__}: {exc}")
-
-
 #: longest `source_title` kept on the record
 SOURCE_TITLE_MAX = 300
 
@@ -234,7 +212,8 @@ def fetch_source(store: JobStore, job_id: str, job) -> object | None:
     )
     # It is deleted below, so be sure that it is not the video.
     if fetched.thumbnail is not None and fetched.thumbnail != fetched.video:
-        keep_thumbnail(Path(fetched.thumbnail), job.source_dir(store.root))
+        # One already there was uploaded while the video was downloading: it is kept.
+        pipeline.thumbnail.keep_fetched(Path(fetched.thumbnail), job.source_dir(store.root))
     # Metadata only. Bounded, and never used to build a path (see `Fetched.title`).
     store.update(job_id, video=str(fetched.video),
                  source_title=fetched.title[:SOURCE_TITLE_MAX])

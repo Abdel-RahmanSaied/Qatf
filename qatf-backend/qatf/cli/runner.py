@@ -171,7 +171,10 @@ def _clips_plan_problem(path: Path) -> str | None:
     """Why `path` is not a plan for clips, when it is clearly something else.
 
     Only an object with something in it: the reader takes a list, and would fail on
-    this after the transcription. Anything else is left for the reader to judge."""
+    this after the transcription. Anything else is left for the reader to judge. A pipe
+    is not looked at, because it can be read only once."""
+    if not path.is_file():
+        return None
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError):
