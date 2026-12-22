@@ -1,0 +1,43 @@
+/* ThumbnailField — styles for components/ThumbnailField.tsx only.
+   Tokens and shared building blocks come from styles/base.css. */
+
+.thumb-about { margin: .3rem 0 .9rem; max-width: 72ch; font-size: .85rem; color: var(--muted); }
+.thumb-set { padding-bottom: 1.1rem; }
+.thumb-set .thumb-about { margin-top: .6rem; }
+
+.thumb-field {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: 1rem 1.25rem;
+  align-items: start;
+}
+
+.thumb-frame {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--ink-sunken);
+}
+/* The whole picture, whatever its shape: cropping it here would show something
+   the closing card does not. */
+.thumb-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.thumb-frame.is-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  border-style: dashed;
+  font-size: .8rem;
+  color: var(--muted);
+}
+
+.thumb-side { min-width: 0; }
+.thumb-problem { display: grid; justify-items: start; gap: .5rem; margin-top: .5rem; }
+.thumb-problem .field-error > span { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 560px) {
+  .thumb-field { grid-template-columns: minmax(0, 1fr); }
+  .thumb-frame { max-width: 20rem; width: 100%; }
+}

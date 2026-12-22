@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ApiError, clearSetting, detailFrom, downloadClip, getJob, getSettings, listJobs, renderJob,
-  updateSettings,
+  ApiError, clearSetting, detailFrom, downloadClip, getJob, getPromo, getSettings, listJobs,
+  putPromo, renderJob, thumbnailUrl, updateSettings, uploadThumbnail,
 } from "./client";
 import type { ClipOutput } from "./types";
 
@@ -220,5 +220,59 @@ describe("renderJob", () => {
     expect(init.method).toBe("POST");
     expect(init.body).toBe('{"finish":"template"}');
     expect(fetchMock.mock.calls[1][1].body).toBe("{}");
+  });
+});
+
+describe("the promo calls", () => {
+  it("sends the plan whole and asks for it to be cut on words", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const plan = {
+      pieces: [], hook: "h", hook_accent: "", badge: "b", cta: "c", cta_accent: "",
+      episode_title: "t", length_label: "",
+    };
+    await getPromo("a1");
+    await putPromo("a1", plan);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/jobs/a1/promo");
+    const [url, init] = fetchMock.mock.calls[1];
+    expect([url, init.method]).toEqual(["/api/jobs/a1/promo", "PUT"]);
+    expect(JSON.parse(init.body)).toEqual({ plan, snap: true });
+  });
+
+  /** Just enough of XMLHttpRequest: it answers as soon as it is sent. */
+  function fakeXhr(status: number, body: unknown) {
+    const seen: { method: string; url: string; form: FormData }[] = [];
+    class Fake {
+      upload: { onprogress?: (e: unknown) => void } = {};
+      status = status;
+      responseText = JSON.stringify(body);
+      onload?: () => void;
+      private at = ["", ""];
+      open(method: string, url: string) { this.at = [method, url]; }
+      send(form: FormData) {
+        seen.push({ method: this.at[0], url: this.at[1], form });
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 4 });
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", Fake);
+    return seen;
+  }
+
+  it("uploads a thumbnail in the field the server reads, and reports progress", async () => {
+    const seen = fakeXhr(200, { width: 1280, height: 720, size_bytes: 9 });
+    const fractions: number[] = [];
+    const stored = await uploadThumbnail("a1", new File(["x"], "t.png"), (f) => fractions.push(f));
+    expect(stored.width).toBe(1280);
+    expect([seen[0].method, seen[0].url]).toEqual(["PUT", "/api/jobs/a1/thumbnail"]);
+    expect((seen[0].form.get("file") as File).name).toBe("t.png");
+    expect(fractions).toEqual([0.25]);
+    expect(thumbnailUrl("a1")).toBe("/api/jobs/a1/thumbnail");
+  });
+
+  it("gives the server's reason when a thumbnail is refused", async () => {
+    fakeXhr(415, { detail: "the thumbnail could not be read as a picture" });
+    await expect(uploadThumbnail("a1", new File(["x"], "t.png")))
+      .rejects.toThrow("the thumbnail could not be read as a picture");
   });
 });

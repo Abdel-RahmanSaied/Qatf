@@ -25,6 +25,8 @@ export interface FieldKit {
   reset: () => void;
   /** Finished was picked. */
   finished: boolean;
+  /** The job makes a promo, which is never `finished`. */
+  promo: boolean;
   /** The motion service is known to be down. */
   finishDown: boolean;
 }

@@ -13,6 +13,7 @@ import { Thumb } from "../../components/Thumb";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { failureKind, firstClipTitle, problemText, statusKind, videoName } from "../../lib/display";
+import { promoFile } from "../../lib/promo";
 import "./JobsPage.css";
 
 /** The API refuses both of these, so the UI must not offer them:
@@ -73,7 +74,8 @@ export default function JobsPage() {
       working: all.filter((job) => RUNNING_STATES.has(job.state)).length,
       review: counts.get("planned") ?? 0,
       done: counts.get("done") ?? 0,
-      clips: all.reduce((n, job) => n + job.outputs.length, 0),
+      clips: all.reduce((n, job) =>
+        n + (job.options.kind === "promo" ? 0 : job.outputs.length), 0),
     };
   }, [jobs, counts]);
 
@@ -88,7 +90,8 @@ export default function JobsPage() {
   }
 
   async function onDelete(job: JobResponse) {
-    if (!window.confirm(tj.confirmDelete(videoName(job)))) return;
+    const ask = job.options.kind === "promo" ? t.promo.confirmDelete : tj.confirmDelete;
+    if (!window.confirm(ask(videoName(job)))) return;
     try {
       await deleteJob(job.id);
       push(tj.deleted, "ok");
@@ -195,17 +198,22 @@ export default function JobsPage() {
         <ul className="job-list">
           {visible.map((job) => {
             const name = videoName(job);
-            const hint = firstClipTitle(job.clips);
+            const promo = job.options.kind === "promo";
+            // A promo's file stays listed until the next one replaces it, so it is
+            // only spoken of as made while it is known to be the current plan's.
+            const promoMade = promo ? promoFile(job.state, job.outputs) : null;
+            const hint = promo ? job.promo?.hook.trim() : firstClipTitle(job.clips);
             // Only what the badge and the counts do not already say.
             const kind = statusKind(job);
             const note =
               kind === "failed" ? t.failure[failureKind(job.error)].what
-              : kind === "plannedEmpty" ? tj.noMoments
-              : kind === "plannedChanged" ? tj.changed
+              : kind === "plannedEmpty" ? (promo ? t.promo.listNone : tj.noMoments)
+              : kind === "plannedChanged" ? (promo ? t.promo.listChanged : tj.changed)
               : null;
             return (
               <li className="job-row" key={job.id}>
-                <Thumb outputs={job.outputs} state={job.state} />
+                <Thumb outputs={!promo ? job.outputs : promoMade ? [promoMade] : []}
+                  state={job.state} kind={job.options.kind} />
 
                 <div className="job-main">
                   <div className="job-top">
@@ -216,13 +224,18 @@ export default function JobsPage() {
                       aria-label={tj.open(name)}>
                       {name}
                     </Link>
-                    <StateBadge state={job.state} />
+                    <StateBadge state={job.state} kind={job.options.kind} />
                   </div>
 
                   <div className="job-meta">
                     <span>{ago(job.created_at)}</span>
-                    {job.outputs.length > 0 && <span>{tj.clipsMade(job.outputs.length)}</span>}
-                    {job.outputs.length === 0 && job.clips.length > 0 && (
+                    {promo && <span>{t.promo.name}</span>}
+                    {promoMade && <span>{t.promo.listReady}</span>}
+                    {promo && !promoMade && job.promo !== null && job.promo.pieces.length > 0 && (
+                      <span>{t.promo.listPicked(job.promo.pieces.length)}</span>
+                    )}
+                    {!promo && job.outputs.length > 0 && <span>{tj.clipsMade(job.outputs.length)}</span>}
+                    {!promo && job.outputs.length === 0 && job.clips.length > 0 && (
                       <span>{tj.clipsPlanned(job.clips.length)}</span>
                     )}
                     {job.language && <span>{languageName(job.language)}</span>}
@@ -254,7 +267,8 @@ export default function JobsPage() {
                     className="btn btn-sm btn-icon btn-ghost job-delete"
                     disabled={!canDelete(job.state)}
                     aria-label={`${t.common.delete}: ${name}`}
-                    title={canDelete(job.state) ? tj.deleteTitle : tj.deleteBlocked}
+                    title={!canDelete(job.state) ? tj.deleteBlocked
+                      : promo ? t.promo.deleteTitle : tj.deleteTitle}
                     onClick={() => onDelete(job)}
                   >
                     <Icon name="trash" size={15} />

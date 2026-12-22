@@ -1,4 +1,5 @@
-import type { JobResponse, JobState } from "../api/types";
+import type { JobKind, JobResponse, JobState } from "../api/types";
+import { stateName } from "../lib/display";
 import { STAGES, stageIndex } from "../lib/format";
 import { useI18n } from "../i18n/I18nProvider";
 import { Icon } from "./Icon";
@@ -13,7 +14,7 @@ import "./StageTimeline.css";
  * error instead.
  */
 export function StageTimeline(
-  { state, source }: { state: JobState; source: JobResponse["source"] },
+  { state, source, kind }: { state: JobState; source: JobResponse["source"]; kind: JobKind },
 ) {
   const { t } = useI18n();
   const current = stageIndex(state);
@@ -42,13 +43,16 @@ export function StageTimeline(
           <li
             key={stage}
             className={step}
-            title={skipped(stage) ? t.stage.skipped : t.state[stage]}
+            title={skipped(stage) ? t.stage.skipped : stateName(t, stage, kind)}
             aria-current={index === current ? "step" : undefined}
           >
             <span className="timeline-dot" aria-hidden="true">
               {index < current && !skipped(stage) && <Icon name="check" size={10} />}
             </span>
-            <span className="timeline-label">{t.stage[stage as keyof typeof t.stage]}</span>
+            <span className="timeline-label">
+              {(kind === "promo" ? t.promo.stage[stage] : undefined)
+                ?? t.stage[stage as keyof typeof t.stage]}
+            </span>
           </li>
         );
       })}

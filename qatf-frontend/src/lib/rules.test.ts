@@ -132,3 +132,39 @@ describe("the Finished options", () => {
     expect(optionsForWire({ ...finished, channel_handle: "" }).channel_handle).toBeNull();
   });
 });
+
+describe("the promo's options", () => {
+  const promo = { ...DEFAULT_OPTIONS, kind: "promo" as const };
+
+  it("checks the promo's own fields, by the server's limits", () => {
+    expect(validateOptions(promo)).toEqual({});
+    for (const bad of [9, 46, 20.5, Number.NaN]) {
+      expect(validateOptions({ ...promo, promo_seconds: bad }).promo_seconds).toBeTruthy();
+    }
+    expect(validateOptions({ ...promo, promo_seconds: 10 })).toEqual({});
+    expect(validateOptions({ ...promo, promo_seconds: 45 })).toEqual({});
+    expect(validateOptions({ ...promo, channel_handle: "nope" }).channel_handle).toBeTruthy();
+    // Counted after trimming, and by character: an emoji is one, not two.
+    expect(validateOptions({ ...promo, series: ` ${"😀".repeat(80)} ` })).toEqual({});
+    expect(validateOptions({ ...promo, series: "x".repeat(81) }).series).toBeTruthy();
+    expect(validateOptions({ ...promo, episode_title: "x".repeat(200) })).toEqual({});
+    expect(validateOptions({ ...promo, episode_title: "x".repeat(201) }).episode_title).toBeTruthy();
+  });
+
+  it("flags nothing in a field the page has hidden", () => {
+    expect(validateOptions({ ...promo, clips: 0, min_len: 90, per_line: 99 })).toEqual({});
+    expect(validateOptions({ ...DEFAULT_OPTIONS, promo_seconds: 1, series: "x".repeat(99) })).toEqual({});
+  });
+
+  it("sends hidden fields as their defaults, since the server checks them all", () => {
+    const sent = optionsForWire({
+      ...promo, clips: 0, min_len: 90, per_line: 99, finish: "template", ten_bit: true,
+      auto_render: true, series: " x ", episode_title: "  ", channel_handle: "@me", crf: 18,
+    });
+    expect(sent).toEqual({
+      ...DEFAULT_OPTIONS, kind: "promo", series: "x", channel_handle: "@me", crf: 18,
+    });
+    const clips = optionsForWire({ ...DEFAULT_OPTIONS, promo_seconds: 1, series: "s", episode_title: "t" });
+    expect(clips).toEqual(DEFAULT_OPTIONS);
+  });
+});

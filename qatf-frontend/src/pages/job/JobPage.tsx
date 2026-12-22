@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ApiError, cancelJob, getJob, renderJob } from "../../api/client";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { ApiError, cancelJob, getJob, health, renderJob } from "../../api/client";
 import { usePolling } from "../../api/poll";
 import { RUNNING_STATES, TERMINAL_STATES } from "../../api/types";
 import type { JobResponse } from "../../api/types";
@@ -10,17 +10,24 @@ import { FetchProgress } from "../../components/FetchProgress";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
 import { PlanEditor } from "../../components/PlanEditor";
+import { PromoBlockers } from "../../components/PromoBlockers";
+import { PromoEditor } from "../../components/PromoEditor";
+import { PromoVideo } from "../../components/PromoVideo";
 import { RenderPanel } from "../../components/RenderPanel";
 import { RenderProgress } from "../../components/RenderProgress";
 import { RangeNotice } from "../../components/RangeNotice";
 import { StageTimeline } from "../../components/StageTimeline";
 import { StateBadge } from "../../components/StateBadge";
+import { JobThumbnail } from "../../components/ThumbnailField";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { earlierFiles } from "../../lib/clips";
 import {
-  deviceKind, failureKind, finishNoteKind, problemText, safeLink, statusKind, videoName,
+  deviceKind, failureKind, finishNoteKind, problemText, safeLink, stateName, statusKind, videoName,
 } from "../../lib/display";
+import { thumbnailFailure } from "../../lib/heldThumbnail";
+import { failedPiece, promoBlockers, promoDirty, promoFile, versioned } from "../../lib/promo";
+import type { PromoDraft } from "../../lib/promo";
 import "./JobPage.css";
 
 function Crumb() {
@@ -44,7 +51,13 @@ export default function JobPage() {
   const [unreachable, setUnreachable] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
+  // A promo's plan as it is being edited, and whether the part of the server that
+  // draws promos is up. null = not known.
+  const [promoDraft, setPromoDraft] = useState<PromoDraft | null>(null);
+  const [motionReady, setMotionReady] = useState<boolean | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const location = useLocation();
+  const navigate = useNavigate();
   const { push } = useToast();
 
   const reload = useCallback(async () => {
@@ -65,10 +78,20 @@ export default function JobPage() {
     job.state === "planned" ? 10_000 : 2000;
   usePolling(reload, missing ? null : interval);
 
+  const refreshMotion = useCallback(async () => {
+    try {
+      setMotionReady((await health()).motion_ready);
+    } catch {
+      setMotionReady(null);
+    }
+  }, []);
+  const waitingPromo = job?.options.kind === "promo" && !RUNNING_STATES.has(job.state);
+  usePolling(refreshMotion, waitingPromo ? 30_000 : null);
+
   async function onRender() {
     if (!id) return;
     // The saved list is what gets made, so edits nobody saved are said first.
-    if (unsaved) {
+    if (editsUnsaved) {
       setChoosing(true);
       return;
     }
@@ -111,10 +134,20 @@ export default function JobPage() {
   }
 
   const running = RUNNING_STATES.has(job.state);
-  const canRender = job.clips.length > 0 && !running;
+  const isPromo = job.options.kind === "promo";
+  const promo = isPromo ? job.promo : null;
+  // A promo with no pieces is still a plan: they can be added by hand.
+  const hasPlan = isPromo ? promo !== null : job.clips.length > 0;
+  const canRender = hasPlan && !running;
+  const blockers = promo ? promoBlockers(promo, promoDraft, job.options) : [];
+  const editsUnsaved = promo
+    ? promoDraft !== null && promoDirty(promo, promoDraft)
+    : unsaved;
+  const make = isPromo ? t.promo.make : tj.make;
+  const remake = isPromo ? t.promo.remake : tj.remake;
   // The one moment the job is waiting on the READER rather than the server:
   // a plan exists and nothing has been rendered from it yet.
-  const awaitingReview = job.state === "planned" && job.outputs.length === 0;
+  const awaitingReview = hasPlan && job.state === "planned" && job.outputs.length === 0;
   const name = videoName(job);
   const noteKind = finishNoteKind(job);
   const language = languageName(job.language);
@@ -123,13 +156,16 @@ export default function JobPage() {
   const failure = t.failure[failureKind(job.error)];
   const device = deviceKind(job.device);
   const link = safeLink(job.url);
+  const made = isPromo ? promoFile(job.state, job.outputs) : null;
+  const badPiece = promo && job.state === "failed" ? failedPiece(job.error) : null;
+  const thumbnailFailed = isPromo ? thumbnailFailure(location.state) : null;
 
   return (
     <div className="page">
       <PageHeader
         eyebrow={<Crumb />}
         title={<span dir="auto">{name}</span>}
-        aside={<StateBadge state={job.state} />}
+        aside={<StateBadge state={job.state} kind={job.options.kind} />}
         actions={
           <>
             {running && (
@@ -143,7 +179,7 @@ export default function JobPage() {
                 aria-controls={choosing ? "render-panel" : undefined}
                 onClick={() => setChoosing((open) => !open)}>
                 <Icon name="film" size={16} />
-                {job.outputs.length > 0 ? tj.remake : tj.make}
+                {job.outputs.length > 0 ? remake : make}
               </button>
             )}
           </>
@@ -158,7 +194,7 @@ export default function JobPage() {
       )}
 
       <section className="status-panel" aria-label={t.stage.aria}>
-        <StageTimeline state={job.state} source={job.source} />
+        <StageTimeline state={job.state} source={job.source} kind={job.options.kind} />
 
         {/* What happened in plain words, then what to do. A failed job with a
             list can be made again; one that failed earlier has to be added
@@ -169,16 +205,20 @@ export default function JobPage() {
             <div>
               <strong>{failure.what}</strong> {failure.fix}
               <div className="failure-next">
-                {job.clips.length > 0
-                  ? tj.retryMake(job.outputs.length > 0 ? tj.remake : tj.make)
-                  : tj.retryAdd}
+                {!hasPlan ? tj.retryAdd
+                  : blockers.length > 0 ? null
+                  : (isPromo ? t.promo : tj).retryMake(job.outputs.length > 0 ? remake : make)}
+                {promo && badPiece !== null && badPiece <= promo.pieces.length
+                  && <> <a href="#plan">{t.promo.failedPiece(badPiece)}</a></>}
               </div>
             </div>
           </div>
         ) : (
           <p className="status-message">
-            <strong>{t.state[job.state]}</strong>
-            <span className="status-detail">{t.status[status]}</span>
+            <strong>{stateName(t, job.state, job.options.kind)}</strong>
+            <span className="status-detail">
+              {(isPromo ? t.promo.status[status] : undefined) ?? t.status[status]}
+            </span>
           </p>
         )}
         {/* The server's own words, one click away: they name the model, the
@@ -200,36 +240,73 @@ export default function JobPage() {
         {/* Same rule: only while the clips are being made. The record keeps
             the closing reading afterwards, and a finished render reported as
             live progress is the timeline lying. */}
-        {job.state === "rendering" && <RenderProgress progress={job.render_progress} />}
+        {job.state === "rendering" && <RenderProgress progress={job.render_progress} promo={isPromo} />}
       </section>
+
+      {/* While the plan waits for review the card below says this, beside its button. */}
+      {promo && canRender && !awaitingReview && !choosing && (
+        <PromoBlockers id="promo-blockers" blockers={blockers} plan={promoDraft ?? promo} />
+      )}
+
+      {thumbnailFailed && (
+        <div className="banner banner-warn" role="alert">
+          <Icon name="alert" />
+          <span>{t.promo.thumbFailedOnAdd} <a href="#thumbnail">{t.promo.thumbGoTo}</a></span>
+        </div>
+      )}
+
+      {made && <PromoVideo output={made} />}
 
       {/* The hand-off. The job is waiting on the reader, so this says so and
           puts the one action that moves it forward right next to the words. */}
       {awaitingReview && (
         <div className="callout">
           <div className="callout-body">
-            <p className="callout-title">{tj.reviewTitle}</p>
-            <p className="callout-text">{tj.reviewBody(job.clips.length)}</p>
+            <p className="callout-title">
+              {!promo ? tj.reviewTitle
+                : promo.pieces.length > 0 ? t.promo.readyTitle : t.promo.noPieces}
+            </p>
+            <p className="callout-text">
+              {!promo ? tj.reviewBody(job.clips.length)
+                : promo.pieces.length > 0 ? t.promo.readyBody(promo.pieces.length)
+                : t.promo.readyEmpty}
+            </p>
           </div>
           <div className="callout-actions">
-            <a className="btn btn-ghost" href="#plan">{tj.reviewCheck}</a>
+            <a className="btn btn-ghost" href="#plan">{promo ? t.promo.check : tj.reviewCheck}</a>
             <button className="btn" ref={opener} aria-expanded={choosing}
               aria-controls={choosing ? "render-panel" : undefined}
               onClick={() => setChoosing((open) => !open)}>
-              {tj.changeLook}
+              {promo ? t.promo.changeLook : tj.changeLook}
             </button>
-            <button className="btn btn-primary" onClick={onRender} title={tj.makeTip}>
+            <button className="btn btn-primary" onClick={onRender}
+              disabled={blockers.length > 0}
+              aria-describedby={blockers.length > 0 ? "promo-blockers" : undefined}
+              title={promo ? undefined : tj.makeTip}>
               <Icon name="film" size={16} />
-              {tj.make}
+              {make}
             </button>
           </div>
+          {/* The open panel says both of these itself, next to its own button. */}
+          {promo && !choosing && (blockers.length > 0 || motionReady === false) && (
+            <div className="callout-notes">
+              <PromoBlockers id="promo-blockers" blockers={blockers} plan={promoDraft ?? promo} />
+              {motionReady === false && (
+                <div className="banner banner-warn" role="status">
+                  <Icon name="info" />
+                  <span>{t.promo.makeDown}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
       {choosing && canRender && (
         <RenderPanel
           job={job}
-          unsaved={unsaved}
+          unsaved={editsUnsaved}
+          promoDraft={promoDraft}
           onStarted={(started) => {
             setChoosing(false);
             setJob(started); // 202 -> queued; polling resumes automatically
@@ -250,10 +327,12 @@ export default function JobPage() {
           words; the sentence before it says what it means, and calls the clips
           Finished only when `finish_used` does. */}
       {job.finish_note && (
-        <div className={`banner ${noteKind === "finished" ? "banner-info" : "banner-warn"}`} role="status">
+        <div role="status" className={
+          `banner ${isPromo || noteKind === "finished" ? "banner-info" : "banner-warn"}`}>
           <Icon name="info" />
           <div>
-            {noteKind === "finished" ? tj.finishWorthKnowing
+            {isPromo ? t.promo.worthKnowing
+              : noteKind === "finished" ? tj.finishWorthKnowing
               : noteKind === "partly" ? tj.finishPartly
               : noteKind === "captions" ? tj.finishFellBack
               : tj.finishNote}
@@ -269,11 +348,13 @@ export default function JobPage() {
       {earlier.length > 0 && (
         <section className="section" aria-labelledby="earlier-title">
           <div className="section-head">
-            <h2 className="card-title" id="earlier-title">{tj.earlierTitle(earlier.length)}</h2>
-            <DownloadAll outputs={earlier} />
+            <h2 className="card-title" id="earlier-title">
+              {isPromo ? t.promo.earlierTitle : tj.earlierTitle(earlier.length)}
+            </h2>
+            {!isPromo && <DownloadAll outputs={earlier} />}
           </div>
-          <p className="section-sub earlier-sub">{tj.earlierSub}</p>
-          <ClipGrid outputs={earlier} />
+          <p className="section-sub earlier-sub">{isPromo ? t.promo.earlierSub : tj.earlierSub}</p>
+          <ClipGrid outputs={isPromo ? earlier.map(versioned) : earlier} />
         </section>
       )}
 
@@ -283,14 +364,26 @@ export default function JobPage() {
           that added or removed a clip too, which threw away the "these are the
           snapped boundaries" notice at the moment it matters most. */}
       <div id="plan" className="anchor">
-        <PlanEditor
-          key={`${job.id}-${job.clips.length === 0 ? "empty" : "seeded"}`}
-          jobId={job.id}
-          job={job}
-          onSaved={reload}
-          onUnsaved={setUnsaved}
-        />
+        {promo ? (
+          <PromoEditor key={job.id} job={job} plan={promo} onSaved={reload} onDraft={setPromoDraft} />
+        ) : (
+          <PlanEditor
+            key={`${job.id}-${job.clips.length === 0 ? "empty" : "seeded"}`}
+            jobId={job.id}
+            job={job}
+            onSaved={reload}
+            onUnsaved={setUnsaved}
+          />
+        )}
       </div>
+
+      {isPromo && (
+        <JobThumbnail key={job.id} job={job} failed={thumbnailFailed}
+          onUploaded={() => {
+            if (thumbnailFailed) navigate(".", { replace: true, state: null });
+            void reload();
+          }} />
+      )}
 
       <div className="detail-grid">
         {job.word_count > 0 && (
@@ -299,7 +392,7 @@ export default function JobPage() {
               <h2 className="card-title">{tj.textTitle}</h2>
               <p className="card-sub">{tj.textSub(job.word_count, language ?? t.common.notYet)}</p>
             </div>
-            <p className="muted">{tj.textBody}</p>
+            <p className="muted">{isPromo ? t.promo.textBody : tj.textBody}</p>
             {/* null means the check never ran, so it says nothing — not zeros. */}
             {job.spelling && (
               <div className="spelling">

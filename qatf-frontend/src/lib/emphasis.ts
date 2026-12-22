@@ -101,11 +101,15 @@ function wordKey(word: string): string {
 
 const wordKeys = (text: string) => text.split(/\s+/).map(wordKey).filter(Boolean);
 
-/** Mirror of `accent_run` in pipeline/emphasis.py: the server colours whole words
- * of the title, or nothing. */
 export function accentMissing(clip: DraftClip): boolean {
-  if (!clip.title_accent?.trim()) return false;
-  const want = wordKeys(clip.title_accent), have = wordKeys(clip.title);
+  return accentNotIn(clip.title, clip.title_accent);
+}
+
+/** Mirror of `accent_run` in pipeline/emphasis.py: the server colours whole words
+ * of the text, or nothing. A promo's two accents follow the same rule. */
+export function accentNotIn(text: string, accent: string | null): boolean {
+  if (!accent?.trim()) return false;
+  const want = wordKeys(accent), have = wordKeys(text);
   return want.length === 0
     || !have.some((_, i) => want.every((key, n) => have[i + n] === key));
 }

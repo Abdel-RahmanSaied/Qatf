@@ -1,0 +1,5 @@
+/* PromoBlockers — styles for components/PromoBlockers.tsx only.
+   Tokens and shared building blocks come from styles/base.css. */
+
+.promo-blockers ul { margin: .3rem 0 0; padding-inline-start: 1.1rem; }
+.promo-blockers li + li { margin-top: .2rem; }

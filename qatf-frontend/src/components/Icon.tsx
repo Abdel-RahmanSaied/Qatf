@@ -4,7 +4,7 @@ import {
   Add01Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft02Icon, ArrowRight02Icon,
   ArrowUp01Icon, AudioWave01Icon, Cancel01Icon, Clock01Icon, Delete02Icon,
   Download04Icon, Edit02Icon, Film01Icon, Folder01Icon, GlobalIcon, Home01Icon,
-  InformationCircleIcon, Link01Icon, PauseIcon, Scissor01Icon,
+  Image01Icon, InformationCircleIcon, Link01Icon, PauseIcon, Scissor01Icon,
   SlidersHorizontalIcon, SparklesIcon, StopCircleIcon, SubtitleIcon, Tick02Icon,
   UndoIcon, Upload01Icon, Video01Icon,
 } from "@hugeicons/core-free-icons";
@@ -34,6 +34,7 @@ const ICONS = {
   alert: Alert02Icon,
   info: InformationCircleIcon,
   film: Film01Icon,
+  image: Image01Icon,
   download: Download04Icon,
   sparkle: SparklesIcon,
   trash: Delete02Icon,

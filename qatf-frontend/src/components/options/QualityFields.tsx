@@ -1,11 +1,13 @@
 import { PRESETS } from "../../api/types";
+import { useI18n } from "../../i18n/I18nProvider";
 import type { JobOptions } from "../../api/types";
 import { Group } from "./kit";
 import type { FieldKit } from "./kit";
 
 /** The picture: framing, size, format and quality. */
 export function QualityFields({ kit }: { kit: FieldKit }) {
-  const { value, set, errors, err, described, o, finished } = kit;
+  const { value, set, errors, err, described, o, finished, promo } = kit;
+  const { t } = useI18n();
   const reframeShort =
     value.reframe === "blur" ? o.reframeBlurShort :
     value.reframe === "track" ? o.reframeTrackShort :
@@ -45,7 +47,7 @@ export function QualityFields({ kit }: { kit: FieldKit }) {
             aria-describedby={described("resolution", "opt-resolution-help")}
             onChange={(e) => set("resolution", e.target.value)} />
           <div className="field-help" id="opt-resolution-help">
-            {o.resolutionHelp}{finished && <> {o.resolutionFinished}</>}
+            {o.resolutionHelp}{promo ? <> {t.promo.resolutionNote}</> : finished && <> {o.resolutionFinished}</>}
           </div>
           {err("resolution")}
         </div>
@@ -77,7 +79,7 @@ export function QualityFields({ kit }: { kit: FieldKit }) {
           {err("crf")}
         </div>
       </div>
-      <div className="field">
+      {!promo && <div className="field">
         <label className="switch" htmlFor="opt-tenbit">
           <input id="opt-tenbit" type="checkbox" className="toggle" checked={value.ten_bit}
             aria-describedby="opt-tenbit-help"
@@ -87,7 +89,7 @@ export function QualityFields({ kit }: { kit: FieldKit }) {
         <div className="field-help" id="opt-tenbit-help">
           {o.tenBitHelp}{finished && <> {o.tenBitFinished}</>}
         </div>
-      </div>
+      </div>}
     </Group>
   );
 }

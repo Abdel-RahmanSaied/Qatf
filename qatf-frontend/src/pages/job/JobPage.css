@@ -83,6 +83,9 @@
 }
 .callout-text { margin: 0; font-size: .88rem; color: var(--muted); }
 .callout-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+/* Why the button beside it is off, on its own line under both. */
+.callout-notes { flex: 1 1 100%; min-width: 0; }
+.callout-notes .banner:last-child { margin-bottom: 0; }
 
 .dl {
   display: grid;

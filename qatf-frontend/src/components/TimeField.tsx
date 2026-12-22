@@ -6,7 +6,8 @@ interface Props {
   label: string;
   /** Read out in place of the label, since every card has a "Starts at". */
   ariaLabel: string;
-  value: number;
+  /** null = no time yet, and the field is empty. */
+  value: number | null;
   disabled: boolean;
   /** Shown under the field while what is typed is not a time. */
   badText: string;
@@ -25,14 +26,15 @@ interface Props {
  * word when the list is saved. */
 export function TimeField({ id, label, ariaLabel, value, disabled, badText, onChange }: Props) {
   const [typed, setTyped] = useState<string | null>(null);
-  const bad = typed !== null && parseSeconds(typed) === null;
+  const shown = value === null ? "" : formatSeconds(value);
+  const bad = typed !== null && typed.trim() !== shown && parseSeconds(typed) === null;
   return (
     <div className="field clip-time">
       <label className="field-label" htmlFor={id}>{label}</label>
       {/* A time axis reads left to right in both languages, like the strip. */}
       <input id={id} className="mono" type="text" lang="en" dir="ltr"
         autoComplete="off" spellCheck={false}
-        value={typed ?? formatSeconds(value)}
+        value={typed ?? shown}
         aria-label={ariaLabel}
         aria-invalid={bad}
         aria-describedby={bad ? `${id}-err` : undefined}

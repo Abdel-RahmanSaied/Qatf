@@ -5,8 +5,11 @@ import type {
   JobOptions,
   JobResponse,
   JobState,
+  PromoPlanIn,
+  PromoPlanModel,
   SettingsResponse,
   SuggestResponse,
+  ThumbnailModel,
   TranscriptResponse,
   WordModel,
 } from "./types";
@@ -95,16 +98,14 @@ export function createJobFromUrl(url: string, options: JobOptions): Promise<JobR
 }
 
 /** Multipart upload via XHR — fetch still has no upload-progress events. */
-export function uploadJob(
-  file: File,
-  options: JobOptions,
-  onProgress: (frac: number) => void,
-): Promise<JobResponse> {
+function sendForm<T>(
+  method: string, path: string, form: FormData, onProgress?: (frac: number) => void,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_BASE}/jobs/upload`);
+    xhr.open(method, API_BASE + path);
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress(e.loaded / e.total);
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
     };
     xhr.onload = () => {
       let body: unknown = null;
@@ -114,17 +115,25 @@ export function uploadJob(
         body = null;
       }
       if (xhr.status >= 200 && xhr.status < 300) {
-        resolve(body as JobResponse);
+        resolve(body as T);
       } else {
         reject(new ApiError(xhr.status, detailFrom(body, `HTTP ${xhr.status}`)));
       }
     };
     xhr.onerror = () => reject(new ApiError(0, "cannot reach the server"));
-    const form = new FormData();
-    form.append("file", file);
-    form.append("options", JSON.stringify(options));
     xhr.send(form);
   });
+}
+
+export function uploadJob(
+  file: File,
+  options: JobOptions,
+  onProgress: (frac: number) => void,
+): Promise<JobResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("options", JSON.stringify(options));
+  return sendForm<JobResponse>("POST", "/jobs/upload", form, onProgress);
 }
 
 export function cancelJob(id: string): Promise<JobResponse> {
@@ -147,6 +156,30 @@ export function putTranscript(id: string, words: WordModel[]): Promise<Transcrip
  * invariant says acoustic boundaries come from Whisper. No UI toggle. */
 export function putPlan(id: string, clips: ClipModel[]): Promise<ClipModel[]> {
   return request<ClipModel[]>(`/jobs/${id}/plan`, jsonInit("PUT", { clips, snap: true }));
+}
+
+export function getPromo(id: string): Promise<PromoPlanModel> {
+  return request<PromoPlanModel>(`/jobs/${id}/promo`);
+}
+
+/** The plan is replaced whole, and the answer is where the cuts really landed.
+ * `snap` stays true everywhere in the UI, for the reason `putPlan` gives. */
+export function putPromo(id: string, plan: PromoPlanIn, snap = true): Promise<PromoPlanModel> {
+  return request<PromoPlanModel>(`/jobs/${id}/promo`, jsonInit("PUT", { plan, snap }));
+}
+
+export function uploadThumbnail(
+  id: string, file: File, onProgress?: (frac: number) => void,
+): Promise<ThumbnailModel> {
+  const form = new FormData();
+  form.append("file", file);
+  return sendForm<ThumbnailModel>("PUT", `/jobs/${id}/thumbnail`, form, onProgress);
+}
+
+/** The address never changes, so an `<img>` already on the page needs a changing
+ * query after an upload. */
+export function thumbnailUrl(id: string): string {
+  return `${API_BASE}/jobs/${id}/thumbnail`;
 }
 
 /** `changes` holds only the options to change; the server keeps the job's own

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { clipUrl } from "../api/client";
-import type { ClipOutput, JobState } from "../api/types";
+import type { ClipOutput, JobKind, JobState } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
+import { stateName } from "../lib/display";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 import { TONE } from "./StateBadge";
@@ -28,7 +29,9 @@ const GLYPH: Record<JobState, IconName> = {
  * (deleted on the server, or a format it cannot play) falls back to the icon
  * instead of leaving an empty black tile.
  */
-export function Thumb({ outputs, state }: { outputs: ClipOutput[]; state: JobState }) {
+export function Thumb(
+  { outputs, state, kind }: { outputs: ClipOutput[]; state: JobState; kind: JobKind },
+) {
   const { t } = useI18n();
   const src = outputs.length > 0 ? clipUrl(outputs[0]) : null;
   // Remembered per file, so a new first clip gets its own chance.
@@ -43,7 +46,7 @@ export function Thumb({ outputs, state }: { outputs: ClipOutput[]; state: JobSta
   return (
     <div className="job-thumb">
       <span className={`job-thumb-glyph ${TONE[state]}`}>
-        <Icon name={GLYPH[state]} size={22} label={t.state[state]} />
+        <Icon name={GLYPH[state]} size={22} label={stateName(t, state, kind)} />
       </span>
     </div>
   );

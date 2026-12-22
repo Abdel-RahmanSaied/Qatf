@@ -87,7 +87,7 @@ export default function TranscriptPage() {
           </nav>
         }
         title={tx.title}
-        aside={<StateBadge state={job.state} />}
+        aside={<StateBadge state={job.state} kind={job.options.kind} />}
         lede={tx.lede}
       />
 

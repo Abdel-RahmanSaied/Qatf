@@ -6,6 +6,7 @@ import {
   createJobFromUrl,
   health,
   uploadJob,
+  uploadThumbnail,
 } from "../../api/client";
 import { usePolling } from "../../api/poll";
 import { DEFAULT_OPTIONS } from "../../api/types";
@@ -13,13 +14,17 @@ import type { JobOptions } from "../../api/types";
 import { HealthBanner } from "../../components/HealthBanner";
 import { Icon } from "../../components/Icon";
 import type { IconName } from "../../components/Icon";
+import { KindField } from "../../components/options/KindField";
 import { OptionsForm } from "../../components/OptionsForm";
 import { PageHeader } from "../../components/PageHeader";
+import { ThumbnailChoice } from "../../components/ThumbnailField";
 import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { formatBytes } from "../../lib/format";
 import { optionsForWire, validateOptions } from "../../lib/rules";
 import { problemText } from "../../lib/display";
+import { holdThumbnail } from "../../lib/heldThumbnail";
+import type { ThumbnailFailed } from "../../lib/heldThumbnail";
 import "./NewJobPage.css";
 
 type Source = "upload" | "url" | "path";
@@ -44,6 +49,9 @@ export default function NewJobPage() {
   // "not known" is not "not running".
   const [motionReady, setMotionReady] = useState<boolean | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  // A promo's thumbnail, and how much of it was sent once there is a job.
+  const [thumbnail, setThumbnail] = useState<File | null>(null);
+  const [thumbSent, setThumbSent] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const sourceButtons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -66,6 +74,21 @@ export default function NewJobPage() {
 
   const errors = validateOptions(options);
   const errorCount = Object.keys(errors).length;
+  const isPromo = options.kind === "promo";
+  const p = t.promo;
+
+  /** The job exists by now and goes on without the picture, so a failure here is
+   * carried to its page, with the file, and never stops anything. */
+  async function sendThumbnail(jobId: string, picture: File): Promise<ThumbnailFailed | null> {
+    setThumbSent(0);
+    try {
+      await uploadThumbnail(jobId, picture, setThumbSent);
+      return null;
+    } catch (exc) {
+      holdThumbnail(jobId, picture);
+      return { thumbnailFailed: problemText(exc, t) };
+    }
+  }
 
   async function submit() {
     if (errorCount) {
@@ -88,13 +111,15 @@ export default function NewJobPage() {
       } else {
         job = await createJobFromPath(path.trim(), sent);
       }
+      const state = isPromo && thumbnail ? await sendThumbnail(job.id, thumbnail) : null;
       push(tn.toastStarted, "ok");
-      navigate(`/jobs/${job.id}`);
+      navigate(`/jobs/${job.id}`, { state });
     } catch (exc) {
       push(problemText(exc, t));
     } finally {
       setBusy(false);
       setProgress(null);
+      setThumbSent(null);
     }
   }
 
@@ -144,6 +169,7 @@ export default function NewJobPage() {
     path.trim() !== "";
 
   const status =
+    thumbSent !== null ? `${p.sendingThumb} ${p.thumbUploading(Math.round(thumbSent * 100))}` :
     errorCount ? tn.needFix(errorCount) :
     !sourceReady ? (source === "upload" ? tn.needFile : source === "url" ? tn.needUrl : tn.needPath) :
     tn.ready;
@@ -168,14 +194,26 @@ export default function NewJobPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow={tn.eyebrow} title={tn.title} lede={tn.lede} />
+      <PageHeader eyebrow={tn.eyebrow} title={tn.title} lede={isPromo ? p.lede : tn.lede} />
       <HealthBanner />
 
       <div className="compose">
         <div className="compose-main">
-          <section className="step" aria-labelledby="step-source">
+          <section className="step" aria-labelledby="step-kind">
             <div className="step-head">
               <span className="step-num" aria-hidden="true">1</span>
+              <div>
+                <h2 className="step-title" id="step-kind">{p.kindTitle}</h2>
+                <p className="step-sub">{p.kindSub}</p>
+              </div>
+            </div>
+            <KindField value={options.kind} motionReady={motionReady}
+              onChange={(kind) => setOptions((current) => ({ ...current, kind }))} />
+          </section>
+
+          <section className="step" aria-labelledby="step-source">
+            <div className="step-head">
+              <span className="step-num" aria-hidden="true">2</span>
               <div>
                 <h2 className="step-title" id="step-source">{tn.step1}</h2>
                 <p className="step-sub">{tn.step1Sub}</p>
@@ -255,9 +293,15 @@ export default function NewJobPage() {
                   <label className="field-label" htmlFor="src-url">{tn.urlLabel}</label>
                   <input id="src-url" type="url" inputMode="url" autoComplete="off" dir="ltr"
                     placeholder="https://youtu.be/…" value={url}
-                    aria-describedby="src-url-help"
+                    aria-describedby={isPromo ? "src-url-help src-url-note" : "src-url-help"}
                     onChange={(e) => setUrl(e.target.value)} />
                   <div className="field-help" id="src-url-help">{tn.urlHelp}</div>
+                  {isPromo && (
+                    <p className="link-note" id="src-url-note">
+                      <Icon name="info" size={16} />
+                      <span>{p.linkNote}</span>
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -276,14 +320,16 @@ export default function NewJobPage() {
 
           <section className="step" aria-labelledby="step-options">
             <div className="step-head">
-              <span className="step-num" aria-hidden="true">2</span>
+              <span className="step-num" aria-hidden="true">3</span>
               <div>
                 <h2 className="step-title" id="step-options">{tn.step2}</h2>
                 <p className="step-sub">{tn.step2Sub}</p>
               </div>
             </div>
             <OptionsForm value={options} onChange={setOptions} errors={errors}
-              motionReady={motionReady} />
+              motionReady={motionReady}
+              thumbnail={<ThumbnailChoice file={thumbnail} onChange={setThumbnail}
+                fromLink={source === "url"} />} />
           </section>
         </div>
 
@@ -305,26 +351,43 @@ export default function NewJobPage() {
                   <span className="mono">{options.whisper}</span>
                 </span>
               </li>
-              <li>
-                <span className="summary-k">{tn.sumClips}</span>
-                <span className="summary-v">
-                  {tn.sumClipsValue(options.clips, options.min_len, options.max_len)}
-                </span>
-              </li>
-              <li>
-                <span className="summary-k">{tn.sumLook}</span>
-                <span className="summary-v">
-                  {options.finish === "template" ? o.finishTemplate : o.finishCaptions}
-                </span>
-              </li>
-              <li>
-                <span className="summary-k">{tn.sumCaptions}</span>
-                <span className="summary-v">
-                  {!options.captions ? tn.sumNoCaptions
-                    : options.finish === "template" ? o.captionsFinished
-                    : (o.styles[captionStyle] ?? captionStyle)}
-                </span>
-              </li>
+              {isPromo ? (
+                <>
+                  <li>
+                    <span className="summary-k">{p.sumPromo}</span>
+                    <span className="summary-v">{p.sumPromoValue(options.promo_seconds)}</span>
+                  </li>
+                  <li>
+                    <span className="summary-k">{p.sumThumb}</span>
+                    <span className="summary-v truncate" dir="auto" title={thumbnail?.name}>
+                      {thumbnail ? thumbnail.name : p.sumThumbNone}
+                    </span>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    <span className="summary-k">{tn.sumClips}</span>
+                    <span className="summary-v">
+                      {tn.sumClipsValue(options.clips, options.min_len, options.max_len)}
+                    </span>
+                  </li>
+                  <li>
+                    <span className="summary-k">{tn.sumLook}</span>
+                    <span className="summary-v">
+                      {options.finish === "template" ? o.finishTemplate : o.finishCaptions}
+                    </span>
+                  </li>
+                  <li>
+                    <span className="summary-k">{tn.sumCaptions}</span>
+                    <span className="summary-v">
+                      {!options.captions ? tn.sumNoCaptions
+                        : options.finish === "template" ? o.captionsFinished
+                        : (o.styles[captionStyle] ?? captionStyle)}
+                    </span>
+                  </li>
+                </>
+              )}
               <li>
                 <span className="summary-k">{tn.sumQuality}</span>
                 <span className="summary-v">
@@ -333,7 +396,9 @@ export default function NewJobPage() {
               </li>
               <li>
                 <span className="summary-k">{tn.sumThen}</span>
-                <span className="summary-v">{options.auto_render ? tn.sumRender : tn.sumStop}</span>
+                <span className="summary-v">
+                  {isPromo ? p.sumStop : options.auto_render ? tn.sumRender : tn.sumStop}
+                </span>
               </li>
             </ol>
           </div>

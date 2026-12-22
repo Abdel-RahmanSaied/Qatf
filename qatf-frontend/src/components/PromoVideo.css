@@ -1,0 +1,43 @@
+/* PromoVideo — styles for components/PromoVideo.tsx only.
+   Tokens and shared building blocks come from styles/base.css; the size and
+   Download row is ClipDownload.css's. */
+
+.promo-video {
+  display: grid;
+  grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
+  align-items: end;
+  gap: 1.25rem 1.75rem;
+  margin: 0 0 1.5rem;
+}
+.promo-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  background: #000;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.promo-video-side { min-width: 0; max-width: 26rem; }
+.promo-video-title {
+  margin: 0 0 .4rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 3vw, 2.3rem);
+  font-weight: 400;
+  line-height: 1.1;
+}
+.promo-video-text { margin: 0 0 1rem; font-size: .9rem; color: var(--muted); }
+/* Keeping the file is what the page is for by now, so its button is full size
+   and next to the words, not a small one at the row's far end. */
+.promo-video .clip-meta { flex-direction: row-reverse; justify-content: flex-end; }
+.promo-video .clip-meta > a {
+  min-height: 40px;
+  margin-inline-start: 0;
+  padding: .4rem 1rem;
+  border-radius: var(--radius-sm);
+  font-size: .88rem;
+}
+
+@media (max-width: 560px) {
+  .promo-video { grid-template-columns: minmax(0, 1fr); }
+  .promo-video video { max-width: 15rem; margin-inline: auto; }
+}

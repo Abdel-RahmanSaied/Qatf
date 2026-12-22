@@ -234,3 +234,31 @@ describe("firstClipTitle", () => {
     expect(firstClipTitle([{ title: "" }])).toBeNull();
   });
 });
+
+describe("a promo job", () => {
+  const promo = (state: "planned" | "done", pieces: number | null, outputs: number) => ({
+    state, clips: [], outputs: Array(outputs).fill(0),
+    promo: pieces === null ? null : { pieces: Array(pieces).fill(0) },
+  });
+
+  it("is ready for review because of its pieces, not of clips it never has", () => {
+    expect(statusKind(promo("planned", 5, 0))).toBe("planned");
+    expect(statusKind(promo("planned", 5, 1))).toBe("plannedChanged");
+    expect(statusKind(promo("planned", 0, 0))).toBe("plannedEmpty");
+    expect(statusKind(promo("planned", null, 0))).toBe("plannedEmpty");
+    expect(statusKind(promo("done", 5, 1))).toBe("done");
+  });
+
+  it("has failures of its own", () => {
+    expect(failureKind("PromoNotReady: piece 3 is not placed")).toBe("promoPlan");
+    expect(failureKind("PromoNotReady: the header's label (badge) is empty: it is what says")).toBe("promoPlan");
+    expect(failureKind("PromoNotReady: the end card's line (cta) is empty: it is what sends")).toBe("promoPlan");
+    expect(failureKind("ThumbnailInvalid: the thumbnail could not be read as a picture")).toBe("thumbnail");
+    expect(failureKind("MotionNotAvailable: the motion service is not ready")).toBe("motionDown");
+    expect(failureKind("MotionFailed: the render stopped")).toBe("motion");
+  });
+
+  it("is never described as a fallback", () => {
+    expect(finishNoteKind({ finish_used: "promo", caption_style_used: "" })).toBe("promo");
+  });
+});

@@ -32,7 +32,20 @@ export type CaptionStyle = "box" | "pill" | "marker" | "youtube" | "pop";
  * value on the wire (the fallback, and older jobs) but is not offered. */
 export const OFFERED_CAPTION_STYLES: CaptionStyle[] = ["box", "pill", "marker", "youtube"];
 
+/** What a job makes. `promo` is one vertical trailer of the whole video, as a
+ * single `promo.mp4`: it always needs the motion service, and ignores the
+ * options that shape clips. A job keeps its kind for life. */
+export type JobKind = "clips" | "promo";
+
 export interface JobOptions {
+  kind: JobKind;
+  /** The next three are read on a promo only. Seconds of speech to aim for,
+   * before the closing card. */
+  promo_seconds: number;
+  /** Read once, when the promo is planned. After that the title is the plan's. */
+  episode_title: string | null;
+  /** The show's name, over the promo's headline. */
+  series: string | null;
   clips: number;
   min_len: number;
   max_len: number;
@@ -50,7 +63,8 @@ export interface JobOptions {
   finish: "captions" | "template";
   /** The three below are ignored unless `finish` is `template`. */
   template: "saffron";
-  /** HANDLE_PATTERN, checked whatever `finish` is. Null = no handle. */
+  /** HANDLE_PATTERN, checked whatever `finish` is. Null = no handle. Also read
+   * on a promo. */
   channel_handle: string | null;
   music: boolean;
   whisper: string;
@@ -80,6 +94,10 @@ export interface JobOptions {
 // Server defaults from schemas.py, EXCEPT auto_render: the server defaults to
 // true; the UI defaults to false because reviewing the plan is its whole point.
 export const DEFAULT_OPTIONS: JobOptions = {
+  kind: "clips",
+  promo_seconds: 20,
+  episode_title: null,
+  series: null,
   clips: 5,
   min_len: 30,
   max_len: 75,
@@ -215,6 +233,58 @@ export interface TranscriptResponse {
   words: WordModel[];
 }
 
+export type PieceRole = "hook" | "turn" | "problem" | "cliffhanger" | "";
+
+/** One piece of a promo, as the server sends it. Mirrors PieceModel. */
+export interface PieceModel {
+  /** Seconds into the source video. Null, like `end`, while it has no place. */
+  start: number | null;
+  end: number | null;
+  /** The words it shows, read from the transcript as it stands. Always empty in
+   * `GET /jobs`. */
+  text: string;
+  /** The line the model asked for. */
+  quote: string;
+  role: PieceRole;
+  /** The one piece that gets the boom, on its last word. One at the most. */
+  beat: boolean;
+  /** `unmatched` stops a render, `overlap` does not. */
+  problem: "unmatched" | "overlap" | null;
+}
+
+/** The lines a promo draws. */
+export interface PromoTexts {
+  hook: string;
+  hook_accent: string;
+  badge: string;
+  cta: string;
+  cta_accent: string;
+  episode_title: string;
+  /** `9:03`, `1:02:03` or empty. */
+  length_label: string;
+}
+
+/** A promo's plan. Mirrors PromoPlanModel. */
+export interface PromoPlanModel extends PromoTexts {
+  pieces: PieceModel[];
+  /** Seconds of speech, without the holds and the closing card. */
+  total_seconds: number;
+  /** A note about `promo_seconds`, not a refusal. */
+  length: "short" | "long" | null;
+}
+
+/** The plan as it is sent. Mirrors PromoPlanIn, which needs every text. */
+export interface PromoPlanIn extends PromoTexts {
+  pieces: Pick<PieceModel, "start" | "end" | "quote" | "role" | "beat">[];
+}
+
+/** The picture as the server stored it, not the file that was sent. */
+export interface ThumbnailModel {
+  width: number;
+  height: number;
+  size_bytes: number;
+}
+
 export interface ClipOutput {
   name: string;
   size_bytes: number;
@@ -283,7 +353,8 @@ export interface JobResponse {
   fetch_progress: FetchProgressModel | null;
   /** Optional: absent on a server older than this field. */
   render_progress?: RenderProgressModel | null;
-  /** The look ACTUALLY rendered: `template`, or `captions` after a fallback.
+  /** The look ACTUALLY rendered: `template`, or `captions` after a fallback, or
+   * `promo` once a promo was made.
    * Empty before a render and on older records — never read it as a look. */
   finish_used: string;
   /** Why the clips are not exactly the finish that was asked for. Server text. */
@@ -292,6 +363,10 @@ export interface JobResponse {
   spelling: SpellingReport | null;
   /** The title YouTube gave the video. Untrusted text, for display only. */
   source_title: string;
+  /** A promo job's plan. Null on a clips job, and until the pieces are picked. */
+  promo: PromoPlanModel | null;
+  /** Whether `GET /jobs/{id}/thumbnail` has a picture. */
+  has_thumbnail: boolean;
 }
 
 export interface ProviderInfo {

@@ -1,5 +1,5 @@
 import { ApiError } from "../api/client";
-import type { JobResponse, JobState } from "../api/types";
+import type { JobKind, JobResponse, JobState } from "../api/types";
 import type { Dict } from "../i18n/en";
 
 type Named = Pick<JobResponse, "id" | "video"> &
@@ -74,7 +74,9 @@ export function safeLink(url: string | null | undefined): string | null {
  * `template` render only when some clip was made with captions instead. */
 export function finishNoteKind(
   job: Pick<JobResponse, "finish_used" | "caption_style_used">,
-): "finished" | "partly" | "captions" | "unknown" {
+): "finished" | "partly" | "captions" | "promo" | "unknown" {
+  // A promo is made whole or not at all, so its note is never about a fallback.
+  if (job.finish_used === "promo") return "promo";
   if (job.finish_used === "template") return job.caption_style_used ? "partly" : "finished";
   return job.finish_used === "captions" ? "captions" : "unknown";
 }
@@ -88,18 +90,31 @@ export function finishNoteKind(
 export type StatusKind = JobState | "plannedEmpty" | "plannedChanged";
 
 export function statusKind(
-  job: { state: JobState; clips: readonly unknown[]; outputs: readonly unknown[] },
+  job: {
+    state: JobState;
+    clips: readonly unknown[];
+    outputs: readonly unknown[];
+    promo?: { pieces: readonly unknown[] } | null;
+  },
 ): StatusKind {
   if (job.state !== "planned") return job.state;
-  if (job.clips.length === 0) return "plannedEmpty";
+  if ((job.promo?.pieces ?? job.clips).length === 0) return "plannedEmpty";
   return job.outputs.length > 0 ? "plannedChanged" : "planned";
+}
+
+/** A state in words. Two of them are not about clips on a promo job. */
+export function stateName(
+  t: Pick<Dict, "state" | "promo">, state: JobState, kind: JobKind,
+): string {
+  return (kind === "promo" ? t.promo.state[state] : undefined) ?? t.state[state];
 }
 
 /** Why a job failed, as one of the reasons the page can explain. */
 export type FailureKind =
   | "restart" | "download" | "noSpeech"
   | "aiSetup" | "aiRequest" | "aiBusy" | "aiAnswer" | "thinking" | "tooLong"
-  | "words" | "setup" | "tool" | "disk" | "memory" | "unknown";
+  | "words" | "setup" | "tool" | "disk" | "memory"
+  | "promoPlan" | "thumbnail" | "motionDown" | "motion" | "unknown";
 
 /** The server records a failure as `ClassName: message`. Its own classes are
  * named in `qatf/core/errors.py`; the rest are the ones both AI client
@@ -132,6 +147,11 @@ const FAILURES = new Map<string, FailureKind>([
   ["DetectorNotAvailable", "setup"],
   ["ReframeNotConfigured", "setup"],
   ["CommandFailed", "tool"],
+  ["PromoNotReady", "promoPlan"],
+  ["ThumbnailInvalid", "thumbnail"],
+  // Only a promo fails on these two: Finished clips fall back to captions.
+  ["MotionNotAvailable", "motionDown"],
+  ["MotionFailed", "motion"],
 ]);
 
 /** Sort a job's `error` text into a reason. Anything not recognised is

@@ -64,3 +64,22 @@ describe("planChanged", () => {
     expect(planChanged([setLine(setLine(clip, 0, "a"), 0, "")], [clip])).toBe(false);
   });
 });
+
+describe("making a promo again", () => {
+  const promo: JobOptions = { ...saved, kind: "promo", series: "Show" };
+
+  it("sends the show name and handle, which are the job's and not the plan's", () => {
+    expect(renderChanges(promo, { ...promo, series: null, channel_handle: "@other", crf: 22 }))
+      .toEqual({ series: null, channel_handle: "@other", crf: 22 });
+  });
+
+  it("sends nothing a promo ignores, and never a promo's option from a clips job", () => {
+    expect(renderChanges(promo, { ...promo, finish: "template", captions: false, ten_bit: true })).toEqual({});
+    expect(renderChanges(saved, { ...saved, series: "x" })).toEqual({});
+  });
+
+  it("keeps only the errors its panel can show", () => {
+    expect(renderErrors({ series: "bad", per_line: "bad", crf: "bad" }, "promo"))
+      .toEqual({ series: "bad", crf: "bad" });
+  });
+});

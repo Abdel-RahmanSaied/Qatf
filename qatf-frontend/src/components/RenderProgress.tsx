@@ -4,6 +4,9 @@ import { describeRender } from "../lib/format";
 
 interface Props {
   progress: RenderProgressModel | null | undefined;
+  /** One file and not several clips, so there is nothing to count. Its reading
+   * stops at the end of the speech, before the closing card is drawn. */
+  promo: boolean;
 }
 
 /** `m:ss` for whole seconds of video — rounded first, so 59.6s is 1:00. */
@@ -23,7 +26,7 @@ function clock(seconds: number): string {
  * would invent a render that is not happening. What is left is shown as video
  * still to make, never as a time estimate — encode speed depends on codec,
  * preset and resolution, and a guessed countdown is worse than none. */
-export function RenderProgress({ progress }: Props) {
+export function RenderProgress({ progress, promo }: Props) {
   const { t } = useI18n();
   if (!progress) return null;
   const { percent, clip, count, left } = describeRender(progress);
@@ -33,7 +36,7 @@ export function RenderProgress({ progress }: Props) {
         <div
           className="progress"
           role="progressbar"
-          aria-label={t.job.renderAria}
+          aria-label={promo ? t.promo.state.rendering : t.job.renderAria}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
@@ -44,9 +47,11 @@ export function RenderProgress({ progress }: Props) {
       {/* Not `mono`: unlike FetchProgress's byte counter this line is words,
           and the mono face's spacing pulls Arabic letters apart. */}
       <span className="field-help">
-        {t.job.renderClip(clip, count)}
-        {percent !== null && ` · ${percent}%`}
-        {left > 0 && ` · ${t.job.renderLeft(clock(left))}`}
+        {[
+          promo ? null : t.job.renderClip(clip, count),
+          percent === null ? null : `${percent}%`,
+          left > 0 ? t.job.renderLeft(clock(left)) : promo ? t.promo.finishing : null,
+        ].filter(Boolean).join(" · ")}
       </span>
     </div>
   );

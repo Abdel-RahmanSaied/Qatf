@@ -1,0 +1,113 @@
+/* PromoEditor — styles for components/PromoEditor.tsx only.
+   Tokens and shared building blocks come from styles/base.css. */
+
+.promo-plan { margin: 2.5rem 0 1.5rem; }
+.promo-plan-title {
+  margin: 0 0 .45rem;
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 3vw, 2.3rem);
+  font-weight: 400;
+  line-height: 1.1;
+}
+.promo-plan-sub { margin: 0 0 1.1rem; max-width: 75ch; font-size: .88rem; color: var(--muted); }
+
+/* ----------------------------------------------------------------- pieces --- */
+
+.pieces { display: grid; gap: .75rem; margin: 0; padding: 0; list-style: none; }
+
+.piece {
+  display: grid;
+  gap: .8rem;
+  min-width: 0;
+  padding: .9rem 1.2rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--ink-raised);
+  box-shadow: var(--edge);
+}
+
+.piece-head { display: flex; align-items: center; gap: .75rem; }
+.piece-num { font-size: .95rem; color: var(--saffron); }
+.piece-role { flex: 1 1 auto; min-width: 0; font-size: .82rem; color: var(--muted); }
+.piece-actions { display: flex; gap: .3rem; }
+.piece-actions .btn { width: 40px; min-height: 40px; padding: 0; }
+
+/* What is said, in its own reading direction, but starting under the number on
+   both kinds of page. */
+.piece-words {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 1.02rem;
+  line-height: 1.6;
+  color: var(--parchment);
+  overflow-wrap: anywhere;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+.piece-words.is-lost { color: var(--muted); font-size: .92rem; }
+.piece-later { margin: 0; font-size: .85rem; color: var(--muted); }
+
+.piece-times { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem 1rem; }
+.piece-times .field { flex: 0 1 8rem; min-width: 6.5rem; margin: 0; }
+.piece-length { display: flex; align-items: center; min-height: 40px; font-size: .95rem; }
+
+/* Lined up with the fields' text, past their labels. */
+.piece-beat {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  gap: .5rem;
+  min-height: 40px;
+  font-size: .85rem;
+  color: var(--parchment);
+  cursor: pointer;
+}
+.piece-beat:has(input:disabled) { color: var(--muted); cursor: not-allowed; }
+.piece-times .piece-beat { margin-inline-start: auto; }
+.piece-beat input { width: 18px; height: 18px; margin: 0; }
+.piece-beat input:focus-visible { outline: 2px solid var(--saffron); outline-offset: 2px; }
+
+/* The mark carries the colour and the words stay readable. Only an end before
+   its start is an error, because that one cannot be saved. */
+.piece-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: .45rem;
+  margin: 0;
+  max-width: 72ch;
+  font-size: .85rem;
+}
+.field .piece-issue { margin-top: .35rem; font-size: .78rem; }
+.piece-issue .icon { flex: none; margin-top: .15rem; color: var(--saffron); }
+.piece-issue.is-error { color: #EFA592; }
+.piece-issue.is-error .icon { color: var(--clay); }
+
+.piece-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: .9rem; }
+.piece-nobeat { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .9rem; }
+.piece-nobeat .field-help,
+.piece-foot > .field-help { margin: 0; }
+
+/* ------------------------------------------------------------------ texts --- */
+
+.promo-texts-title {
+  margin: 2rem 0 .8rem;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 400;
+}
+.promo-texts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0 1rem;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .piece { padding: .8rem .9rem .9rem; }
+  .piece-times .field { flex: 1 1 6.5rem; }
+  .piece-times .piece-beat { flex-basis: 100%; margin-inline-start: 0; }
+}
+
+@media (pointer: coarse) {
+  .piece-actions .btn { width: 44px; min-height: 44px; }
+}
