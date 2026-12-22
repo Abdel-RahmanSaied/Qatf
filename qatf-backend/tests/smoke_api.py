@@ -163,6 +163,7 @@ with TestClient(app) as client:
         "/healthz", "/jobs", "/jobs/upload", "/jobs/{job_id}", "/jobs/{job_id}/cancel",
         "/jobs/{job_id}/transcript", "/jobs/{job_id}/plan", "/jobs/{job_id}/render",
         "/jobs/{job_id}/clips", "/jobs/{job_id}/clips/{name}",
+        "/jobs/{job_id}/promo", "/jobs/{job_id}/thumbnail",
     }
     check("every endpoint registered", expected <= set(paths),
           f"missing: {sorted(expected - set(paths))}")
@@ -218,7 +219,15 @@ with TestClient(app) as client:
     check("conflict documented on the mutating job routes",
           all("409" in declared[(p, m)] for p, m in [
               ("/jobs/{job_id}", "delete"), ("/jobs/{job_id}/cancel", "post"),
-              ("/jobs/{job_id}/plan", "put"), ("/jobs/{job_id}/render", "post")]))
+              ("/jobs/{job_id}/plan", "put"), ("/jobs/{job_id}/render", "post"),
+              ("/jobs/{job_id}/promo", "put"), ("/jobs/{job_id}/thumbnail", "put")]))
+    check("every failure of the promo routes is declared",
+          all(codes <= declared[(f"/jobs/{{job_id}}/{route}", method)]
+              for route, method, codes in [
+                  ("promo", "get", {"404", "409"}), ("promo", "put", {"404", "409", "422"}),
+                  ("thumbnail", "get", {"404", "409"}),
+                  ("thumbnail", "put", {"404", "409", "413", "415", "503"}),
+                  ("plan", "get", {"404", "409"})]))
     err_ref = "#/components/schemas/ErrorResponse"
 
     def typed_as_error(response: dict) -> bool:
@@ -246,7 +255,10 @@ with TestClient(app) as client:
 
     schemas = spec["components"]["schemas"]
     documented = ["JobOptions", "JobCreate", "ClipModel", "PlanUpdate",
-                  "JobResponse", "TranscriptResponse", "Health", "ErrorResponse"]
+                  "JobResponse", "TranscriptResponse", "Health", "ErrorResponse",
+                  "PromoPlanModel", "PromoUpdate", "ThumbnailModel"]
+    check("a promo piece's roles are the ones the model may answer with",
+          schemas["PieceIn"]["properties"]["role"]["enum"] == [*select.PROMO_ROLES, ""])
     check("every request/response model carries an example",
           all("examples" in schemas[n] or "example" in schemas[n] for n in documented),
           str([n for n in documented
@@ -2585,6 +2597,245 @@ with TestClient(create_app(settings=PSETTINGS)) as pc:
     pc.post("/jobs/url", json={"url": URL, "language": "en", "auto_render": False})
     settle(pc)
     check("a clips job from a link asks for no thumbnail", ASKED_THUMBNAIL[-1] is False)
+
+    # -- the plan over HTTP -------------------------------------------------------------
+    from qatf.api.routers import promo as promo_routes
+
+    promo_routes.probe_video = lambda path: {"width": 1280, "height": 720}
+
+    def edges(body):
+        return [(p["start"], p["end"]) for p in body["pieces"]]
+
+    reset_promo()
+    web = promo_job(series="The Show", episode_title="The crash")
+    PROMO_URL = f"/jobs/{web.id}/promo"
+    got = pc.get(PROMO_URL)
+    check("GET /promo returns the plan, with each piece's words read from the transcript",
+          got.status_code == 200
+          and [p["text"] for p in got.json()["pieces"]]
+          == ["word20 word21 word22 word23 word24", "Word30 Word31 word32",
+              "word80 word81 word82 word83"], got.text[:600])
+    seen = got.json()
+    check("it says how long the speech is and that it misses the length asked for",
+          abs(seen["total_seconds"] - sum(b - a for a, b in edges(seen))) < 1e-9
+          and seen["length"] == "short", str((seen["total_seconds"], seen["length"])))
+    polled = pc.get(f"/jobs/{web.id}").json()
+    check("the job carries the same plan", polled["promo"] == seen
+          and polled["has_thumbnail"] is False)
+    listed_job = next(j for j in pc.get("/jobs").json()["jobs"] if j["id"] == web.id)
+    check("the list of jobs has it too, without reading a transcript for its words",
+          edges(listed_job["promo"]) == edges(seen)
+          and {p["text"] for p in listed_job["promo"]["pieces"]} == {""})
+    check("a clips job has a null promo and no thumbnail",
+          (lambda j: j["promo"] is None and j["has_thumbnail"] is False)(
+              pc.get(f"/jobs/{clips_job.id}").json()))
+
+    same = pc.put(PROMO_URL, json={"plan": seen})
+    check("a plan sent back as it came is accepted and comes back the same",
+          same.status_code == 200 and same.json() == seen, same.text[:600])
+
+    edited = json.loads(json.dumps(seen))
+    edited["pieces"].insert(0, edited["pieces"].pop(2))
+    edited["pieces"][0].update(start=40.1, text="ignored", problem="overlap")
+    edited.update(cta="coming tomorrow", total_seconds=-1, length="long")
+    saved = pc.put(PROMO_URL, json={"plan": edited})
+    check("an edited plan keeps its order and its text, and is cut on the words again",
+          saved.status_code == 200 and saved.json()["cta"] == "coming tomorrow"
+          and edges(saved.json()) == [edges(seen)[2], edges(seen)[0], edges(seen)[1]],
+          saved.text[:600])
+    check("what the server works out is not taken from the caller",
+          saved.json()["pieces"][0]["text"] == seen["pieces"][2]["text"]
+          and saved.json()["pieces"][0]["problem"] is None
+          and saved.json()["length"] == "short"
+          and saved.json()["total_seconds"] > 0)
+    again = pc.put(PROMO_URL, json={"plan": saved.json()})
+    check("and a second save moves nothing", again.json() == saved.json())
+
+    rough = json.loads(json.dumps(seen))
+    rough["pieces"][0].update(start=10.123, end=11.987)
+    rough["pieces"][1].update(start=11.0, end=16.1)
+    rough["pieces"][2].update(start=None, end=None)
+    kept = pc.put(PROMO_URL, json={"plan": rough, "snap": False}).json()
+    check("snap off keeps the times as sent, and still works out the problems",
+          edges(kept) == [(10.123, 11.987), (11.0, 16.1), (None, None)]
+          and [p["problem"] for p in kept["pieces"]] == [None, "overlap", "unmatched"]
+          and kept["pieces"][2]["text"] == "", str(kept["pieces"]))
+
+    def bad_plan(**change):
+        body = json.loads(json.dumps(seen))
+        body["pieces"][0].update(change.pop("piece", {}))
+        body.update(change)
+        return body
+
+    whole = pc.get(PROMO_URL).json()
+    for label, body in (
+            ("two beats", bad_plan(piece={"beat": True})),
+            ("a role that is not one", bad_plan(piece={"role": "SECRET"})),
+            ("a piece that ends before it starts", bad_plan(piece={"start": 77123.5})),
+            ("a time over the limit", bad_plan(piece={"end": 99123456.0})),
+            ("a quote over the limit", bad_plan(piece={"quote": "SECRET" * 100})),
+            ("a hook over the limit", bad_plan(hook="SECRET" * 20)),
+            ("a badge over the limit", bad_plan(badge="SECRET" * 11)),
+            ("a line over the limit", bad_plan(cta="SECRET" * 20)),
+            ("a title over the limit", bad_plan(episode_title="SECRET" * 40)),
+            ("a length label that is not one", bad_plan(length_label="SECRET")),
+            ("a length label with a line after it", bad_plan(length_label="9:03\n")),
+            ("a missing text", {k: v for k, v in seen.items() if k != "cta"}),
+            ("a missing time", {**seen, "pieces": [{"end": 5.0}]}),
+            ("too many pieces", bad_plan(pieces=seen["pieces"][:1] * 15))):
+        r = pc.put(PROMO_URL, json={"plan": body})
+        check(f"a plan with {label} is 422 and nothing is echoed",
+              r.status_code == 422 and "SECRET" not in r.text and "77123" not in r.text
+              and "99123456" not in r.text, f"{r.status_code} {r.text[:300]}")
+    def put_raw(text):                     # httpx will not send these itself
+        return pc.put(PROMO_URL, content=text, headers={"content-type": "application/json"})
+
+    r = put_raw(json.dumps({"plan": bad_plan(hook="\ud800")}))
+    check("half a character is 422, not a crash when the plan is stored",
+          r.status_code == 422, r.text[:300])
+    for number in ("1e999", "NaN"):
+        r = put_raw(json.dumps({"plan": bad_plan(piece={"start": "@"})}).replace('"@"', number))
+        check(f"a start of {number} is 422 and not echoed",
+              r.status_code == 422 and number not in r.text
+              and "inf" not in r.text.lower().replace("finite", ""), r.text[:300])
+    check("none of those changed the stored plan", pc.get(PROMO_URL).json() == whole)
+
+    flat = bad_plan(piece={"start": 10.0, "end": 10.0})
+    check("a piece on a word with no length can be saved back",
+          pc.put(PROMO_URL, json={"plan": flat, "snap": False}).status_code == 200)
+
+    # -- its neighbours -----------------------------------------------------------------
+    pc.put(PROMO_URL, json={"plan": seen})
+    for method, body in (("get", None), ("put", {"clips": [{"start": 1.0, "end": 9.0}]})):
+        r = pc.request(method, f"/jobs/{web.id}/plan", json=body)
+        check(f"{method.upper()} /plan on a promo is 409 and names /promo",
+              r.status_code == 409 and "/promo" in r.json()["detail"], r.text)
+    picture = {"file": ("t.png", b"\x89PNG\r\n\x1a\n original", "image/png")}
+    for method, route, kw in (("get", "promo", {}),
+                              ("put", "promo", {"json": {"plan": seen}}),
+                              ("get", "thumbnail", {}),
+                              ("put", "thumbnail", {"files": picture})):
+        r = pc.request(method, f"/jobs/{clips_job.id}/{route}", **kw)
+        check(f"{method.upper()} /{route} on a clips job is 409",
+              r.status_code == 409 and "promo" in r.json()["detail"], r.text)
+        r = pc.request(method, f"/jobs/nope/{route}", **kw)
+        check(f"{method.upper()} /{route} on no job is 404", r.status_code == 404, r.text)
+
+    fresh = pstore.create(MEDIA / "talk.mp4", "path", JobOptions(kind="promo").model_dump())
+    pstore.update(fresh.id, state="failed")
+    r = pc.get(f"/jobs/{fresh.id}/promo")
+    check("a promo with no plan yet is 404 on GET and null on the job",
+          r.status_code == 404 and pc.get(f"/jobs/{fresh.id}").json()["promo"] is None, r.text)
+    r = pc.put(f"/jobs/{fresh.id}/promo", json={"plan": seen})
+    check("a plan cannot be cut before there is a transcript",
+          r.status_code == 409 and "transcript" in r.json()["detail"], r.text)
+
+    for sent, on, code in (("clips", web.id, 422), ("promo", clips_job.id, 422)):
+        before = pstore.require(on)
+        r = pc.post(f"/jobs/{on}/render", json={"kind": sent, "crf": 30})
+        check(f"a render cannot turn a job into {sent}",
+              r.status_code == code and "kind" in r.text
+              and pstore.require(on) == before, r.text)
+    reset_promo()
+    done = promo_render_again(web.id, {"kind": "promo"})
+    check("naming the job's own kind is fine", done.state == "done", str(done.error))
+
+    r = pc.put(PROMO_URL, json={"plan": seen})
+    after = pc.get(f"/jobs/{web.id}").json()
+    check("saving a plan takes a done promo back to planned, with its file kept",
+          r.status_code == 200 and after["state"] == "planned"
+          and [o["name"] for o in after["outputs"]] == ["promo.mp4"]
+          and promo_file(web).is_file(), str(after["state"]))
+
+    words = pc.get(f"/jobs/{web.id}/transcript").json()["words"]
+    inside = next(i for i, w in enumerate(words) if w["text"] == "word21")
+    words[inside]["text"] = "CORRECTED"
+    promo_render_again(web.id)
+    r = pc.put(f"/jobs/{web.id}/transcript", json={"words": words})
+    fixed = pc.get(PROMO_URL).json()
+    check("a corrected word shows in its piece and moves nothing",
+          r.status_code == 200 and "CORRECTED" in fixed["pieces"][0]["text"].split()
+          and "word21" not in fixed["pieces"][0]["text"].split()
+          and edges(fixed) == edges(seen), str(fixed["pieces"][0]))
+    check("and the done promo waits to be made again",
+          pc.get(f"/jobs/{web.id}").json()["state"] == "planned")
+
+    for state in sorted(RUNNING_STATE_VALUES):
+        pstore.update(web.id, state=state)
+        r = pc.put(PROMO_URL, json={"plan": seen})
+        check(f"a plan cannot be replaced while the job is {state}",
+              r.status_code == 409 and state in r.json()["detail"], r.text)
+    pstore.update(web.id, state="planned")
+
+    twice = "word20 word21 word22"
+    reset_promo(PromoDraft([DraftPiece(10.0, twice), DraftPiece(10.0, twice)], "h"))
+    echo = promo_job()
+    check("two pieces with one quote: the second is reported as an overlap",
+          [p["problem"] for p in pc.get(f"/jobs/{echo.id}/promo").json()["pieces"]]
+          == [None, "overlap"])
+
+    reset_promo(PromoDraft([DraftPiece(5.0 + i, f"word{10 + 2 * i} word{11 + 2 * i}")
+                            for i in range(16)], "h"))
+    many = promo_job()
+    shown = pc.get(f"/jobs/{many.id}/promo")
+    check("every piece the model returned is shown, past the number a plan may be saved with",
+          shown.status_code == 200 and len(shown.json()["pieces"]) == 16
+          and len(pc.get(f"/jobs/{many.id}").json()["promo"]["pieces"]) == 16, shown.text[:200])
+    fewer = {**shown.json(), "pieces": shown.json()["pieces"][:K.PROMO_MAX_PIECES]}
+    check("and it can be saved once enough are removed",
+          pc.put(f"/jobs/{many.id}/promo", json={"plan": shown.json()}).status_code == 422
+          and edges(pc.put(f"/jobs/{many.id}/promo", json={"plan": fewer}).json())
+          == edges(fewer))
+    reset_promo(PromoDraft([]))
+    none = promo_job()
+    r = pc.get(f"/jobs/{none.id}/promo")
+    check("a plan with no pieces is shown and can be saved back",
+          r.status_code == 200 and r.json()["pieces"] == []
+          and pc.put(f"/jobs/{none.id}/promo", json={"plan": r.json()}).json() == r.json())
+    pstore.update(none.id, promo={**promo_from_dict({}).__dict__, "hook": "x" * 900, "pieces": [
+        {"start": 9.0, "end": 9.0, "role": "odd", "problem": "odd", "quote": "x" * 900}]})
+    r = pc.get(f"/jobs/{none.id}/promo")
+    check("a stored plan that breaks today's limits is still readable",
+          r.status_code == 200 and r.json()["pieces"][0]["role"] == ""
+          and pc.get("/jobs").status_code == 200, r.text[:200])
+
+    # -- the thumbnail over HTTP --------------------------------------------------------
+    THUMB_URL = f"/jobs/{web.id}/thumbnail"
+    stored = web.source_dir(pstore.root) / "thumbnail.jpg"
+    check("no thumbnail yet is 404", pc.get(THUMB_URL).status_code == 404)
+    r = pc.put(THUMB_URL, files=picture)
+    check("a picture is stored and measured",
+          r.status_code == 200 and r.json() == {"width": 1280, "height": 720,
+                                                "size_bytes": len(b"clean copy")}, r.text)
+    r = pc.get(THUMB_URL)
+    check("what is served is qatf's own JPEG, never the bytes that were sent",
+          r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+          and r.content == b"clean copy", str(r.headers))
+    check("and no browser keeps it", r.headers.get("cache-control") == "no-store")
+    check("the job says it has one", pc.get(f"/jobs/{web.id}").json()["has_thumbnail"] is True)
+    for label, data, code in (
+            ("text file", b"just some words", 415),
+            ("picture over the limit",
+             b"\x89PNG\r\n\x1a\n".ljust(K.MAX_THUMBNAIL_BYTES + 1, b"0"), 413)):
+        r = pc.put(THUMB_URL, files={"file": ("SECRET.png", data, "image/png")})
+        check(f"a {label} is {code}, and the earlier picture stays",
+              r.status_code == code and "SECRET" not in r.text
+              and stored.read_bytes() == b"clean copy", r.text[:200])
+    r = pc.put(THUMB_URL, files={
+        "file": ("t.png", b"\x89PNG\r\n\x1a\n".ljust(K.MAX_THUMBNAIL_BYTES, b"0"))})
+    check("a picture exactly at the limit is taken", r.status_code == 200, r.text)
+    for state in sorted(RUNNING_STATE_VALUES):
+        pstore.update(web.id, state=state)
+        r = pc.put(THUMB_URL, files=picture)
+        check(f"a thumbnail sent while the job is {state} is "
+              + ("refused" if state == "rendering" else "taken"),
+              r.status_code == (409 if state == "rendering" else 200), r.text)
+        check(f"and it can be read while the job is {state}",
+              pc.get(THUMB_URL).status_code == 200)
+    pstore.update(web.id, state="planned")
+    reset_promo(motion=explode(MotionFailed("the service broke")))
+    promo_render_again(web.id)
+    check("a failed render keeps the thumbnail", stored.is_file())
 
     # -- restart ---------------------------------------------------------------------------
     pstore.update(auto.id, state="rendering")

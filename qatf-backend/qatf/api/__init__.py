@@ -112,6 +112,15 @@ It also needs the optional motion service: check `motion_ready` on
 `finish_used` says which look was rendered and `finish_note` says why, for the
 whole job or for the clips it names.
 
+## A promo
+
+`kind: "promo"` makes one short trailer of the whole video instead of clips, as
+`promo.mp4`: a few of its lines joined in story order, and an end card that sends
+people to the full video on YouTube. The job stops at `planned` so its plan can be
+reviewed with `GET` and `PUT /jobs/{id}/promo`; `PUT /jobs/{id}/thumbnail` sets the
+picture on the end card. It needs the motion service and never falls back: a promo
+that cannot be drawn in full fails, with the reason in `error`.
+
 ## Before you submit an hour of audio
 
 Call `GET /healthz`. It reports whether ffmpeg is genuinely on `PATH`, whether
@@ -140,10 +149,10 @@ of the pipeline entirely.
 | Status | Means |
 |---|---|
 | `403` | the path escaped `QATF_MEDIA_ROOT` — a security boundary, not a typo check |
-| `404` | no such job, no plan yet, no such clip |
-| `409` | the job is running, or you asked for something that needs a transcript first |
-| `413` | upload exceeds `QATF_MAX_UPLOAD_MB`, or the transcript exceeds the context |
-| `415` | unsupported video extension |
+| `404` | no such job, no plan yet, no such clip or thumbnail |
+| `409` | the job is running, has no transcript yet, or makes the other kind of video |
+| `413` | an upload or a thumbnail is too large, or the transcript exceeds the context |
+| `415` | unsupported video extension, or a thumbnail that is not a picture |
 | `422` | validation failed, no speech was found, or the vocabulary seed is too long |
 | `502` | stage 3 returned something that was not the requested JSON, or refused |
 | `503` | ffmpeg is missing, or the stage-3 provider has no credential |
@@ -172,6 +181,12 @@ TAGS = [
                        "plan, replace it, re-render — no model call, no "
                        "re-transcription. `PUT /plan` re-snaps by default and "
                        "you should leave it that way.",
+    },
+    {
+        "name": "promo",
+        "description": "The plan of a `kind: \"promo\"` job and the picture on its "
+                       "end card. Every route here answers `409` on a job that makes "
+                       "clips.",
     },
     {
         "name": "settings",

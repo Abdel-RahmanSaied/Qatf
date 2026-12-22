@@ -87,8 +87,39 @@ TOO_LARGE = {413: _error("upload exceeds QATF_MAX_UPLOAD_MB",
 BAD_MEDIA = {415: _error("unsupported video extension",
                          "unsupported extension: .txt")}
 
+#: A promo route on a job that makes clips.
+NOT_A_PROMO = {409: _error("the job makes clips, not a promo",
+                           "this job makes clips, not a promo")}
+
+#: Its twin: a clip plan asked of a promo job.
+NOT_CLIPS = {409: _error("the job makes a promo, whose plan is at /promo",
+                         "this job makes a promo — its plan is at "
+                         "/jobs/a1b2c3d4e5f6/promo")}
+
+#: The promo's plan asked for before stage 3 has answered.
+PROMO_NOT_READY = {404: _error("the promo has no plan yet", "no promo plan yet")}
+
+NO_THUMBNAIL = {404: _error("the promo has no thumbnail", "no thumbnail for this job")}
+
+#: Narrower than RUNNING: a thumbnail may arrive while the job does anything else.
+RENDERING = {409: _error("the promo is being rendered",
+                         "job is rendering — cancel it first")}
+
+THUMBNAIL_TOO_LARGE = {413: _error("the picture is too large",
+                                   "the thumbnail is over the 10 MB limit")}
+
+BAD_THUMBNAIL = {415: _error("not a picture this server can read",
+                             "the thumbnail must be a PNG, JPEG or WebP picture")}
+
+NO_FFMPEG = {503: _error("ffmpeg is missing on the server",
+                         "ffmpeg not found on PATH")}
+
 BAD_OPTIONS = {422: _error("options is not valid JSON",
                            "options is not valid JSON: Expecting value: line 1 column 1")}
+
+#: A render body that names another `kind` than the job's own.
+KIND_LOCKED = {422: _error("the body names another `kind`, or an option is not valid",
+                           "kind: a job cannot change what it makes — leave it out")}
 
 #: A submitted transcript tried to change something other than word text. The
 #: core invariant refusing at the boundary — see `pipeline/edits.py`.

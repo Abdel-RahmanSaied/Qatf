@@ -21,10 +21,20 @@ from ..deps import (
     describe_errors,
     get_store,
     reject_if_running,
+    require_clips,
     require_job,
     to_response,
 )
-from ..openapi import NO_PLAN, NO_TRANSCRIPT, NOT_FOUND, RUNNING, TIMING_LOCKED, merge
+from ..openapi import (
+    KIND_LOCKED,
+    NO_PLAN,
+    NO_TRANSCRIPT,
+    NOT_CLIPS,
+    NOT_FOUND,
+    RUNNING,
+    TIMING_LOCKED,
+    merge,
+)
 from ..schemas import (
     ClipModel,
     JobOptions,
@@ -233,7 +243,7 @@ def put_transcript(job_id: str, body: TranscriptUpdate,
     operation_id="getPlan",
     summary="The current plan",
     response_description="Clips in output order, boundaries already snapped.",
-    responses=merge(NOT_FOUND, {404: {"description": "the job has no plan yet"}}),
+    responses=merge(NOT_FOUND, {404: {"description": "the job has no plan yet"}}, NOT_CLIPS),
 )
 def get_plan(job_id: str, store: JobStore = Depends(get_store)) -> list[ClipModel]:
     """What stage 3 picked, after stage 4 snapped it.
@@ -241,8 +251,10 @@ def get_plan(job_id: str, store: JobStore = Depends(get_store)) -> list[ClipMode
     Available from `state: planned` onwards. Durations here can exceed `max_len`
     by a couple of seconds — snapping moves boundaries outward to the nearest
     word edge, and that is the intended behaviour, not drift.
+
+    A promo job has no clip plan: `409`, and its plan is at `/promo`.
     """
-    job = require_job(store, job_id)
+    job = require_clips(store, job_id)
     if not job.clips:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no plan yet")
     return clip_models(job.clips, job.options)
@@ -255,7 +267,7 @@ def get_plan(job_id: str, store: JobStore = Depends(get_store)) -> list[ClipMode
     summary="Replace the plan with a hand-edited one",
     response_description="The stored plan — re-snapped, so the boundaries you get "
                          "back will differ slightly from the ones you sent.",
-    responses=merge(NOT_FOUND, RUNNING, NO_TRANSCRIPT),
+    responses=merge(NOT_FOUND, RUNNING, NO_TRANSCRIPT, NOT_CLIPS),
 )
 def put_plan(job_id: str, body: PlanUpdate,
              store: JobStore = Depends(get_store)) -> list[ClipModel]:
@@ -270,8 +282,10 @@ def put_plan(job_id: str, body: PlanUpdate,
     There is no partial update — send the clips you want, in the order you want
     them numbered. The job moves back to `planned`, so a previously-rendered job
     can be re-cut without re-transcribing.
+
+    Refused with `409` on a promo job, whose plan is at `/promo`.
     """
-    job = require_job(store, job_id)
+    job = require_clips(store, job_id)
     reject_if_running(job)
 
     clips = clips_from_dicts([c.model_dump() for c in body.clips])
@@ -302,7 +316,7 @@ def put_plan(job_id: str, body: PlanUpdate,
     operation_id="renderPlan",
     summary="Encode the current plan",
     response_description="The job, in state `queued`. Poll `GET /jobs/{job_id}`.",
-    responses=merge(NOT_FOUND, RUNNING, NO_PLAN),
+    responses=merge(NOT_FOUND, RUNNING, NO_PLAN, KIND_LOCKED),
 )
 def render_job(job_id: str,
                options: RenderOptions | None = Body(
@@ -336,12 +350,20 @@ def render_job(job_id: str,
     render of a job runs the automatic spelling pass, and asks for big lines for
     each clip whose `emphasis` is still `null`. Neither can move a cut, and
     neither failing fails the render.
+
+    **A promo** is drawn whole or the job fails, with the reason in `error`: a piece
+    that is not placed, nothing on the end card to search for, or no motion service.
+    The earlier `promo.mp4` stays until nothing can refuse the new one. `kind` can only
+    be the job's own: another one is a `422`.
     """
     job = require_job(store, job_id)
     reject_if_running(job)
     if not (job.clips or job.promo):
         raise EmptyPlan("job has no plan to render")
     if options is not None and (sent := options.model_dump(exclude_unset=True)):
+        if "kind" in sent and sent["kind"] != job.options.get("kind", "clips"):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "kind: a job cannot change what it makes — leave it out")
         merged = {**job.options, **sent}
         try:
             JobOptions(**merged)

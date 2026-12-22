@@ -37,6 +37,11 @@ from ..core.constants import (
     HANDLE_PATTERN,
     LANGUAGE_TAG_PATTERN,
     PILL_FONT,
+    PROMO_BADGE_MAX,
+    PROMO_CTA_MAX,
+    PROMO_HOOK_MAX,
+    PROMO_PIECES,
+    PROMO_QUOTE_MAX,
     PROMO_SECONDS,
     PROMO_SECONDS_RANGE,
     PROMO_SERIES_MAX,
@@ -63,6 +68,8 @@ __all__ = [
     "JobState", "RUNNING_STATES", "RUNNING_STATE_VALUES", "MAX_SECONDS",
     "JobOptions", "JobCreate", "JobFromUrl", "ClipModel", "PlanUpdate", "WordModel",
     "TranscriptResponse", "TranscriptUpdate",
+    "PieceModel", "PromoPlanModel", "PieceIn", "PromoPlanIn", "PromoUpdate",
+    "ThumbnailModel",
     "ClipOutput", "JobResponse", "JobList", "SpellingReport",
     "ProviderInfo", "Health", "ErrorResponse",
 ]
@@ -311,7 +318,8 @@ class JobOptions(BaseModel):
     auto_render: bool = Field(
         True,
         description="false stops at state=planned so the plan can be edited "
-                    "via PUT /jobs/{id}/plan before rendering. A promo job stops "
+                    "via PUT /jobs/{id}/plan before rendering, or PUT "
+                    "/jobs/{id}/promo on a promo job. A promo job stops "
                     "there unless this is sent as true.",
     )
 
@@ -627,6 +635,154 @@ class PlanUpdate(BaseModel):
     )
 
 
+#: Written out because a type cannot be built from `select.PROMO_ROLES`; a check
+#: compares the two.
+PieceRole = Literal["hook", "turn", "problem", "cliffhanger", ""]
+
+_PIECE_EXAMPLE = {
+    "start": 55.02, "end": 57.31, "text": "تعال انا هعمله لك بألفين جنيه",
+    "quote": "تعال انا هعمله لك بألفين جنيه", "role": "hook", "beat": False,
+    "problem": None,
+}
+_PROMO_TEXTS_EXAMPLE = {
+    "hook": "تطبيق بـ2000 جنيه؟", "hook_accent": "بـ2000 جنيه؟",
+    "badge": "الحلقة كاملة على يوتيوب", "cta": "شوف الحلقة كاملة على يوتيوب",
+    "cta_accent": "على يوتيوب", "episode_title": "ليه التطبيق وقع؟",
+    "length_label": "9:03",
+}
+
+
+class PieceModel(BaseModel):
+    """One piece of a promo. `start`/`end` are seconds into the SOURCE video.
+
+    No limits: a plan the server holds is always shown, whatever is in it."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [_PIECE_EXAMPLE]})
+
+    start: float | None = Field(
+        ..., description="null, like `end`, while the piece is not placed")
+    end: float | None = Field(..., description="seconds into the source video")
+    text: str = Field(
+        ..., description="the words the piece shows, from the transcript as it stands "
+                         "now, corrections included. Empty in `GET /jobs`, which reads "
+                         "no transcripts")
+    quote: str = Field(..., description="the line the model asked for")
+    role: PieceRole = Field(
+        ..., description="what the piece does in the story, for display only")
+    beat: bool = Field(
+        ..., description="the one piece that gets the boom, on its last word")
+    problem: Literal["unmatched", "overlap"] | None = Field(
+        ..., description="`unmatched`: it has no place in the video, and stops a render "
+                         "until it is given times or removed. `overlap`: it repeats "
+                         "footage of an earlier piece, which is allowed")
+
+
+class PromoPlanModel(BaseModel):
+    """A promo's plan: its pieces in playing order, and every text it draws."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "examples": [{"pieces": [_PIECE_EXAMPLE], **_PROMO_TEXTS_EXAMPLE,
+                      "total_seconds": 2.29, "length": "short"}],
+    })
+
+    pieces: list[PieceModel]
+    hook: str = Field(..., description="the large line in the header")
+    hook_accent: str = Field(
+        ..., description="the part of `hook` in the accent colour. Words that are not "
+                         "in it colour nothing")
+    badge: str = Field(..., description="the header's red pill")
+    cta: str = Field(..., description="the end card's line")
+    cta_accent: str = Field(..., description="the part of `cta` in the accent colour")
+    episode_title: str = Field(..., description="under the video on the end card")
+    length_label: str = Field(
+        ..., description="the episode's length on the end card, like `9:03` or "
+                         "`1:02:03`, or empty for none")
+    total_seconds: float = Field(
+        ..., description="seconds of speech in the placed pieces, without the short "
+                         "holds and the end card the render adds")
+    length: Literal["short", "long"] | None = Field(
+        ..., description="set when `total_seconds` misses the job's `promo_seconds` by "
+                         "more than a small slack. A note, not a refusal")
+
+
+class PieceIn(BaseModel):
+    """A piece as a caller sends it. `text` and `problem` are accepted and not read:
+    the server works them out."""
+
+    model_config = ConfigDict(allow_inf_nan=False,
+                              json_schema_extra={"examples": [_PIECE_EXAMPLE]})
+
+    start: float | None = Field(
+        ..., ge=0, le=MAX_SECONDS,
+        description="seconds into the source video, or null to leave it unplaced")
+    end: float | None = Field(..., ge=0, le=MAX_SECONDS,
+                              description="seconds into the source video, or null")
+    quote: str = Field("", max_length=PROMO_QUOTE_MAX,
+                       description="the line the model asked for; kept, not looked for")
+    role: PieceRole = Field("", description="for display only")
+    beat: bool = Field(False, description="gets the boom. One piece at the most")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> PieceIn:
+        # Equal is allowed: a word can have no length, and a piece cut on one has to
+        # be accepted back.
+        if self.start is not None and self.end is not None and self.end < self.start:
+            raise ValueError("end must not be before start")
+        return self
+
+
+class PromoPlanIn(BaseModel):
+    """A promo's plan as a caller sends it. Every text is required, since leaving one
+    out would blank it. `total_seconds` and `length` are accepted and not read."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "examples": [{"pieces": [_PIECE_EXAMPLE], **_PROMO_TEXTS_EXAMPLE}],
+    })
+
+    pieces: list[PieceIn] = Field(
+        ..., max_length=PROMO_PIECES[1] * 2, description="in playing order")
+    hook: str = Field(..., max_length=PROMO_HOOK_MAX)
+    hook_accent: str = Field(..., max_length=PROMO_HOOK_MAX)
+    badge: str = Field(..., max_length=PROMO_BADGE_MAX)
+    cta: str = Field(..., max_length=PROMO_CTA_MAX)
+    cta_accent: str = Field(..., max_length=PROMO_CTA_MAX)
+    episode_title: str = Field(..., max_length=PROMO_TITLE_MAX)
+    length_label: str = Field(..., pattern=r"^(\d{1,2}(:\d{2}){1,2})?$",
+                              description="like `9:03` or `1:02:03`, or empty")
+
+    @model_validator(mode="after")
+    def _one_beat(self) -> PromoPlanIn:
+        if sum(p.beat for p in self.pieces) > 1:
+            raise ValueError("only one piece can be the beat")
+        return self
+
+
+class PromoUpdate(BaseModel):
+    """Replace a promo's whole plan. There is no partial update."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "examples": [{"plan": {"pieces": [_PIECE_EXAMPLE], **_PROMO_TEXTS_EXAMPLE},
+                      "snap": True}],
+    })
+
+    plan: PromoPlanIn
+    snap: bool = Field(
+        True, description="cut each piece on the words nearest to its times. Leave on "
+                          "unless you are setting the cut points by hand.")
+
+
+class ThumbnailModel(BaseModel):
+    """The thumbnail as stored, which is not the file that was sent."""
+
+    model_config = ConfigDict(json_schema_extra={
+        "examples": [{"width": 1280, "height": 720, "size_bytes": 148_213}],
+    })
+
+    width: int
+    height: int
+    size_bytes: int
+
+
 class WordModel(BaseModel):
     """One word with the timings stage 4 cuts on."""
 
@@ -821,7 +977,7 @@ class JobResponse(BaseModel):
     """The whole job. This is what you poll.
 
     `state` drives everything: `done` means `outputs` is final, `planned` means
-    `clips` is ready for review, `failed` means read `error`."""
+    `clips` (or `promo`) is ready for review, `failed` means read `error`."""
 
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
@@ -881,7 +1037,9 @@ class JobResponse(BaseModel):
                            "transcript was already on disk")
     clips: list[ClipModel] = Field([], description="the plan; populated from state=planned")
     outputs: list[ClipOutput] = Field(
-        [], description="rendered files; grows during state=rendering")
+        [], description="rendered files; grows during state=rendering. On a promo job, "
+                        "`promo.mp4` exactly while that file exists: the earlier one "
+                        "stays listed until a new render replaces it")
     fetch_progress: FetchProgressModel | None = Field(
         None,
         description="stage 0 download progress, updated about once a second "
@@ -898,6 +1056,8 @@ class JobResponse(BaseModel):
         "", description="the finish look ACTUALLY rendered, which is not "
                         "always options.finish: a template job falls back to "
                         "`captions` when the motion service is unavailable. "
+                        "`promo` on a promo job whose promo was made; it never "
+                        "falls back, it fails. "
                         "Empty before a render and on older records.")
     finish_note: str = Field(
         "", description="why the clips are not exactly the finish that was "
@@ -906,7 +1066,9 @@ class JobResponse(BaseModel):
                         "template does not render, no big lines chosen, or a "
                         "big line left out of a clip. Read it with "
                         "`finish_used`: a note beside `template` describes "
-                        "Finished clips. Empty when there is nothing to say.")
+                        "Finished clips. Beside `promo` it names an output size "
+                        "or bit depth a promo cannot have. Empty when there is "
+                        "nothing to say.")
     spelling: SpellingReport | None = Field(
         None, description="what the automatic spelling pass did. Null when it "
                           "never ran, which is not the same as fixing nothing.")
@@ -914,6 +1076,12 @@ class JobResponse(BaseModel):
         "", description="the title YouTube gave the video, for display only. "
                         "Empty on any other source. Untrusted text: show it, "
                         "never build a path from it.")
+    promo: PromoPlanModel | None = Field(
+        None, description="a promo job's plan, as `GET /jobs/{id}/promo` returns it. "
+                          "Null on a clips job, and until stage 3 has answered.")
+    has_thumbnail: bool = Field(
+        False, description="whether `GET /jobs/{id}/thumbnail` has a picture. Always "
+                           "false on a clips job.")
 
 
 class JobList(BaseModel):
@@ -1019,4 +1187,5 @@ class Health(BaseModel):
                            "and ready to render Finished clips. False when no URL "
                            "is set. An optional service: a false value never makes "
                            "`status` degraded, it only means a job asking for the "
-                           "finished look will fall back to captions only")
+                           "finished look will fall back to captions only, and a "
+                           "promo cannot be rendered")

@@ -226,9 +226,12 @@ def list_jobs(state: JobState | None = Query(
     Jobs are reloaded from disk at startup, so this survives a restart — but
     anything that was *running* at the time comes back as `failed: interrupted
     by a server restart`, because the thread pool holding it did not.
+
+    A promo's pieces come without their `text` here. Read one job to get it.
     """
     jobs = store.list(state=state.value if state else None)
-    return JobList(jobs=[to_response(store, j) for j in jobs])
+    # A promo's `text` is left out here: it would read one transcript per promo.
+    return JobList(jobs=[to_response(store, j, texts=False) for j in jobs])
 
 
 @router.get(

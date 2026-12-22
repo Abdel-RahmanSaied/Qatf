@@ -12,16 +12,21 @@ from fastapi import HTTPException, Request, status
 from pydantic import ValidationError
 
 from ..core.config import Settings
+from ..core.constants import PROMO_SECONDS
 from ..core.errors import SourceNotFound, SourceOutsideMediaRoot
-from ..core.types import clips_from_dicts
+from ..core.types import clips_from_dicts, promo_from_dict
 from ..jobs import RUNNING_STATES, Job, JobState, JobStore
-from ..pipeline import classify_duration
+from ..jobs.worker import caption_words
+from ..pipeline import classify_duration, promo, thumbnail
+from ..pipeline.select import PROMO_ROLES
 from .schemas import (
     ClipModel,
     ClipOutput,
     FetchProgressModel,
     JobOptions,
     JobResponse,
+    PieceModel,
+    PromoPlanModel,
     RenderProgressModel,
     SpellingReport,
 )
@@ -66,6 +71,34 @@ def clip_models(clips: list[dict], options: dict) -> list[ClipModel]:
     return models
 
 
+def promo_model(store: JobStore, job: Job, *, texts: bool = True) -> PromoPlanModel | None:
+    """The promo's plan on the wire, or None while there is none.
+
+    `text`, `total_seconds` and `length` are worked out on read and never stored, for
+    the reason `clip_models` gives. `texts=False` leaves `text` empty: it costs
+    reading the job's whole transcript.
+
+    Nothing here refuses a stored plan. The limits are for what a caller sends."""
+    if job.promo is None:
+        return None
+    plan = promo_from_dict(job.promo)
+    transcript = store.transcript_for(job) if texts and plan.pieces else None
+    words = (caption_words(transcript, job.options, job.work_dir(store.root), job.id)[0]
+             if transcript else [])
+    pieces = [PieceModel(
+        start=p.start, end=p.end, text=promo.piece_text(p, words), quote=p.quote,
+        role=p.role if p.role in PROMO_ROLES else "", beat=p.beat,
+        problem=p.problem if p.problem in ("unmatched", "overlap") else None,
+    ) for p in plan.pieces]
+    return PromoPlanModel(
+        pieces=pieces, hook=plan.hook, hook_accent=plan.hook_accent, badge=plan.badge,
+        cta=plan.cta, cta_accent=plan.cta_accent, episode_title=plan.episode_title,
+        length_label=plan.length_label,
+        total_seconds=promo.total_seconds(plan.pieces),
+        length=promo.length_flag(plan.pieces,
+                                 job.options.get("promo_seconds", PROMO_SECONDS)))
+
+
 def get_store(request: Request) -> JobStore:
     return request.app.state.store
 
@@ -94,6 +127,23 @@ def require_job(store: JobStore, job_id: str) -> Job:
     job = store.get(job_id)
     if job is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no such job: {job_id}")
+    return job
+
+
+def require_promo(store: JobStore, job_id: str) -> Job:
+    job = require_job(store, job_id)
+    if not job.is_promo:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this job makes clips, not a promo")
+    return job
+
+
+def require_clips(store: JobStore, job_id: str) -> Job:
+    """A job that is not a promo. Its plan would read as empty here, and a clip plan
+    saved on it would be stored and never rendered."""
+    job = require_job(store, job_id)
+    if job.is_promo:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"this job makes a promo — its plan is at /jobs/{job.id}/promo")
     return job
 
 
@@ -137,8 +187,8 @@ def safe_output_path(job: Job, root: Path, name: str) -> Path:
     return path
 
 
-def to_response(store: JobStore, job: Job) -> JobResponse:
-    """Map a job record onto the wire.
+def to_response(store: JobStore, job: Job, *, texts: bool = True) -> JobResponse:
+    """Map a job record onto the wire. `texts` is `promo_model`'s.
 
     Sizes come from the record, not the filesystem. This used to stat() every
     output on every read, which measured 75% of `GET /jobs` and scaled with the
@@ -186,4 +236,8 @@ def to_response(store: JobStore, job: Job) -> JobResponse:
         finish_note=job.finish_note,
         spelling=spelling_report(job.spelling),
         source_title=job.source_title,
+        promo=promo_model(store, job, texts=texts),
+        # Only a promo can have one, so no other job costs a stat here.
+        has_thumbnail=(job.is_promo
+                       and thumbnail.path_for(job.source_dir(store.root)) is not None),
     )

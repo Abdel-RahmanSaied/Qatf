@@ -30,8 +30,10 @@ def list_clips(job_id: str, store: JobStore = Depends(get_store)) -> list[ClipOu
 
     Names come from `slugify(clip.title)`, which is ASCII-only. An all-Arabic
     title therefore yields `02-clip.mp4` rather than a transliteration.
+
+    A promo job has one file, `promo.mp4`.
     """
-    return to_response(store, require_job(store, job_id)).outputs
+    return to_response(store, require_job(store, job_id), texts=False).outputs
 
 
 @router.get(
