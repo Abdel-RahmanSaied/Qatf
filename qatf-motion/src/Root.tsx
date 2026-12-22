@@ -8,6 +8,11 @@ import { validatePromoManifest } from "./promo-manifest.mjs";
 import { promoTotal } from "./promo-schedule.mjs";
 import { totalSeconds } from "./schedule.mjs";
 
+const clipMetadata = ({ props }: { props: FinishedProps }) => {
+  const m = validateManifest(props.manifest);
+  return { fps: m.fps, durationInFrames: Math.ceil(totalSeconds(m) * m.fps) };
+};
+
 export const RemotionRoot = () => (
   <>
     <Composition
@@ -15,12 +20,24 @@ export const RemotionRoot = () => (
       component={Finished}
       width={1080}
       height={1920}
-      defaultProps={{ manifest: validateManifest(sample) } satisfies FinishedProps}
-      calculateMetadata={({ props }) => {
-        // A bad manifest stops here, naming the field, before any frame is drawn.
-        const m = validateManifest(props.manifest);
-        return { fps: m.fps, durationInFrames: Math.ceil(totalSeconds(m) * m.fps) };
-      }}
+      defaultProps={{ manifest: validateManifest(sample) }}
+      calculateMetadata={clipMetadata}
+    />
+    <Composition
+      id="Pulse"
+      component={Finished}
+      width={1080}
+      height={1920}
+      defaultProps={{ manifest: validateManifest({ ...sample, template: "pulse" }) }}
+      calculateMetadata={clipMetadata}
+    />
+    <Composition
+      id="Cinema"
+      component={Finished}
+      width={1080}
+      height={1920}
+      defaultProps={{ manifest: validateManifest({ ...sample, template: "cinema" }) }}
+      calculateMetadata={clipMetadata}
     />
     <Composition
       id="Promo"

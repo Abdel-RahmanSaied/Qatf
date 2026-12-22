@@ -67,14 +67,17 @@ const render = async (manifest) => {
 };
 
 describe("a Finished clip", () => {
-  it("is drawn by Finished and answered as it always was", async () => {
-    const lines = await render(finished);
-    const { id, served } = drawn[drawn.length - 1];
-    expect(id).toBe("Finished");
-    expect(served).toEqual({ video: "clip", last_frame: "last" });
-    expect(lines[lines.length - 1]).toBe('{"type":"done","video":"job/motion.mp4","bed":"job/bed.wav","phrases":["shown","shown"]}');
-    expect(existsSync(join(root, "job/bed.wav"))).toBe(true);
-  });
+  it.each([["saffron", "Finished"], ["pulse", "Pulse"], ["cinema", "Cinema"]])(
+    "routes %s to %s with the same media boundary and soundtrack", async (template, composition) => {
+      const lines = await render({ ...finished, template });
+      const { id, served, manifest } = drawn[drawn.length - 1];
+      expect(id).toBe(composition);
+      expect(manifest.template).toBe(template);
+      expect(served).toEqual({ video: "clip", last_frame: "last" });
+      expect(lines[lines.length - 1]).toBe('{"type":"done","video":"job/motion.mp4","bed":"job/bed.wav","phrases":["shown","shown"]}');
+      expect(existsSync(join(root, "job/bed.wav"))).toBe(true);
+    },
+  );
 });
 
 describe("a promo", () => {

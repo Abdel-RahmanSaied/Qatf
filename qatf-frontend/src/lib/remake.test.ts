@@ -9,6 +9,14 @@ const saved: JobOptions = {
 };
 
 describe("renderChanges", () => {
+  it("sends a template change on Finished clips only", () => {
+    const finished: JobOptions = { ...saved, finish: "template" };
+    expect(renderChanges(finished, { ...finished, template: "pulse" })).toEqual({ template: "pulse" });
+    expect(renderChanges(saved, { ...saved, template: "cinema" })).toEqual({});
+    expect(renderChanges(saved, { ...finished, template: "cinema" }))
+      .toEqual({ finish: "template", template: "cinema" });
+  });
+
   it("sends nothing when nothing was changed", () => {
     expect(renderChanges(saved, { ...saved })).toEqual({});
   });

@@ -2,8 +2,9 @@ import { Video } from "@remotion/media";
 import { vignette } from "@remotion/effects/vignette";
 import { zoomBlur } from "@remotion/effects/zoom-blur";
 import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
+import { looks, type Template } from "./ClipArt";
 import { coverOffset } from "./layout.mjs";
-import { clamp, IN_OUT, INK } from "./look";
+import { clamp, IN_OUT, INK, OUT } from "./look";
 import { CLOSE_FRAMES, dimAt, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./timeline";
 
 // The opening window opens up during the first pause after two seconds, so the
@@ -12,6 +13,17 @@ import { CLOSE_FRAMES, dimAt, OPEN_FRAMES, SNAP_FRAMES, type Timeline } from "./
 type Box = { x: number; y: number; w: number; h: number; r: number; fx: number; fy: number };
 const WINDOW = { x: 80, y: 850, w: 920, h: 930, r: 56, k: 0.93, fx: 460, fy: 400 };
 const END_WINDOW = { x: 270, y: 340, w: 540, h: 540, r: 270, k: 0.7, fx: 270, fy: 242 };
+const WINDOWS = {
+  saffron: { intro: WINDOW, end: END_WINDOW },
+  pulse: {
+    intro: { x: 0, y: 786, w: 1080, h: 1134, r: 0, k: 1.08, fx: 540, fy: 510 },
+    end: { x: 180, y: 248, w: 720, h: 630, r: 32, k: 0.83, fx: 360, fy: 307 },
+  },
+  cinema: {
+    intro: { x: 0, y: 760, w: 1080, h: 1020, r: 0, k: 1, fx: 540, fy: 419 },
+    end: { x: 0, y: 172, w: 1080, h: 650, r: 0, k: 1.02, fx: 540, fy: 310 },
+  },
+};
 const DIM = 0.72;
 const mixBox = (a: Box, b: Box, p: number): Box => ({
   x: a.x + (b.x - a.x) * p,
@@ -25,17 +37,22 @@ const mixBox = (a: Box, b: Box, p: number): Box => ({
 
 type Props = {
   t: Timeline;
+  template: Template;
   /** Centre of the face, as a share of the frame. */
   face: { x: number; y: number };
   video: string;
   lastFrame: string;
 };
 
-export const Speaker = ({ t, face, video, lastFrame }: Props) => {
+export const Speaker = ({ t, template, face, video, lastFrame }: Props) => {
   const frame = useCurrentFrame();
+  const { intro, end } = WINDOWS[template];
+  const pulse = template === "pulse";
+  const cinema = template === "cinema";
+  const look = looks[template];
   const { openAt, closeAt, shots } = t;
   const FULL: Box = { x: 0, y: 0, w: 1080, h: 1920, r: 0, fx: 1080 * face.x, fy: 1920 * face.y };
-  const open = interpolate(frame, [openAt, openAt + OPEN_FRAMES], [0, 1], { ...clamp, easing: IN_OUT });
+  const open = interpolate(frame, [openAt, openAt + OPEN_FRAMES], [0, 1], { ...clamp, easing: pulse ? OUT : IN_OUT });
   // Without an end card the frame never closes (`closeAt` is Infinity, which interpolate refuses).
   const close = frame < closeAt ? 0 : interpolate(frame, [closeAt, closeAt + CLOSE_FRAMES], [0, 1], { ...clamp, easing: IN_OUT });
 
@@ -45,22 +62,29 @@ export const Speaker = ({ t, face, video, lastFrame }: Props) => {
   const snap = shot ? interpolate(frame, [shot.at, shot.at + SNAP_FRAMES], [0, 1], { ...clamp, easing: IN_OUT }) : 1;
   // A slow push on top of every shot keeps a locked-off camera alive.
   const push = shot ? Math.min((frame - shot.at) * 0.00035, 0.04) : 0;
-  const zoom = shot ? before + (shot.zoom - before) * snap + push : 1;
+  const punch = Math.sin(snap * Math.PI);
+  const zoom = cinema
+    ? 1 + 0.09 * (1 - Math.cos(frame / t.fps * 0.48))
+    : (shot ? before + (shot.zoom - before) * snap + push : 1) + (pulse ? 0.065 * punch : 0);
 
   const dim = DIM * dimAt(t, frame);
 
-  const box = close > 0 ? mixBox(FULL, END_WINDOW, close) : mixBox(WINDOW, FULL, open);
+  const box = close > 0 ? mixBox(FULL, end, close) : mixBox(intro, FULL, open);
   const k =
     close > 0
-      ? zoom + (END_WINDOW.k - zoom) * close
-      : WINDOW.k + frame * 0.0004 * (1 - open) + (zoom - WINDOW.k) * open;
-  const blur = shot && frame < shot.at + SNAP_FRAMES ? Math.sin(snap * Math.PI) * 0.16 : 0;
+      ? zoom + (end.k - zoom) * close
+      : intro.k + frame * 0.0004 * (1 - open) + (zoom - intro.k) * open;
+  const blur = !cinema && shot && frame < shot.at + SNAP_FRAMES ? punch * 0.16 : 0;
+  const slant = pulse ? (1 - open) * 108 : 0;
+  const edge = 1 - open + close;
 
   return (
     <div
       style={{
         position: "absolute", left: box.x, top: box.y, width: box.w, height: box.h,
-        borderRadius: box.r, overflow: "hidden", background: INK,
+        borderRadius: box.r, overflow: "hidden", background: look.dark,
+        clipPath: slant ? `polygon(0 ${slant}px, 100% 0, 100% 100%, 0 100%)` : undefined,
+        boxShadow: pulse && close > 0 ? `${16 * close}px ${16 * close}px ${look.accent}` : undefined,
       }}
     >
       <div
@@ -83,7 +107,17 @@ export const Speaker = ({ t, face, video, lastFrame }: Props) => {
           <Img src={lastFrame} style={{ width: 1080, height: 1920 }} />
         )}
       </div>
-      <AbsoluteFill style={{ background: INK, opacity: dim }} />
+      {cinema && (
+        <AbsoluteFill style={{
+          background: "linear-gradient(150deg, #ffaf5a24, transparent 45%, #003a4c3d)",
+          borderBlock: `3px solid rgba(242,196,124,${edge})`,
+        }} />
+      )}
+      {slant > 0 && (
+        <div style={{ position: "absolute", inset: 0, background: look.accent,
+          clipPath: `polygon(0 0,100% 0,100% ${edge * 16}px,0 ${slant + edge * 16}px)` }} />
+      )}
+      <AbsoluteFill style={{ background: look.dark, opacity: dim }} />
     </div>
   );
 };

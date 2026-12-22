@@ -419,7 +419,7 @@ export default function NewJobPage() {
                   <li>
                     <span className="summary-k">{tn.sumLook}</span>
                     <span className="summary-v">
-                      {options.finish === "template" ? o.finishTemplate : o.finishCaptions}
+                      {options.finish === "template" ? o.templates[options.template].name : o.finishCaptions}
                     </span>
                   </li>
                   <li>

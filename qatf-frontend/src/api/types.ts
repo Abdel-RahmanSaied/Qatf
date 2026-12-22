@@ -62,7 +62,7 @@ export interface JobOptions {
    * `finish_note`. */
   finish: "captions" | "template";
   /** The three below are ignored unless `finish` is `template`. */
-  template: "saffron";
+  template: "saffron" | "pulse" | "cinema";
   /** HANDLE_PATTERN, checked whatever `finish` is. Null = no handle. Also read
    * on a promo. */
   channel_handle: string | null;

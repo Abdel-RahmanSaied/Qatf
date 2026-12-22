@@ -332,7 +332,7 @@ curl -s localhost:8000/healthz | jq .motion_ready      # true, or you get captio
 curl -X POST localhost:8000/jobs \
   -H 'content-type: application/json' \
   -d '{"path": "talk.mov", "language": "ar", "finish": "template",
-       "channel_handle": "@yourchannel"}'
+       "template": "cinema", "channel_handle": "@yourchannel"}'
 ```
 
 Put the options at the top level of the body, as here. A field the API does not have is
@@ -617,7 +617,7 @@ otherwise render with the default and say nothing.
 | `per_line` | `4` | 1–8 words |
 | `caption_style` | `box` | `box` · `pill` · `marker` · `youtube` · `pop` — see [below](#caption-style-word-placed-looks-or-pop) |
 | `finish` | `captions` | `captions` · `template` — see [Finished clips](#finished-clips) |
-| `template` | `saffron` | the only one so far. Ignored unless `finish` is `template` |
+| `template` | `saffron` | `saffron` (rounded cards), `pulse` (kinetic type) or `cinema` (slow push and gold underline). Applies only to Finished clips. |
 | `channel_handle` | `null` | `@` then 1–30 English letters, digits, `.`, `_` or `-`. Ignored unless `finish` is `template` |
 | `music` | `true` | ignored unless `finish` is `template` |
 | `auto_render` | `true` | `false` stops at `planned` |

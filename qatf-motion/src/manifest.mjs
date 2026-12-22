@@ -14,7 +14,7 @@ export class ManifestError extends Error {
 /**
  * @typedef {{ text: string, start: number, end: number, caption: boolean }} ManifestWord
  * @typedef {{
- *   version: 1, template: "saffron", fps: number,
+ *   version: 1, template: "saffron" | "pulse" | "cinema", fps: number,
  *   video: string, audio: string, output: string, last_frame: string, bed: string,
  *   duration: number, words: ManifestWord[], timing_source: string, direction: "rtl" | "ltr",
  *   pauses: [number, number][], face: { x: number, y: number, source: string },
@@ -84,7 +84,7 @@ export const validateManifest = (x) => {
   need(isObj(x), "manifest");
   const m = /** @type {Record<string, any>} */ (x);
   need(m.version === 1, "version");
-  need(m.template === "saffron", "template");
+  need(m.template === "saffron" || m.template === "pulse" || m.template === "cinema", "template");
   for (const f of ["video", "audio", "output", "last_frame", "bed"]) need(safePath(m[f]), f);
   // Upper bounds keep one request from asking for an endless render.
   need(num(m.fps) && m.fps > 0 && m.fps <= MAX_FPS, "fps");

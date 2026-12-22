@@ -204,9 +204,11 @@ class JobOptions(BaseModel):
                     "big lines, zooms and end card, and draws no word-by-word "
                     "captions.",
     )
-    template: Literal["saffron"] = Field(
-        "saffron", description="which finished template, when `finish` is "
-                               "`template`. Ignored otherwise.")
+    template: Literal["saffron", "pulse", "cinema"] = Field(
+        "saffron", description="Visual style for Finished clips. Saffron uses rounded "
+                               "cards, Pulse uses punchy cuts and kinetic type, and "
+                               "Cinema uses slow moves and gold accents. Ignored for "
+                               "captions-only clips and promos.")
     channel_handle: str | None = Field(
         None, pattern=HANDLE_PATTERN, max_length=31,
         description="the channel's handle as shown on the clip, an at-sign "

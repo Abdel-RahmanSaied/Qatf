@@ -10,7 +10,9 @@ import { PathError, resolveInRoot } from "./paths.mjs";
 /** @typedef {import("../src/manifest.mjs").AnyManifest} AnyManifest */
 
 /** The composition that draws each template. */
-export const COMPOSITIONS = /** @type {const} */ ({ saffron: "Finished", promo: "Promo" });
+export const COMPOSITIONS = /** @type {const} */ ({
+  saffron: "Finished", pulse: "Pulse", cinema: "Cinema", promo: "Promo",
+});
 
 export const X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"];
 
@@ -155,6 +157,9 @@ export const isLinkAt = (root, rel) => {
   }
 };
 
+/** @type {{ served: string[], read: string[], written: Written[] }} */
+const CLIP_FILES = { served: ["video", "last_frame"], read: ["audio"], written: ["output", "bed"] };
+
 /**
  * The files of each template's manifest. `served`: Chrome reads them, so they must
  * exist. `read`: the backend's own, named here only so that nothing is written over
@@ -162,7 +167,9 @@ export const isLinkAt = (root, rel) => {
  * @type {Record<AnyManifest["template"], { served: string[], read: string[], written: Written[], optional?: string }>}
  */
 const FILES = {
-  saffron: { served: ["video", "last_frame"], read: ["audio"], written: ["output", "bed"] },
+  saffron: CLIP_FILES,
+  pulse: CLIP_FILES,
+  cinema: CLIP_FILES,
   promo: { served: ["video", "frame", "thumbnail"], read: ["audio"], written: ["output", "sfx"], optional: "thumbnail" },
 };
 

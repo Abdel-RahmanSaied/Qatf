@@ -1,5 +1,30 @@
 import { Icon } from "../Icon";
 import type { FieldKit } from "./kit";
+import "./LookFields.css";
+
+function TemplatePicker({ kit: { o, value, set } }: { kit: FieldKit }) {
+  return (
+    <div className="template-picker">
+      <div className="field-label" id="template-title">{o.templateTitle}</div>
+      <div role="radiogroup" aria-labelledby="template-title" className="template-grid">
+        {(["saffron", "pulse", "cinema"] as const).map((key) => (
+          <label key={key} className="template-choice">
+            <input type="radio" name="template" value={key}
+              checked={(value.template ?? "saffron") === key}
+              aria-describedby={`template-${key}-hint`}
+              onChange={() => set("template", key)} />
+            <span className={`template-art template-art--${key}`} aria-hidden="true">
+              <span>{o.templateSample[0]}</span>
+              <strong>{o.templateSample[1]}</strong>
+            </span>
+            <span className="finish-name">{o.templates[key].name}</span>
+            <span className="finish-body" id={`template-${key}-hint`}>{o.templates[key].detail}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Captions only, or Finished. Never folded: it changes what every clip looks like. */
 export function LookFields({ kit }: { kit: FieldKit }) {
@@ -33,6 +58,7 @@ export function LookFields({ kit }: { kit: FieldKit }) {
           <span>{finished ? o.finishDownPicked : o.finishDown}</span>
         </p>
       )}
+      {finished && <TemplatePicker kit={kit} />}
       {finished && (
         <div className="grid-2">
           <div className="field">

@@ -462,7 +462,7 @@ export default function JobPage() {
               <>
                 <dt>{tj.dLook}</dt>
                 <dd>
-                  {job.finish_used === "template" ? tj.lookFinished
+                  {job.finish_used === "template" ? `${tj.lookFinished} · ${t.options.templates[job.options.template ?? "saffron"].name}`
                     : job.finish_used === "captions" ? tj.lookCaptions
                     : tj.lookAsked}
                 </dd>

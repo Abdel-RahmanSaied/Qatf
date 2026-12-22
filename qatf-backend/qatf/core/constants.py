@@ -393,7 +393,7 @@ CAPTION_LOOKS: dict[str, CaptionLook] = {
 # --- Finished clips: options -------------------------------------------------
 #: `captions` is the product as it was; `template` is the finished look.
 FINISH_STYLES = ("captions", "template")
-FINISH_TEMPLATES = ("saffron",)
+FINISH_TEMPLATES = ("saffron", "pulse", "cinema")
 #: an at-sign and a platform-sized handle. Anchored: it reaches a rendered
 #: frame as text, so it must not be able to carry anything but a handle.
 HANDLE_PATTERN = r"^@[A-Za-z0-9._-]{1,30}$"

@@ -126,8 +126,8 @@ were tried and *rejected* so nobody repeats them.
 the rest in an editor. **Finished** does that edit too:
 
 - an opening card with the clip's title, which is also its thumbnail
-- captions with a highlight that slides from word to word, on Arabic as well as Latin
-- zooms at the speaker's pauses
+- captions that highlight each spoken word in Arabic or Latin script
+- camera movement matched to the template
 - up to two **big lines**: short phrases that fill the screen as they are spoken
 - music made for that clip, quieter whenever someone speaks, and the voice at an even
   loudness
@@ -136,8 +136,14 @@ the rest in an editor. **Finished** does that edit too:
 An AI picks the big lines and fixes spelling in the captions. You can edit the first
 and undo the second, and neither can move a cut.
 
-Pick **Finished** on the Add video page, `finish: "template"` in the API, or
-`--finish template` on the CLI. Two things to know first:
+Pick **Finished** on the Add video page and choose an editing template.
+**Saffron** is the default, with rounded frames and a sliding word highlight.
+**Pulse** pairs fast zooms with tilted lime captions. **Cinema** uses a slow
+camera move, warm light and a gold underline. Each keeps the same word timings.
+You can change the template when remaking clips.
+
+For Pulse, send `{"finish": "template", "template": "pulse"}` in the API options
+or use `--finish template --template pulse` on the CLI.
 
 - **It takes several times longer**, because a browser draws every frame, and it needs a
   second service, which `docker compose up` starts. Without that service you get

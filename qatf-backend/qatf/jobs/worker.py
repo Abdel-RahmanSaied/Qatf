@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import pipeline
-from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER
+from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER, FINISH_TEMPLATES
 from ..core.errors import (
     EmptyPlan,
     NoSpeechFound,
@@ -729,6 +729,7 @@ def render_plan(store: JobStore, job_id: str,
             Path(job.video), clips, words, out_dir, job.work_dir(store.root),
             root=settings.motion_root or settings.data_dir, url=settings.motion_url,
             opts=pipeline.finish.FinishOptions(
+                template=opts.get("template", FINISH_TEMPLATES[0]),
                 mode=mode, codec=render_opts["codec"], preset=render_opts["preset"],
                 crf=render_opts["crf"], resolution=opts.get("resolution", "1080p"),
                 music=opts.get("music", True), source_title=job.source_title,

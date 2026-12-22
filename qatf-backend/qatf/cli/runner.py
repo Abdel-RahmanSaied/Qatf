@@ -148,6 +148,7 @@ def _finish_preflight(args: argparse.Namespace) -> str | None:
 CLIP_OPTIONS = {
     "clips": "--clips", "min_len": "--min-len", "max_len": "--max-len",
     "finish": "--finish", "music": "--no-music", "font": "--font",
+    "template": "--template",
     "per_line": "--per-line", "caption_style": "--caption-style",
     "no_captions": "--no-captions", "ten_bit": "--10bit",
 }
@@ -587,6 +588,7 @@ def run(args: argparse.Namespace) -> int:
             video, clips, words, args.out, work,
             root=settings.motion_root, url=settings.motion_url,
             opts=pipeline.finish.FinishOptions(
+                template=args.template,
                 mode=args.reframe, codec=args.codec, preset=args.preset,
                 crf=args.crf, resolution=args.resolution, music=args.music,
                 source_title=fetched.title[:SOURCE_TITLE_MAX] if fetched else "",

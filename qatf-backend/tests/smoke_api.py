@@ -1368,12 +1368,14 @@ with TestClient(create_app(settings=SETTINGS)) as fclient:
 
     r = fclient.post("/jobs", json={"path": "talk.mp4", "clips": 2, "language": "ar",
                                     "auto_render": False, "finish": "template",
+                                    "template": "pulse",
                                     "channel_handle": "@qatf.team", "music": False})
     tid = r.json()["id"]
     check("finish=template is accepted", r.status_code == 202, r.text[:160])
     got = fclient.get(f"/jobs/{tid}").json()["options"]
     check("finish, handle and music round-trip through GET /jobs/{id}",
-          got["finish"] == "template" and got["channel_handle"] == "@qatf.team"
+          got["finish"] == "template" and got["template"] == "pulse"
+          and got["channel_handle"] == "@qatf.team"
           and got["music"] is False, str(got))
     wait(fclient, tid, {"planned", "failed"})
 
@@ -1784,7 +1786,9 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
     words = jc.get(f"/jobs/{hand['id']}/transcript").json()["words"]
     words[30]["text"] = "BYHAND"
     jc.put(f"/jobs/{hand['id']}/transcript", json={"words": words})
-    hand = rerender(hand["id"], {**hand["options"], "finish": "template"})
+    hand = rerender(hand["id"], {**hand["options"], "finish": "template", "template": "cinema"})
+    check("a new look reaches every clip in a remake",
+          bool(MANIFESTS) and all(m["template"] == "cinema" for m in MANIFESTS))
     t = jc.get(f"/jobs/{hand['id']}/transcript").json()
     check("a job switched to template at render time gets both passes",
           hand["finish_used"] == "template" and len(SPELL_CALLS) == 1 and len(ASK_CALLS) == 1,

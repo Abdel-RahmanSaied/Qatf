@@ -14,6 +14,7 @@ from ..core.constants import (
     DEFAULT_FONT,
     DEFAULT_TRACK_TIER,
     FINISH_STYLES,
+    FINISH_TEMPLATES,
     HANDLE_PATTERN,
     PILL_FONT,
     PROMO_SECONDS,
@@ -182,6 +183,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "Needs QATF_MOTION_URL and QATF_MOTION_ROOT, and -o "
                          "inside that root; an unreachable service falls back to "
                          "captions, with a warning.")
+    ap.add_argument("--template", choices=FINISH_TEMPLATES, default=FINISH_TEMPLATES[0],
+                    help="visual style for --finish template (default: saffron)")
     ap.add_argument("--channel-handle", type=handle, default=None, metavar="@HANDLE",
                     help="shown on the end card of a Finished clip or a promo")
     ap.add_argument("--no-music", dest="music", action="store_false",

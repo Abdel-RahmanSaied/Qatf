@@ -3,7 +3,8 @@ import { AbsoluteFill, staticFile } from "remotion";
 import { BigLine } from "./BigLine";
 import { captionWidth, Captions } from "./Captions";
 import { EndCard, Title } from "./Cards";
-import { SAFFRON, useFontReady } from "./look";
+import { ClipArt, looks } from "./ClipArt";
+import { useFontReady } from "./look";
 import type { Manifest } from "./manifest.mjs";
 import { Speaker } from "./Speaker";
 import { timeline } from "./timeline";
@@ -16,7 +17,7 @@ export type FinishedProps = { manifest: Manifest };
  */
 export const Finished = ({ manifest }: FinishedProps) => {
   const ready = useFontReady();
-  return <AbsoluteFill style={{ background: SAFFRON }}>{ready ? <Scene m={manifest} /> : null}</AbsoluteFill>;
+  return <AbsoluteFill style={{ background: looks[manifest.template].paper }}>{ready ? <Scene m={manifest} /> : null}</AbsoluteFill>;
 };
 
 /** Everything that measures text, so it is only ever mounted once the font is in. */
@@ -27,11 +28,12 @@ const Scene = ({ m }: { m: Manifest }) => {
   const lastFrame = m.media?.last_frame ?? staticFile(m.last_frame);
   return (
     <>
+      <ClipArt template={m.template} t={t} />
       <Title m={m} t={t} />
-      <Speaker t={t} face={m.face} video={video} lastFrame={lastFrame} />
+      <Speaker t={t} template={m.template} face={m.face} video={video} lastFrame={lastFrame} />
       <BigLine m={m} t={t} />
       <Captions m={m} t={t} />
-      {m.end_card ? <EndCard end={m.end_card} t={t} rtl={m.direction === "rtl"} /> : null}
+      {m.end_card ? <EndCard template={m.template} end={m.end_card} t={t} rtl={m.direction === "rtl"} /> : null}
     </>
   );
 };

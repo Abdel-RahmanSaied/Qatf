@@ -387,7 +387,8 @@ def check_encoding(codec: str, preset: str) -> None:
 def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Path,
                    fps: float, timing_source: str, pauses, face: dict,
                    end_card: dict | None, scale: float, codec: str, crf: int,
-                   preset: str, music: bool, captions: bool = True) -> dict:
+                   preset: str, music: bool, captions: bool = True,
+                   template: str = FINISH_TEMPLATES[0]) -> dict:
     """The JSON document the motion service renders one clip from.
 
     Pure apart from resolving paths. `words` are the corrected caption words
@@ -401,6 +402,8 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
     `captions=False` (the job's own option) marks every word as not captioned.
     The words stay: the big lines are drawn from them, and are not captions."""
     check_encoding(codec, preset)
+    if template not in FINISH_TEMPLATES:
+        raise FinishOptionInvalid(f"template: one of {', '.join(FINISH_TEMPLATES)}")
     duration = round(clip.end - clip.start, 3)
     rel: list[Word] = []
     for w in shown_words(clip, words):
@@ -423,7 +426,7 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
     clip_direction = direction(rel)
     manifest = {
         "version": MANIFEST_VERSION,
-        "template": FINISH_TEMPLATES[0],
+        "template": template,
         "fps": float(fps),
         "video": rel_to_root(paths.prep, root),
         "audio": rel_to_root(paths.voice, root),
@@ -741,6 +744,7 @@ class FinishOptions:
     ten_bit: bool
     captions: bool
     fallback: dict
+    template: str = FINISH_TEMPLATES[0]
 
 
 @dataclass
@@ -873,7 +877,7 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
         end_card=card, scale=scale,
         codec="h264" if reencode else opts.codec,
         crf=K.REENCODE_CRF if reencode else opts.crf,
-        preset=opts.preset, music=opts.music, captions=opts.captions)
+        preset=opts.preset, music=opts.music, captions=opts.captions, template=opts.template)
     result = motion.render(url, manifest, on_progress=on_progress, should_stop=should_stop)
     paths.out.parent.mkdir(parents=True, exist_ok=True)
     with _step("the finished video and its sound could not be put together"):

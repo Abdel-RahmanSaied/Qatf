@@ -273,6 +273,7 @@ Frame rate is never forced. The source rate is preserved — see
 | Flag | Default | |
 | --- | --- | --- |
 | `--finish {captions,template}` | `captions` | `template` makes each clip ready to post |
+| `--template {saffron,pulse,cinema}` | `saffron` | Style for Finished clips. Pick rounded cards, bold kinetic text or slow camera moves with gold highlights. |
 | `--channel-handle @HANDLE` | — | shown on the end card: `@` then 1–30 English letters, digits, `.`, `_` or `-` |
 | `--no-music` | off | leave the music out |
 
@@ -291,7 +292,7 @@ A separate service draws these clips, so it needs two things first:
 ```bash
 export QATF_MOTION_URL=http://localhost:3001
 export QATF_MOTION_ROOT=$PWD
-qatf talk.mov -o reels/ --language ar --finish template --channel-handle @yourchannel
+qatf talk.mov -o reels/ --language ar --finish template --template pulse --channel-handle @yourchannel
 ```
 
 **What stops the run, and what does not.** Without `QATF_MOTION_ROOT`, or with `-o`

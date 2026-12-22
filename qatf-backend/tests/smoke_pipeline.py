@@ -5054,14 +5054,14 @@ def _hand_edits(out):
         {"index": 3, "was": "رابع", "text": "يدوي"}]}), encoding="utf-8")
 
 
-_code, _o = _go(["--finish", "template", "--channel-handle", "@me",
+_code, _o = _go(["--finish", "template", "--template", "pulse", "--channel-handle", "@me",
                  "--resolution", "1080p"], pre=_hand_edits)
 _fa = _calls["finish_all"][0] if _calls["finish_all"] else {}
 _fo = _fa.get("opts")
 check("a Finished run calls finish_all once and not render_all",
       _code == 0 and len(_calls["finish_all"]) == 1 and not _calls["render_all"])
 check("FinishOptions carries the run's choices",
-      _fo is not None and _fo.mode == "crop" and _fo.codec == "h265"
+      _fo is not None and _fo.template == "pulse" and _fo.mode == "crop" and _fo.codec == "h265"
       and _fo.crf == 20 and _fo.resolution == "1080p" and _fo.music is True
       and _fo.handle == "@me" and _fo.ten_bit is False and _fo.captions is True
       and _fo.timing_source == "asr" and _fo.source_title == "" and _fo.tracks is None)
