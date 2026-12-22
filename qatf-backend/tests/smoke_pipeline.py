@@ -5602,6 +5602,16 @@ check("a piece whose only word was edited away is refused",
       == "piece 3 has no words left in it")
 check("so is a piece with no length",
       _refusal([Piece(5.0, 5.0)], [Word("x", 5.0, 5.0)]) == "piece 1 has no words left in it")
+_TOO_LONG = "the promo is longer than 120 seconds: shorten a piece or leave one out"
+check("a promo longer than the service draws is refused, holds included",
+      _refusal([Piece(10.0, 130.0)]) == _TOO_LONG and _refusal([Piece(10.0, 129.5)]) == "")
+check("so is one with no end at all",
+      _refusal([Piece(10.0, float("inf"))]) == _TOO_LONG)
+check("more pieces than the service draws are refused",
+      _refusal(_four[:1] * 15) == "the promo has more than 14 pieces"
+      and _refusal(_four[:1] * 14) == "")
+check("a second beat is refused",
+      _refusal([_four[1], _four[0], _four[1]]) == "only one piece can be the beat")
 check("nothing to search for is refused, and blanks are nothing",
       _refusal(_four, series=" ", handle="", title=" ") == _NOTHING)
 
@@ -5648,6 +5658,36 @@ check("each text has its own direction",
       [_pm[k] for k in ("direction", "hook_direction", "title_direction")]
       == ["ltr", "ltr", "rtl"])
 check("the end card's hint is the handle", _pm["search"] == "Search YouTube: @me")
+_LABEL = "the length label must look like 9:03 or 1:02:03, or be left empty"
+
+
+def _with_label(label):
+    try:
+        promo_render.check_renderable(_dc.replace(_pplan, length_label=label), _pw,
+                                      series="S", handle=None)
+    except PromoNotReady as exc:
+        return str(exc)
+    return ""
+
+
+check("a length label the service would refuse is refused",
+      [_with_label(x) for x in ("9:03", "1:02:03", "", "9 min", "9:03\n", "123:00")]
+      == ["", "", "", _LABEL, _LABEL, _LABEL])
+try:
+    promo_render.build_manifest(PromoPlan([Piece(10.0, 129.6)]), _pw,
+                                **{**_mkw, "fps": 60000 / 1001, "holds": [0.4]})
+    _over = ""
+except PromoNotReady as _exc:
+    _over = str(_exc)
+check("and so is a promo whose last frame is what makes it too long", _over == _TOO_LONG, _over)
+_mjs = Path(__file__).resolve().parents[2] / "qatf-motion/src/promo-manifest.mjs"
+if _mjs.is_file():                      # the backend's own image does not hold it
+    _js = _mjs.read_text(encoding="utf-8")
+    _limits = [int(re.search(rf"const {n} = (\d+);", _js)[1])
+               for n in ("MAX_PROMO", "MAX_CUTS", "MAX_HOLD")]
+    check("the limits are the service's own",
+          _limits[:2] == [K.PROMO_MAX_SECONDS, K.PROMO_MAX_PIECES]
+          and max(K.BEAT_HOLD, K.LAST_HOLD) <= _limits[2], str(_limits))
 check("a thumbnail is named only when there is one",
       promo_render.build_manifest(_pplan, _pw, **{**_mkw, "thumbnail": True})["thumbnail"]
       == _PP.thumb.relative_to(_pwork).as_posix())
@@ -5670,8 +5710,10 @@ for _seed in range(400):
     _digits = _rr.choice([2, 2, 6])
     _seven = [Piece(_a := round(k * 10 + _rr.uniform(0, 3), _digits),
                     round(_a + _rr.uniform(0.5, 6), _digits), beat=k == 4) for k in range(7)]
-    # a word on each piece's very first instant, as a caption track gives
-    _w7 = [Word(f"w{k}", p.start, p.start + 0.3) for k, p in enumerate(_seven)]
+    # a word on each piece's very first instant, as a caption track gives, and some
+    # of them over before the frame the piece is cut on
+    _w7 = [Word(f"w{k}", p.start, p.start + _rr.choice([0.3, 0.004]))
+           for k, p in enumerate(_seven)]
     _h, _sum, _cut_on = promo_render.holds_for(_seven), 0, []
     for _p, _hold, _at in zip(_seven, _h, promo_render.starts_for(_seven, _h), strict=True):
         _cut_on.append(_sum)
@@ -5684,8 +5726,9 @@ for _seed in range(400):
     _told = [_js_frame(c["at"], _rate) for c in _m7["cuts"]]
     if _told != _cut_on or _js_frame(_m7["duration"], _rate) != _sum:
         _off.append(_seed)
-    _strays += sum(_js_frame(w["start"], _rate) < f
-                   for w, f in zip(_m7["words"], _told, strict=True))
+    # `pieceOf` in promo-schedule.mjs: by its start, unless it is over by the cut
+    _strays += sum(_js_frame(w["start"], _rate) < f or (f > 0 and w["end"] <= c["at"])
+                   for w, f, c in zip(_m7["words"], _told, _m7["cuts"], strict=True))
 check("the template changes piece on the very frame ffmpeg cut", not _off and _ties > 20,
       f"{len(_off)} promos off, {_ties} ties")
 check("and a piece's first word is never told to be in the piece before", _strays == 0,
@@ -5715,11 +5758,11 @@ class _Render:
     """`render_promo` with ffmpeg, the detector and the service faked."""
 
     def __init__(self, *, ready=True, fail=None, drawn=True, short=None, card=(),
-                 at_run=None, faces=()):
+                 at_run=None, faces=(), source=100.0, long=None):
         self.cmds, self.manifests, self.progress = [], [], []
         self.ready, self.fail, self.drawn, self.short = ready, fail, drawn, short
         self.card, self.at_run, self.faces = list(card), at_run, list(faces)
-        self.thumb = None
+        self.thumb, self.source, self.long = None, source, long
 
     def run(self, cmd, quiet=True, on_output=None):
         self.cmds.append(cmd)
@@ -5733,10 +5776,14 @@ class _Render:
         """What ffprobe would say: right, unless `short` names a piece with no picture
         in it, or the join."""
         name = Path(path).name
+        if name == "in.mov":
+            return self.source
         frames = [60, 117, 45, 42]            # _four at 29.97
         if name == "video.mp4":
             return (sum(frames) - (40 if self.short == "join" else 0)) / _fps
         number = int(name[6:8])
+        if number == self.long:
+            return frames[number - 1] / _fps + 1
         return None if number == self.short else frames[number - 1] / _fps
 
     def draw(self, url, manifest, *, on_progress=None, should_stop=None, timeout=0):
@@ -5832,8 +5879,8 @@ check("the face is the middle one of those found, and a piece without one has no
       str(_r.manifests[0]["face"]))
 
 
-def _refused(label, kind, text="", plan=None, stop=None, ready=True, **kw):
-    r = _Render(ready=ready)
+def _refused(label, kind, text="", plan=None, stop=None, ready=True, source=100.0, **kw):
+    r = _Render(ready=ready, source=source)
     exc = r.go(plan, should_stop=stop, **kw)
     check(f"{label}: refused, nothing run, and the promo already there is kept",
           type(exc) is kind and text in str(exc) and r.cmds == [] and r.manifests == []
@@ -5857,7 +5904,23 @@ _refused("a reframe Finished refuses", finish.FinishOptionInvalid, "reframe",
 _refused("a source too fast for the template", errors.FrameRateUnsupported, fps=_too_fast)
 _refused("files outside the shared folder", errors.MotionRootMismatch,
          root=Path(tempfile.mkdtemp()))
-_refused("a thumbnail that is gone", FileNotFoundError, thumbnail=_rroot / "gone.jpg")
+_refused("a thumbnail that is gone", PromoNotReady, "the thumbnail could not be read",
+         thumbnail=_rroot / "gone.jpg")
+check("and the reason does not say where it was", "gone.jpg" not in str(
+    _Render().go(thumbnail=_rroot / "gone.jpg")))
+_refused("a promo over the service's length", PromoNotReady, "longer than 120 seconds",
+         plan=PromoPlan([_four[0], Piece(20.0, 141.0)], episode_title="T"), source=500.0)
+_refused("a promo with two beats", PromoNotReady, "only one piece can be the beat",
+         plan=PromoPlan([_four[1], _four[1]], episode_title="T"))
+_refused("a quality out of range", finish.FinishOptionInvalid, "crf: 0 to 51",
+         opts=_dc.replace(_ropts, crf=52))
+_refused("a piece that starts past the end of the source", PromoNotReady,
+         "piece 4 is past the end of the video", source=39.0)
+_refused("one that starts after its last frame", PromoNotReady,
+         "piece 4 is past the end of the video", source=40.01)
+check("a piece that only runs past the end is not refused",
+      _Render(source=40.5).go() is None)
+check("nor is any when the source's length is not known", _Render(source=None).go() is None)
 
 
 def _failed(label, kind, r, text="", ran_last=None, **kw):
@@ -5891,7 +5954,11 @@ _failed("a piece past the end of the video", PromoNotReady, _r,
 _r2 = _Render(short="join")
 _failed("a join that came out short", errors.CommandFailed, _r2, "not as long",
         "video.mp4")
-check("and nothing was drawn for either", _r.manifests == _r2.manifests == [])
+_r3 = _Render(long=2)
+_failed("a piece that came out too long is not called past the end", errors.CommandFailed,
+        _r3, "piece 2 was not cut to its length", "piece-04.wav")
+check("and nothing was drawn for any of them",
+      _r.manifests == _r2.manifests == _r3.manifests == [])
 
 _saved_device = os.environ.get("QATF_ENCODER")
 _saved_gpu = encode.gpu_encoder_works

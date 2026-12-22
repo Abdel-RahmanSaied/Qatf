@@ -483,6 +483,11 @@ PROMO_END_SECONDS = 5.0
 #: The closest the promo template zooms in.
 PROMO_ZOOM_MAX = 1.4
 PROMO_OUTPUT = "promo.mp4"
+#: The most the motion service draws: seconds of speech and holds, and pieces.
+#: `MAX_PROMO` and `MAX_CUTS` in `qatf-motion/src/promo-manifest.mjs`; change both
+#: or neither.
+PROMO_MAX_SECONDS = 120
+PROMO_MAX_PIECES = 14
 #: The end of a promo's mix. The boom lands on a spoken word, and the two together
 #: can clip. 0.84 is -1.5 dBFS, the peak `VOICE_LOUDNORM` aims at, so a voice on
 #: its own is left alone. `level=0` is no make-up gain, and `latency=1` takes back

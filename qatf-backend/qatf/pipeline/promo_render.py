@@ -18,6 +18,7 @@ each piece by itself would let the errors add up instead.
 
 from __future__ import annotations
 
+import re
 import shutil
 import statistics
 from collections.abc import Callable
@@ -228,17 +229,38 @@ def search_text(handle: str | None, series: str | None, direction: str) -> str:
     return f"{PROMO_LABELS['rtl' if direction == 'rtl' else 'ltr']['search']} {name}"
 
 
+#: `LENGTH_LABEL` in `qatf-motion/src/promo-manifest.mjs`.
+_LENGTH_LABEL = re.compile(r"\d{1,2}(:\d{2}){1,2}")
+
+
+def _check_length(seconds: float) -> None:
+    if seconds > K.PROMO_MAX_SECONDS:
+        raise PromoNotReady(f"the promo is longer than {K.PROMO_MAX_SECONDS} seconds: "
+                            "shorten a piece or leave one out")
+
+
 def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
                      handle: str | None) -> None:
     """Raise `PromoNotReady` when the plan cannot become a promo in full. A piece is
-    named by its number in playing order, never by its words."""
+    named by its number in playing order, never by its words.
+
+    What the service would refuse is refused here too: its own answer comes after
+    every piece has been cut, and names a field instead of the trouble."""
     if not plan.pieces:
         raise PromoNotReady("the promo has no pieces")
+    if len(plan.pieces) > K.PROMO_MAX_PIECES:
+        raise PromoNotReady(f"the promo has more than {K.PROMO_MAX_PIECES} pieces")
     for number, p in enumerate(plan.pieces, 1):
         if p.start is None or p.end is None:
             raise PromoNotReady(f"piece {number} is not placed")
         if not p.end > p.start or not promo.piece_text(p, words):
             raise PromoNotReady(f"piece {number} has no words left in it")
+    if sum(p.beat for p in plan.pieces) > 1:
+        raise PromoNotReady("only one piece can be the beat")
+    _check_length(promo.total_seconds(plan.pieces) + sum(holds_for(plan.pieces)))
+    if plan.length_label and not _LENGTH_LABEL.fullmatch(plan.length_label):
+        raise PromoNotReady("the length label must look like 9:03 or 1:02:03, "
+                            "or be left empty")
     if not any((text or "").strip() for text in (plan.episode_title, series, handle)):
         raise PromoNotReady("the end card gives nothing to search for: add a title, "
                             "a show name or a channel handle")
@@ -262,13 +284,17 @@ def build_manifest(plan: PromoPlan, words: list[Word], *, paths: PromoPaths, roo
         if after <= first:
             raise PromoNotReady(f"piece {number} is shorter than one frame")
     *cuts, duration = [round(mark / fps, 3) for mark in marks]
+    _check_length(duration)             # again: the last frame can end past the limit
     timed = []
     for piece, at, cut in zip(plan.pieces, starts_for(plan.pieces, holds), cuts, strict=True):
         for w in _piece_words(words, piece, at):
             # A cut can move up to half a frame later than its piece's first word,
             # which the template would then count as the piece before's.
-            start = max(cut, round(w.start, 3))
-            timed.append(Word(w.text, start, max(start, round(w.end, 3))))
+            start, end = max(cut, round(w.start, 3)), round(w.end, 3)
+            # Nor may it be over by the cut, which means the same to the template.
+            if end <= cut:
+                end = round(cut + 0.001, 3)
+            timed.append(Word(w.text, start, max(start, end)))
     direction = finish.direction(timed)
     manifest = {
         "version": finish.MANIFEST_VERSION,
@@ -416,10 +442,27 @@ def _cut_pieces(video: Path, pieces: list[Piece], paths: PromoPaths, *,
             run(builds[i](False))
 
 
-def _has_frames(path: Path, frames: int, fps: float) -> bool:
-    """Whether a video is as long as `frames` frames, give or take one."""
-    seconds = probe_duration(path)
-    return seconds is not None and abs(seconds * fps - frames) <= 1.5
+def _frames_off(path: Path, frames: int, fps: float) -> int:
+    """-1 for a video that is empty or shorter than `frames` frames, 1 for a longer
+    one, and 0 for one that is right, give or take a frame."""
+    off = (probe_duration(path) or 0.0) * fps - frames
+    return 0 if abs(off) <= 1.5 else (1 if off > 0 else -1)
+
+
+def _check_inside(video: Path, pieces: list[Piece], fps: float) -> None:
+    """Refuse a piece that starts after the source's last frame. One that only runs
+    past the end is fine: it ends frozen and silent. A source that does not say how
+    long it is, or says it wrong, is left to `_join`."""
+    seconds = probe_duration(video)
+    if seconds is None:
+        return
+    for number, p in enumerate(pieces, 1):
+        if p.start > seconds - 1 / fps:
+            raise _past_the_end(number)
+
+
+def _past_the_end(number: int) -> PromoNotReady:
+    return PromoNotReady(f"piece {number} is past the end of the video")
 
 
 def _join(paths: PromoPaths, marks: list[int], fps: float) -> None:
@@ -431,11 +474,14 @@ def _join(paths: PromoPaths, marks: list[int], fps: float) -> None:
     which one it is, and a join that opens with such a file fails without saying."""
     for number, (path, (first, after)) in enumerate(
             zip(paths.pieces_video, pairwise(marks), strict=True), 1):
-        if not _has_frames(path, after - first, fps):
-            raise PromoNotReady(f"piece {number} is past the end of the video")
+        off = _frames_off(path, after - first, fps)
+        if off < 0:
+            raise _past_the_end(number)
+        if off > 0:
+            raise CommandFailed(f"piece {number} was not cut to its length")
     join_video, *rest = join_cmds(paths)
     run(join_video)
-    if not _has_frames(paths.video, marks[-1], fps):
+    if _frames_off(paths.video, marks[-1], fps):
         raise CommandFailed("the joined pieces are not as long as the promo should be")
     for cmd in rest:
         run(cmd)
@@ -463,6 +509,8 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
     finish.check_encoding(opts.codec, opts.preset)
     if opts.mode not in REFRAME_MODES:
         raise FinishOptionInvalid(f"reframe: one of {', '.join(REFRAME_MODES)}")
+    if not 0 <= opts.crf <= 51:
+        raise FinishOptionInvalid("crf: 0 to 51")
     if not motion.probe_ready(url):
         raise MotionNotAvailable("the motion service is not ready, and a promo cannot "
                                  "be made without it")
@@ -474,6 +522,7 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
     pieces = plan.pieces
     paths = promo_paths(work, out_dir, len(pieces))
     fps = probe_fps(video)
+    _check_inside(video, pieces, fps)
     holds = holds_for(pieces)
     reencode = opts.codec == "h265" and finish.FINISH_H265_ROUTE == "reencode"
     manifest = build_manifest(
@@ -492,7 +541,11 @@ def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
     try:
         own.mkdir(parents=True, exist_ok=True)
         if thumbnail is not None:
-            shutil.copyfile(thumbnail, paths.thumb)
+            try:
+                shutil.copyfile(thumbnail, paths.thumb)
+            except OSError:
+                # Its own message names the file, and where the server keeps it.
+                raise PromoNotReady("the thumbnail could not be read") from None
         paths.out.unlink(missing_ok=True)
         try:
             w, h = (even(round(side * scale)) for side in (K.TARGET_W, K.TARGET_H))
