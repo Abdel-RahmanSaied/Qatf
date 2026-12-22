@@ -205,6 +205,8 @@ def _refusal(status: int, info: dict) -> MotionFailed:
     field = info.get("field")
     if status == 422 and isinstance(field, str) and _FIELD.fullmatch(field):
         text += f": invalid manifest, field {field}"
+        if field == "template":
+            text += ". It is older than this server; rebuild its image"
     return MotionFailed(text)
 
 

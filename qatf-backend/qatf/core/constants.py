@@ -483,6 +483,12 @@ PROMO_END_SECONDS = 5.0
 #: The closest the promo template zooms in.
 PROMO_ZOOM_MAX = 1.4
 PROMO_OUTPUT = "promo.mp4"
+#: The end of a promo's mix. The boom lands on a spoken word, and the two together
+#: can clip. 0.84 is -1.5 dBFS, the peak `VOICE_LOUDNORM` aims at, so a voice on
+#: its own is left alone. `level=0` is no make-up gain, and `latency=1` takes back
+#: the delay of its look-ahead. Measured on the delivered AAC: mixes that came
+#: out at +0.8 and +1.2 dBTP without it come out at -1.1 and -1.2.
+PROMO_LIMITER = "alimiter=limit=0.84:level=0:latency=1"
 #: The largest thumbnail accepted, and the box it is scaled down into.
 MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024
 THUMBNAIL_BOX = (1280, 720)

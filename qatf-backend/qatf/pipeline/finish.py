@@ -658,7 +658,7 @@ def _text_pass_failed(what: str, exc: Exception) -> str:
     return "it stopped on an unexpected error"
 
 
-def _spelling_pass(baseline: list[Word], work: Path, scope: str, settings) -> dict:
+def spelling_pass(baseline: list[Word], work: Path, scope: str, settings) -> dict:
     """Ask for spelling fixes and store the ones the guard kept.
 
     Any exception is a note: provider SDKs raise classes of their own, and
@@ -697,7 +697,7 @@ def prepare_texts(baseline: list[Word], clips: list[Clip], *, work: Path, scope:
     the emphasis call could lose the report to a restart."""
     spelling = None
     if not edits.spelling_done(work, scope):
-        spelling = _spelling_pass(baseline, work, scope, settings)
+        spelling = spelling_pass(baseline, work, scope, settings)
         if on_spelling:
             on_spelling(spelling)
     words = reload_words()

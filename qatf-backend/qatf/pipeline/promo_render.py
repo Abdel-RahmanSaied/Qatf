@@ -1,8 +1,9 @@
-"""Stages 5d and 5f for a promo — cut, hold, join, describe, deliver.
+"""Stage 5 for a promo — cut, hold, join, describe, draw, deliver.
 
-Command-shaped: every function returns numbers, a manifest or ffmpeg commands, and
-runs none of them. Two also write to disk: `piece_cmds` creates the folder its
-commands write into, and `join_cmds` that and the two lists ffmpeg joins from.
+`render_promo`, at the end, runs it all. Everything above it is command-shaped:
+it returns numbers, a manifest or ffmpeg commands, and runs none of them. Two also
+write to disk: `piece_cmds` creates the folder its commands write into, and
+`join_cmds` that and the two lists ffmpeg joins from.
 
 The pieces of the plan become one muted vertical video and one voice track on the
 promo's own timeline, and `build_manifest` describes them to the motion service,
@@ -17,16 +18,28 @@ each piece by itself would let the errors add up instead.
 
 from __future__ import annotations
 
+import shutil
+import statistics
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 
 from ..core import constants as K
 from ..core.constants import PROMO_LABELS, PROMO_OUTPUT
-from ..core.errors import PromoNotReady
-from ..core.types import Clip, Piece, PromoPlan, Word
-from . import emphasis, finish, promo
-from .encode import filtergraph
+from ..core.errors import (
+    CommandFailed,
+    FinishOptionInvalid,
+    MotionFailed,
+    MotionNotAvailable,
+    MotionStopped,
+    PromoNotReady,
+)
+from ..core.types import Clip, Piece, PromoPlan, Track, Word
+from ..core.utils import log, probe_duration, probe_fps, run
+from . import detect, emphasis, encode, finish, framing, motion, promo
+from .encode import REFRAME_MODES, even, filtergraph
 
 TEMPLATE = "promo"
 
@@ -86,8 +99,29 @@ def starts_for(pieces: list[Piece], holds: list[float]) -> list[float]:
     starts, at = [], 0.0
     for piece, hold in zip(pieces, holds, strict=True):
         starts.append(at)
-        at += _clip(piece).duration + hold
+        # Added in the order `piece_cmds` adds them. In another order the sums can
+        # differ in their last bit, and a time half way between two frames then
+        # rounds to one of them here and to the other there.
+        at = at + _clip(piece).duration + hold
     return starts
+
+
+def frame_marks(pieces: list[Piece], holds: list[float], fps: float) -> list[int]:
+    """The frame each piece starts on, and then the one the last piece ends on: what
+    `piece_cmds` cuts, by the same rounding."""
+    starts = starts_for(pieces, holds)
+    end = starts[-1] + _clip(pieces[-1]).duration + holds[-1]
+    return [round(t * fps) for t in (*starts, end)]
+
+
+def _piece_words(words: list[Word], piece: Piece, at: float) -> list[Word]:
+    """One piece's words, in promo time, for a piece that starts at `at`."""
+    clip, out = _clip(piece), []
+    for w in finish.shown_words(clip, words):
+        start, end = (at + min(max(t - clip.start, 0.0), clip.duration)
+                      for t in (w.start, w.end))
+        out.append(Word(w.text, start, max(start, end)))
+    return out
 
 
 def retime(words: list[Word], pieces: list[Piece], holds: list[float]) -> list[Word]:
@@ -95,14 +129,8 @@ def retime(words: list[Word], pieces: list[Piece], holds: list[float]) -> list[W
 
     Which words is Finished's rule: a blanked one is left out, a stutter stays. A
     word is kept inside its piece's speech, so none reaches into a hold."""
-    out = []
-    for piece, at in zip(pieces, starts_for(pieces, holds), strict=True):
-        clip = _clip(piece)
-        for w in finish.shown_words(clip, words):
-            start, end = (at + min(max(t - clip.start, 0.0), clip.duration)
-                          for t in (w.start, w.end))
-            out.append(Word(w.text, start, max(start, end)))
-    return out
+    return [w for piece, at in zip(pieces, starts_for(pieces, holds), strict=True)
+            for w in _piece_words(words, piece, at)]
 
 
 # -- stage 5d: cut, hold and join ------------------------------------------------
@@ -223,11 +251,24 @@ def build_manifest(plan: PromoPlan, words: list[Word], *, paths: PromoPaths, roo
     """The JSON document the motion service renders a promo from.
 
     `words` is the whole transcript, in the episode's time. `duration` is speech and
-    holds; the template adds the end card's seconds itself."""
+    holds; the template adds the end card's seconds itself.
+
+    It and the cuts are the times of the frames really cut. The template works out
+    its own frame from each, and JavaScript rounds a half up where Python rounds it to
+    even: sent the exact time, it could change the zoom a frame off the picture."""
     finish.check_encoding(codec, preset)
-    starts = starts_for(plan.pieces, holds)
-    timed = [Word(w.text, round(w.start, 3), round(w.end, 3))
-             for w in retime(words, plan.pieces, holds)]
+    marks = frame_marks(plan.pieces, holds, fps)
+    for number, (first, after) in enumerate(pairwise(marks), 1):
+        if after <= first:
+            raise PromoNotReady(f"piece {number} is shorter than one frame")
+    *cuts, duration = [round(mark / fps, 3) for mark in marks]
+    timed = []
+    for piece, at, cut in zip(plan.pieces, starts_for(plan.pieces, holds), cuts, strict=True):
+        for w in _piece_words(words, piece, at):
+            # A cut can move up to half a frame later than its piece's first word,
+            # which the template would then count as the piece before's.
+            start = max(cut, round(w.start, 3))
+            timed.append(Word(w.text, start, max(start, round(w.end, 3))))
     direction = finish.direction(timed)
     manifest = {
         "version": finish.MANIFEST_VERSION,
@@ -238,11 +279,11 @@ def build_manifest(plan: PromoPlan, words: list[Word], *, paths: PromoPaths, roo
         "output": finish.rel_to_root(paths.motion, root),
         "sfx": finish.rel_to_root(paths.sfx, root),
         "frame": finish.rel_to_root(paths.first_frame, root),
-        "duration": round(promo.total_seconds(plan.pieces) + sum(holds), 3),
+        "duration": duration,
         "words": finish.manifest_words(timed),
         "timing_source": str(timing_source),
-        "cuts": [{"at": round(at, 3), "beat": bool(p.beat)}
-                 for at, p in zip(starts, plan.pieces, strict=True)],
+        "cuts": [{"at": cut, "beat": bool(p.beat)}
+                 for cut, p in zip(cuts, plan.pieces, strict=True)],
         "holds": [round(h, 3) for h in holds],
         "face": {"x": float(face["x"]), "y": float(face["y"]),
                  "source": str(face.get("source", ""))},
@@ -274,9 +315,212 @@ def deliver_cmd(paths: PromoPaths, *, duration: float, codec: str, preset: str,
                 crf: int, reencode: bool) -> list[str]:
     """The drawn promo with the voice and the two sounds, as `finish.deliver_cmd`
     makes a clip. `duration` includes the end card. The sounds are not ducked: they
-    are meant to be heard over the voice, and there are only two."""
+    are meant to be heard over the voice, and there are only two. A limiter keeps
+    the sum from clipping."""
     graph = (f"{finish.padded_voice(duration)}[voice];"
-             "[voice][2:a]amix=inputs=2:normalize=0:duration=first[a]")
+             "[voice][2:a]amix=inputs=2:normalize=0:duration=first,"
+             f"{K.PROMO_LIMITER}[a]")
     return finish.mux_cmd(paths.motion, [paths.voice, paths.sfx], graph, paths.out,
                           duration=duration, codec=codec, preset=preset, crf=crf,
                           reencode=reencode)
+
+
+# -- the render ----------------------------------------------------------------------
+
+#: What each piece is drawn at, over the output size: room for the closest zoom.
+PROMO_PREP_SCALE = max(K.PREP_SCALE, K.PROMO_ZOOM_MAX)
+
+
+@dataclass
+class PromoOptions:
+    """What a promo's render needs to know beyond the plan and the words.
+
+    `src` is the source's width and height. `track_tier` is read under `track` only."""
+
+    mode: str
+    codec: str
+    preset: str
+    crf: int
+    resolution: str
+    series: str | None
+    handle: str | None
+    timing_source: str
+    src: tuple[int, int]
+    track_tier: str = K.DEFAULT_TRACK_TIER
+
+
+def _halt(should_stop: Callable[[], bool] | None) -> None:
+    if should_stop and should_stop():
+        raise MotionStopped("the render was stopped")
+
+
+def _face(video: Path, pieces: list[Piece], work: Path, opts: PromoOptions) -> dict:
+    """The one point every zoom goes in on: the middle of the faces found, a piece
+    each. A piece where none was found says nothing about where the face is."""
+    points = [finish.face_centre(video, _clip(p), work, mode=opts.mode, src=opts.src)
+              for p in pieces]
+    found = [p for p in points if p["source"] != "default"]
+    if not found:
+        return points[0]
+    return {"x": round(statistics.median(p["x"] for p in found), 3),
+            "y": round(statistics.median(p["y"] for p in found), 3),
+            "source": found[0]["source"]}
+
+
+def _tracks(video: Path, pieces: list[Piece], work: Path,
+            opts: PromoOptions) -> list[Track | None]:
+    """A crop path for each piece under `track`. A missing detector raises, as it does
+    for a clip: a centre crop is not what was asked for."""
+    if opts.mode != "track":
+        return [None] * len(pieces)
+    clips = [_clip(p) for p in pieces]
+    dets, detector = detect.detections_for(video, clips, work, tier=opts.track_tier)
+    width = framing.crop_width(*opts.src)
+    return [framing.solve(dets, c, width, detector=detector, tier=opts.track_tier)
+            for c in clips]
+
+
+def _cut_pieces(video: Path, pieces: list[Piece], paths: PromoPaths, *,
+                holds: list[float], fps: float, tracks: list[Track | None],
+                size: tuple[int, int], opts: PromoOptions,
+                should_stop: Callable[[], bool] | None) -> None:
+    """Every piece's video and voice."""
+    builds: list[Callable[[bool], list[str]]] = []
+    on_card: list[bool] = []            # what each piece's video was last tried on
+    for i, (piece, at) in enumerate(zip(pieces, starts_for(pieces, holds), strict=True)):
+        _halt(should_stop)
+        cmd_path, x0 = None, None
+        if opts.mode == "track":
+            cmd_path, x0 = encode._track_args(
+                tracks[i], paths.pieces_video[i].with_suffix(".cmd"), opts.src)
+
+        def commands(gpu: bool, i=i, piece=piece, at=at, cmd_path=cmd_path,
+                     x0=x0) -> list[list[str]]:
+            return piece_cmds(video, piece, i, paths, mode=opts.mode, out_size=size,
+                              hold=holds[i], at=at, fps=fps, x0=x0, cmd_path=cmd_path,
+                              gpu=gpu)
+
+        def build(gpu: bool, i=i, commands=commands) -> list[str]:
+            on_card[i:] = [gpu]
+            return commands(gpu)[0]
+
+        builds.append(build)
+        encode.run_encode(build, codec="h264", size=size)
+        run(commands(False)[1])
+    # The join copies the pieces, and the file it makes opens with one encoder's
+    # headers. ffmpeg finds the others further in, but the template's player is a
+    # browser's decoder, set up once from the first.
+    if len(set(on_card)) > 1:
+        for i in [i for i, gpu in enumerate(on_card) if gpu]:
+            _halt(should_stop)
+            run(builds[i](False))
+
+
+def _has_frames(path: Path, frames: int, fps: float) -> bool:
+    """Whether a video is as long as `frames` frames, give or take one."""
+    seconds = probe_duration(path)
+    return seconds is not None and abs(seconds * fps - frames) <= 1.5
+
+
+def _join(paths: PromoPaths, marks: list[int], fps: float) -> None:
+    """Join the pieces, and refuse a result that is not as long as the timeline says.
+
+    ffmpeg cuts a piece that lies past the end of the source into a file with no
+    picture in it, and calls that a success. Every piece after it would then play
+    under the wrong words. The pieces are looked at first, because only they can say
+    which one it is, and a join that opens with such a file fails without saying."""
+    for number, (path, (first, after)) in enumerate(
+            zip(paths.pieces_video, pairwise(marks), strict=True), 1):
+        if not _has_frames(path, after - first, fps):
+            raise PromoNotReady(f"piece {number} is past the end of the video")
+    join_video, *rest = join_cmds(paths)
+    run(join_video)
+    if not _has_frames(paths.video, marks[-1], fps):
+        raise CommandFailed("the joined pieces are not as long as the promo should be")
+    for cmd in rest:
+        run(cmd)
+
+
+def render_promo(video: Path, plan: PromoPlan, words: list[Word], out_dir: Path,
+                 work: Path, *, root: Path, url: str, opts: PromoOptions,
+                 thumbnail: Path | None,
+                 should_stop: Callable[[], bool] | None = None,
+                 on_progress: Callable[[float, float], None] | None = None) -> Path:
+    """Render the whole promo and return its file, or raise.
+
+    There is no captions-only version to fall back to: without its header and its end
+    card a promo sends nobody to the episode. So a service that is not ready is an
+    error, and what it answers is `motion.probe_ready`'s last reading: a caller off the
+    request path should call `motion.prime_probe` first.
+
+    Everything that can be refused is refused before the previous promo is deleted.
+    After that a failure or a stop (`MotionStopped`) leaves no promo at all, and either
+    way `<work>/promo` is gone.
+
+    `on_progress(done, total)` counts seconds of speech and holds. The service counts
+    the end card too, so `done` is held to `total`."""
+    check_renderable(plan, words, series=opts.series, handle=opts.handle)
+    finish.check_encoding(opts.codec, opts.preset)
+    if opts.mode not in REFRAME_MODES:
+        raise FinishOptionInvalid(f"reframe: one of {', '.join(REFRAME_MODES)}")
+    if not motion.probe_ready(url):
+        raise MotionNotAvailable("the motion service is not ready, and a promo cannot "
+                                 "be made without it")
+    _halt(should_stop)
+
+    scale, note = finish.finish_scale(opts.resolution)
+    if note:
+        log(f"      promo: {note}")
+    pieces = plan.pieces
+    paths = promo_paths(work, out_dir, len(pieces))
+    fps = probe_fps(video)
+    holds = holds_for(pieces)
+    reencode = opts.codec == "h265" and finish.FINISH_H265_ROUTE == "reencode"
+    manifest = build_manifest(
+        plan, words, paths=paths, root=root, fps=fps, holds=holds,
+        face=_face(video, pieces, work, opts), series=opts.series or "",
+        handle=opts.handle, thumbnail=thumbnail is not None, scale=scale,
+        codec="h264" if reencode else opts.codec,
+        crf=K.REENCODE_CRF if reencode else opts.crf, preset=opts.preset,
+        timing_source=opts.timing_source)
+    tracks = _tracks(video, pieces, work, opts)
+    _halt(should_stop)
+
+    own = paths.video.parent
+    # What a render that died left there. `rmtree` never follows a link.
+    shutil.rmtree(own, ignore_errors=True)
+    try:
+        own.mkdir(parents=True, exist_ok=True)
+        if thumbnail is not None:
+            shutil.copyfile(thumbnail, paths.thumb)
+        paths.out.unlink(missing_ok=True)
+        try:
+            w, h = (even(round(side * scale)) for side in (K.TARGET_W, K.TARGET_H))
+            _cut_pieces(video, pieces, paths, holds=holds, fps=fps, tracks=tracks,
+                        size=(even(round(w * PROMO_PREP_SCALE)),
+                              even(round(h * PROMO_PREP_SCALE))),
+                        opts=opts, should_stop=should_stop)
+            _halt(should_stop)
+            _join(paths, frame_marks(pieces, holds, fps), fps)
+            _halt(should_stop)
+
+            total = manifest["duration"]
+
+            def drawn(seconds: float) -> None:
+                if on_progress:
+                    on_progress(min(seconds, total), total)
+
+            motion.render(url, manifest, on_progress=drawn, should_stop=should_stop)
+            if not (paths.motion.is_file() and paths.sfx.is_file()):
+                raise MotionFailed("the motion service did not write the promo's video "
+                                   "and its sounds")
+            _halt(should_stop)
+            paths.out.parent.mkdir(parents=True, exist_ok=True)
+            run(deliver_cmd(paths, duration=total + K.PROMO_END_SECONDS, codec=opts.codec,
+                            preset=opts.preset, crf=opts.crf, reencode=reencode))
+        except BaseException:
+            finish._drop(paths.out)             # half a delivery is not a promo
+            raise
+    finally:
+        shutil.rmtree(own, ignore_errors=True)
+    return paths.out

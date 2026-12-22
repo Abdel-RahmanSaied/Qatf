@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import json as _json
+import math
 import os
 import re
 import select as _select
@@ -4302,6 +4303,8 @@ class _Fake(http.server.BaseHTTPRequestHandler):
             return self._plain(409, {"error": "busy"})
         if mode == "invalid":
             return self._plain(422, {"error": "invalid manifest", "field": "clip.start"})
+        if mode == "no_promo":
+            return self._plain(422, {"error": "invalid manifest", "field": "template"})
         if mode == "invalid_hostile":
             return self._plain(
                 422, {"error": "invalid manifest", "field": "/etc/passwd \x1b[31m"})
@@ -4709,6 +4712,18 @@ check("the background refresh lands", motion.probe_ready(_url) is False)
 _t0 = _time.monotonic()
 check("an unprimed url answers false without blocking",
       motion.probe_ready(_dead) is False and _time.monotonic() - _t0 < 0.5)
+_promo = {"template": "promo"}
+_Fake.mode = "phrases"
+_Fake.phrases = []
+check("a promo's manifest has no big lines, and a result that reports none is whole",
+      motion.render(_url, _promo).phrases == [])
+_Fake.mode = "no_promo"
+try:
+    motion.render(_url, _promo)
+    _old = ""
+except MotionFailed as _exc:
+    _old = str(_exc)
+check("a service from before promos is named as the cause", "rebuild its image" in _old, _old)
 _srv.shutdown()
 
 section("cli — finished clips")
@@ -5539,6 +5554,11 @@ check("deliver mixes the voice and the sounds, with nothing ducked",
       [_pd[i + 1] for i, a in enumerate(_pd) if a == "-i"]
       == [str(_PP.motion), str(_PP.voice), str(_PP.sfx)]
       and "amix=inputs=2:normalize=0" in _pdj and "sidechaincompress" not in _pdj)
+check("the mix ends in a limiter that adds no delay and no gain",
+      "duration=first,alimiter=limit=0.84:level=0:latency=1" in _pdj)
+check("and a Finished clip's sound has none", "alimiter" not in " ".join(finish.deliver_cmd(
+    finish.clip_paths(_pwork, _pwork, "01-x"), duration=5, codec="h265", preset="medium",
+    crf=20, reencode=False, music=True)))
 check("the voice is padded to the video and the file pinned to it",
       "apad=whole_dur=13.800" in _pdj and _arg(_pd, "-t") == "13.800")
 check("the promo is copied, tagged hvc1 and BT.709, and written where it belongs",
@@ -5607,15 +5627,17 @@ check("its files are relative to the shared folder",
       == [p.relative_to(_pwork).as_posix() for p in
           (_PP.video, _PP.voice, _PP.first_frame, _PP.motion, _PP.sfx)]
       and _pm["output"].endswith(".mp4") and _pm["sfx"].endswith(".wav"))
-check("the length is speech and holds, without the end card", _pm["duration"] == 8.8)
+check("the length is speech and holds to the nearest frame, without the end card",
+      _pm["duration"] == round(264 / _fps, 3) == 8.809, str(_pm["duration"]))
 check("the cuts say where each piece starts and which is the beat",
-      _pm["cuts"] == [{"at": 0.0, "beat": False}, {"at": 2.0, "beat": True},
-                      {"at": 5.9, "beat": False}, {"at": 7.4, "beat": False}]
+      _pm["cuts"] == [{"at": 0.0, "beat": False}, {"at": 2.002, "beat": True},
+                      {"at": 5.906, "beat": False}, {"at": 7.407, "beat": False}]
       and _pm["holds"] == [0.0, 0.9, 0.0, 0.4], str(_pm["cuts"]))
 check("words are in promo time, and a stutter is not captioned",
       _pm["words"][:3] == [{"text": "p1", "start": 0.2, "end": 1.0, "caption": True},
                            {"text": "كـ", "start": 1.4, "end": 1.5, "caption": False},
-                           {"text": "p2", "start": 2.0, "end": 2.4, "caption": True}])
+                           {"text": "p2", "start": 2.002, "end": 2.4, "caption": True}],
+      str(_pm["words"][:3]))
 check("the accents are the texts' own characters",
       (_pm["hook_accent"], _pm["cta_accent"]) == ("$20?", "on YouTube"))
 check("an accent that is not in its text colours nothing",
@@ -5632,5 +5654,286 @@ check("a thumbnail is named only when there is one",
 check("the manifest is JSON", json.loads(json.dumps(_pm)) == _pm)
 raises("a codec the service cannot draw is refused", finish.FinishOptionInvalid,
        promo_render.build_manifest, _pplan, _pw, **{**_mkw, "codec": "vp9"})
+
+
+def _js_frame(t, rate):
+    """`onFrame` in promo-schedule.mjs, as a frame number: JavaScript rounds half up."""
+    return math.floor(t * rate + 0.5)
+
+
+# The template changes zoom and caption on the frame it works out from `cuts`; the
+# picture changes on the one `piece_cmds` cut. Times on 10 ms steps give real ties.
+_off, _strays, _ties = [], 0, 0
+for _seed in range(400):
+    _rr = _random.Random(_seed)
+    _rate = _rr.choice([24000 / 1001, 25.0, _fps, 30.0, 48.0, 50.0, 60000 / 1001])
+    _digits = _rr.choice([2, 2, 6])
+    _seven = [Piece(_a := round(k * 10 + _rr.uniform(0, 3), _digits),
+                    round(_a + _rr.uniform(0.5, 6), _digits), beat=k == 4) for k in range(7)]
+    # a word on each piece's very first instant, as a caption track gives
+    _w7 = [Word(f"w{k}", p.start, p.start + 0.3) for k, p in enumerate(_seven)]
+    _h, _sum, _cut_on = promo_render.holds_for(_seven), 0, []
+    for _p, _hold, _at in zip(_seven, _h, promo_render.starts_for(_seven, _h), strict=True):
+        _cut_on.append(_sum)
+        _ties += _at * _rate % 1 == 0.5
+        _sum += _frames(promo_render.piece_cmds(
+            _vid, _p, 0, _PP, mode="crop", out_size=(108, 192), hold=_hold, x0=None,
+            cmd_path=None, gpu=False, at=_at, fps=_rate)[0], _rate)
+    _m7 = promo_render.build_manifest(PromoPlan(_seven), _w7,
+                                      **{**_mkw, "fps": _rate, "holds": _h})
+    _told = [_js_frame(c["at"], _rate) for c in _m7["cuts"]]
+    if _told != _cut_on or _js_frame(_m7["duration"], _rate) != _sum:
+        _off.append(_seed)
+    _strays += sum(_js_frame(w["start"], _rate) < f
+                   for w, f in zip(_m7["words"], _told, strict=True))
+check("the template changes piece on the very frame ffmpeg cut", not _off and _ties > 20,
+      f"{len(_off)} promos off, {_ties} ties")
+check("and a piece's first word is never told to be in the piece before", _strays == 0,
+      str(_strays))
+try:
+    promo_render.build_manifest(
+        PromoPlan([Piece(10.0, 12.0), Piece(20.1, 20.105), Piece(40.0, 41.0)]),
+        [*_pw, Word("tiny", 20.1, 20.105)], **{**_mkw, "holds": [0, 0, 0.4]})
+    _tiny = ""
+except PromoNotReady as _exc:
+    _tiny = str(_exc)
+check("a piece shorter than one frame is refused, by number",
+      _tiny == "piece 2 is shorter than one frame", _tiny)
+
+section("promo render: start to finish")
+_rroot = Path(tempfile.mkdtemp())
+_rwork, _rclips = _rroot / "job", _rroot / "job" / "clips"
+_rout = _rclips / "promo.mp4"
+_rthumb = _rroot / "thumbnail.jpg"
+_rthumb.write_bytes(b"jpeg")
+_ropts = promo_render.PromoOptions(mode="crop", codec="h265", preset="medium", crf=20,
+                                   resolution="1080p", series="The Show", handle=None,
+                                   timing_source="asr", src=(1920, 1080))
+
+
+class _Render:
+    """`render_promo` with ffmpeg, the detector and the service faked."""
+
+    def __init__(self, *, ready=True, fail=None, drawn=True, short=None, card=(),
+                 at_run=None, faces=()):
+        self.cmds, self.manifests, self.progress = [], [], []
+        self.ready, self.fail, self.drawn, self.short = ready, fail, drawn, short
+        self.card, self.at_run, self.faces = list(card), at_run, list(faces)
+        self.thumb = None
+
+    def run(self, cmd, quiet=True, on_output=None):
+        self.cmds.append(cmd)
+        if self.at_run:
+            self.at_run(cmd)
+        if "h264_nvenc" in cmd and self.card and not self.card.pop(0):
+            raise errors.CommandFailed("command failed\nno room on the card")
+        Path(cmd[-1]).write_bytes(b"made")
+
+    def length(self, path):
+        """What ffprobe would say: right, unless `short` names a piece with no picture
+        in it, or the join."""
+        name = Path(path).name
+        frames = [60, 117, 45, 42]            # _four at 29.97
+        if name == "video.mp4":
+            return (sum(frames) - (40 if self.short == "join" else 0)) / _fps
+        number = int(name[6:8])
+        return None if number == self.short else frames[number - 1] / _fps
+
+    def draw(self, url, manifest, *, on_progress=None, should_stop=None, timeout=0):
+        self.manifests.append(manifest)
+        here = [k for k in ("video", "audio", "frame", "thumbnail")
+                if k in manifest and (_rroot / manifest[k]).is_file()]
+        self.here = here
+        if "thumbnail" in manifest:
+            self.thumb = (_rroot / manifest["thumbnail"]).read_bytes()
+        on_progress(1.0)
+        on_progress(manifest["duration"] + 4)
+        (_rroot / manifest["output"]).write_bytes(b"half")
+        if self.fail:
+            raise self.fail
+        if self.drawn:
+            (_rroot / manifest["sfx"]).write_bytes(b"sfx")
+        return motion.MotionResult(video=manifest["output"], bed=None, phrases=[])
+
+    def face(self, video, clip, work, *, mode, src):
+        return (self.faces.pop(0) if self.faces
+                else {"x": 0.5, "y": 0.36, "source": "default"})
+
+    def go(self, plan=None, *, old=True, **kw):
+        """The error it raised, or None. An earlier promo is there unless `old=False`."""
+        _rclips.mkdir(parents=True, exist_ok=True)
+        _rout.unlink(missing_ok=True)
+        if old:
+            _rout.write_bytes(b"old")
+        kw = {"root": _rroot, "url": "http://motion:3001", "opts": _ropts,
+              "thumbnail": None, **kw}
+        fakes = [(promo_render, "run", self.run), (encode, "run", self.run),
+                 (promo_render, "probe_fps", kw.pop("fps", lambda p: _fps)),
+                 (promo_render, "probe_duration", self.length),
+                 (motion, "render", self.draw),
+                 (motion, "probe_ready", lambda url: self.ready),
+                 (finish, "face_centre", self.face)]
+        saved = [(m, n, getattr(m, n)) for m, n, _ in fakes]
+        for m, n, fake in fakes:
+            setattr(m, n, fake)
+        self.result = None
+        try:
+            self.result = promo_render.render_promo(
+                Path("in.mov"), plan or _pplan, _pw, _rclips, _rwork,
+                on_progress=lambda *a: self.progress.append(a), **kw)
+        except Exception as exc:                      # noqa: BLE001
+            return exc
+        finally:
+            for m, n, real in saved:
+                setattr(m, n, real)
+
+    @property
+    def wrote(self):
+        return [Path(c[-1]).name for c in self.cmds]
+
+
+def _left():
+    return [p.name for p in (_rwork / "promo").rglob("*")]
+
+
+_r = _Render()
+_err = _r.go()
+check("a promo is cut piece by piece, joined, drawn and delivered, in that order",
+      _err is None and _r.result == _rout and _rout.read_bytes() == b"made"
+      and _r.wrote == [*(f"piece-{n:02d}.{x}" for n in range(1, 5) for x in ("mp4", "wav")),
+                       "video.mp4", "voice.wav", "first.jpg", "promo.mp4"], repr(_err))
+check("the service was asked for a promo, once, with every file it reads there",
+      [m["template"] for m in _r.manifests] == ["promo"]
+      and _r.here == ["video", "audio", "frame"])
+check("a manifest without a thumbnail has no such field", "thumbnail" not in _r.manifests[0])
+check("the pieces are drawn large enough for the closest zoom",
+      "scale=1512:2688" in _arg(_r.cmds[0], "-filter_complex"))
+check("the pieces are cut at the source's own rate",
+      "fps=fps=30000/1001" in _arg(_r.cmds[0], "-filter_complex"))
+check("the file delivered is the speech, its holds and the end card",
+      _arg(_r.cmds[-1], "-t") == "13.809")
+check("progress is held to the speech and its holds",
+      _r.progress == [(1.0, 8.809), (8.809, 8.809)], str(_r.progress))
+check("nothing is left in <work>/promo", _left() == [])
+
+_r = _Render()
+_r.go(thumbnail=_rthumb)
+check("the thumbnail reaches the service as a copy among the promo's own files",
+      _r.manifests[0]["thumbnail"] == "job/promo/thumb.jpg" and _r.thumb == b"jpeg"
+      and _left() == [] and _rthumb.read_bytes() == b"jpeg")
+
+_r = _Render(faces=[{"x": 0.2, "y": 0.3, "source": "detected"},
+                    {"x": 0.5, "y": 0.36, "source": "default"},
+                    {"x": 0.4, "y": 0.5, "source": "cached"},
+                    {"x": 0.3, "y": 0.4, "source": "detected"}])
+_r.go()
+check("the face is the middle one of those found, and a piece without one has no say",
+      _r.manifests[0]["face"] == {"x": 0.3, "y": 0.4, "source": "detected"},
+      str(_r.manifests[0]["face"]))
+
+
+def _refused(label, kind, text="", plan=None, stop=None, ready=True, **kw):
+    r = _Render(ready=ready)
+    exc = r.go(plan, should_stop=stop, **kw)
+    check(f"{label}: refused, nothing run, and the promo already there is kept",
+          type(exc) is kind and text in str(exc) and r.cmds == [] and r.manifests == []
+          and _rout.read_bytes() == b"old" and _left() == [], repr(exc))
+
+
+def _too_fast(path):
+    raise errors.FrameRateUnsupported("too fast")
+
+
+_refused("the service not ready", MotionNotAvailable, "motion service", ready=False)
+_refused("an unplaced piece", PromoNotReady, "piece 1",
+         plan=PromoPlan([Piece(None, None, "q")]))
+_refused("a stop already asked for", MotionStopped, stop=lambda: True)
+_refused("a codec Finished refuses", finish.FinishOptionInvalid, "codec",
+         opts=_dc.replace(_ropts, codec="vp9"))
+_refused("a preset Finished refuses", finish.FinishOptionInvalid, "preset",
+         opts=_dc.replace(_ropts, preset="quick"))
+_refused("a reframe Finished refuses", finish.FinishOptionInvalid, "reframe",
+         opts=_dc.replace(_ropts, mode="zoom"))
+_refused("a source too fast for the template", errors.FrameRateUnsupported, fps=_too_fast)
+_refused("files outside the shared folder", errors.MotionRootMismatch,
+         root=Path(tempfile.mkdtemp()))
+_refused("a thumbnail that is gone", FileNotFoundError, thumbnail=_rroot / "gone.jpg")
+
+
+def _failed(label, kind, r, text="", ran_last=None, **kw):
+    exc = r.go(**kw)
+    check(f"{label}: it fails, with no promo and nothing left behind",
+          type(exc) is kind and text in str(exc) and not _rout.exists() and _left() == []
+          and (ran_last is None or r.wrote[-1] == ran_last), repr(exc))
+
+
+_failed("the service cannot draw it", MotionFailed, _Render(fail=MotionFailed("no")), "no",
+        "first.jpg")
+_failed("a stop while it draws", MotionStopped, _Render(fail=MotionStopped("stop")), "",
+        "first.jpg")
+_failed("a service that wrote no sound", MotionFailed, _Render(drawn=False), "", "first.jpg")
+
+
+def _break_delivery(cmd):
+    if cmd[-1] == str(_rout):
+        _rout.write_bytes(b"half")
+        raise errors.CommandFailed("disk full")
+
+
+_failed("a delivery that breaks half way", errors.CommandFailed,
+        _Render(at_run=_break_delivery))
+_r = _Render()
+_failed("a stop between two pieces", MotionStopped, _r, "", "piece-01.wav",
+        should_stop=lambda: len(_r.cmds) >= 2)
+_r = _Render(short=3)
+_failed("a piece past the end of the video", PromoNotReady, _r,
+        "piece 3 is past the end of the video", "piece-04.wav")
+_r2 = _Render(short="join")
+_failed("a join that came out short", errors.CommandFailed, _r2, "not as long",
+        "video.mp4")
+check("and nothing was drawn for either", _r.manifests == _r2.manifests == [])
+
+_saved_device = os.environ.get("QATF_ENCODER")
+_saved_gpu = encode.gpu_encoder_works
+os.environ["QATF_ENCODER"] = "auto"
+encode.gpu_encoder_works = lambda: True
+try:
+    _r = _Render(card=[True, True, False, True])
+    _err = _r.go()
+finally:
+    encode.gpu_encoder_works = _saved_gpu
+    if _saved_device is None:
+        del os.environ["QATF_ENCODER"]
+    else:
+        os.environ["QATF_ENCODER"] = _saved_device
+_last = {Path(c[-1]).name: c for c in _r.cmds}
+check("the pieces are joined as they are, so all are from one encoder: one the card "
+      "could not take sends them all to the CPU",
+      _err is None and all("libx264" in _last[f"piece-{n:02d}.mp4"] for n in range(1, 5))
+      and _r.wrote.index("video.mp4") > max(
+          i for i, n in enumerate(_r.wrote) if n.startswith("piece-")), repr(_err))
+
+_saved_det = detect.detections_for
+_asked = []
+
+
+def _fake_detect(video, clips, work, *, tier):
+    _asked.append((tier, [(c.start, c.end) for c in clips]))
+    return [Detection(t=t / 4, cx=0.7, cy=0.4, w=0.1, h=0.2, score=0.9)
+            for t in range(40, 48)], "yunet"
+
+
+detect.detections_for = _fake_detect
+try:
+    _r = _Render()
+    _err = _r.go(opts=_dc.replace(_ropts, mode="track", track_tier="fast"))
+finally:
+    detect.detections_for = _saved_det
+_crops = [re.search(r":x=(\d+)", _arg(c, "-filter_complex"))[1]
+          for c in _r.cmds if c[-1].endswith(".mp4") and "piece-" in c[-1]]
+check("track follows the face in each piece, and centres one where there is none",
+      _err is None and _asked == [("fast", [(p.start, p.end) for p in _four])]
+      and len(_crops) == 4 and _crops[0] != _crops[1] == _crops[2] == "656",
+      f"{_err!r} {_crops}")
 
 raise SystemExit(report())
