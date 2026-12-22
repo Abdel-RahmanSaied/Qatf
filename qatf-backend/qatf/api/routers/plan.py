@@ -6,19 +6,24 @@ the endpoint pair that makes reviewing and editing a plan real.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
 from ... import pipeline
+from ...core.config import Settings
 from ...core.errors import EmptyPlan, NoTranscript
 from ...core.types import Word, clips_from_dicts, clips_to_dicts, words_from_dicts
 from ...jobs import JobState, JobStore
 from ...jobs.worker import baseline_words, caption_words
 from ...llm.presets import resolve_model
-from ...pipeline import enhance
+from ...pipeline import editor, enhance
 from ..deps import (
     clip_models,
     describe_errors,
+    get_settings,
     get_store,
     reject_if_running,
     require_clips,
@@ -26,6 +31,7 @@ from ..deps import (
     to_response,
 )
 from ..openapi import (
+    EDITOR_FAILURE,
     KIND_LOCKED,
     NO_PLAN,
     NO_TRANSCRIPT,
@@ -38,6 +44,8 @@ from ..openapi import (
 )
 from ..schemas import (
     ClipModel,
+    EditProposal,
+    EditRequest,
     JobOptions,
     JobResponse,
     PlanUpdate,
@@ -50,6 +58,43 @@ from ..schemas import (
 )
 
 router = APIRouter(prefix="/jobs/{job_id}", tags=["plan"])
+
+
+@router.post("/editor", operation_id="suggestClipEdit", summary="Review or edit one clip",
+             responses=merge(NOT_FOUND, NOT_CLIPS, NO_TRANSCRIPT, EDITOR_FAILURE))
+def suggest_clip_edit(job_id: str, body: EditRequest,
+                      store: JobStore = Depends(get_store)) -> EditProposal:
+    """Ask the configured provider about a draft against the job's corrected transcript.
+    Only text and camera style are proposed. This never changes the saved plan.
+    """
+    job = require_clips(store, job_id)
+    transcript = store.transcript_for(job)
+    if transcript is None:
+        raise NoTranscript("no transcript yet")
+    words = caption_words(transcript, job.options, job.work_dir(store.root), job.id)[0]
+    clip = clips_from_dicts([body.clip.model_dump()])[0]
+    return EditProposal(**editor.suggest(clip, words, body.instruction, body.language,
+                                         store.settings_for_job(), review=body.review))
+
+
+@router.get("/preview", operation_id="previewSource", summary="Preview source video",
+            response_class=FileResponse, responses=merge(NOT_FOUND, NOT_CLIPS))
+def preview_source(job_id: str, store: JobStore = Depends(get_store),
+                   settings: Settings = Depends(get_settings)) -> FileResponse:
+    """Stream the job's original video for interactive trimming after selection.
+
+    Supports byte ranges. Only the recorded source inside the configured media
+    root or this job's own source directory can be played.
+    """
+    job = require_clips(store, job_id)
+    path = Path(job.video).resolve()
+    root = (settings.media_root.resolve() if job.source == "path"
+            else job.source_dir(store.root).absolute())
+    if (not job.clips or not path.is_relative_to(root) or not path.is_file()
+            or path.suffix.lower() not in {".mp4", ".mov", ".webm", ".m4v", ".mkv", ".avi"}):
+        raise HTTPException(404, "source preview unavailable")
+    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff",
+                                       "Cache-Control": "private, no-store"})
 
 
 def _payload(transcript, words: list[Word], applied: int,

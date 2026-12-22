@@ -4,6 +4,7 @@ import { DEFAULT_OPTIONS } from "../api/types";
 import type { JobOptions } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
 import type { FieldErrors } from "../lib/rules";
+import { BrandKit } from "./BrandKit";
 import { CaptionFields } from "./options/CaptionFields";
 import { ClipsFields } from "./options/ClipsFields";
 import type { FieldKit } from "./options/kit";
@@ -92,6 +93,7 @@ export function OptionsForm({ value, onChange, errors, motionReady, lookOnly = f
       {kit.promo && thumbnail}
       {!kit.promo && !lookOnly && <ClipsFields kit={kit} />}
       {!kit.promo && <LookFields kit={kit} />}
+      {kit.finished && <BrandKit value={value} onChange={onChange} />}
       {!lookOnly && <TextFields kit={kit} />}
       {!kit.promo && <CaptionFields kit={kit} />}
       <QualityFields kit={kit} />

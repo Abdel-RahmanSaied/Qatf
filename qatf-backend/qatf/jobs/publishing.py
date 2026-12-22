@@ -72,6 +72,14 @@ class Publishing:
             con.execute("DELETE FROM publishing_grants WHERE session_hash=?", (_digest(key),))
         return grant
 
+    def calendar(self, grant: ChannelGrant) -> list[dict]:
+        """Keep schedules from older renders visible for the linked channel."""
+        rows = db.connect(self.path).execute(
+            "SELECT job_id,name,platform,state,privacy,publish_at,remote_id,error "
+            "FROM publications WHERE platform=? AND channel_id=? AND publish_at IS NOT NULL "
+            "ORDER BY publish_at", (grant.platform, grant.channel_id))
+        return [dict(row) for row in rows]
+
     def receipts(self, job_id: str, render_id: str, grant: ChannelGrant) -> list[dict]:
         rows = db.connect(self.path).execute(
             "SELECT name, platform, state, privacy, publish_at, remote_id, error "

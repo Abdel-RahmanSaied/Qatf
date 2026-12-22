@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from _harness import check, report, section  # also puts the project root on sys.path
 from fastapi.testclient import TestClient
@@ -308,6 +309,32 @@ with TestClient(app) as client:
     job = wait(client, jid, {"done", "failed"})
     check("reached done", job["state"] == "done", job.get("error") or "")
     check("language recorded", job["language"] == "ar")
+    preview = client.get(f"/jobs/{jid}/preview", headers={"Range": "bytes=0-2"})
+    check("timeline preview seeks the saved source", preview.status_code == 206
+          and preview.content == b"not")
+    proposal = {"title": "New subject", "accent": "subject", "zoom": "soft",
+                "lines": ["invented phrase", "word36 word37"], "note": "review",
+                "start": 0, "end": 500}
+    with patch("qatf.pipeline.editor.provider_from_settings") as provider:
+        reply = provider.return_value.complete_json.return_value
+        reply.truncated = False
+        reply.text = json.dumps(proposal)
+        draft = {"start": 10, "end": 50, "title": "original"}
+        suggestion = client.post(f"/jobs/{jid}/editor",
+                                 json={"clip": draft, "instruction": "shorter"}).json()
+        check("editor accepts real phrases only and never proposes cut points",
+              suggestion.get("emphasis") == ["word36 word37"]
+              and suggestion["zoom"] == "soft" and suggestion["filtered"] == 1
+              and "start" not in suggestion and "end" not in suggestion, str(suggestion))
+        reply.text = "invalid"
+        check("malformed model reply is recoverable", client.post(
+            f"/jobs/{jid}/editor", json={"clip": draft, "review": True}).status_code == 502)
+        check("review leaves plan alone", client.get(f"/jobs/{jid}").json()["clips"]
+              == job["clips"])
+    for option in ({"brand_logo": "file:///secret"}, {"brand_color": "url(evil)"},
+                   {"brand_font": "../evil"}):
+        check("unsafe kit refused", client.post(f"/jobs/{jid}/render",
+                                               json=option).status_code == 422)
     check("word count recorded", job["word_count"] == 260, str(job["word_count"]))
     # NOTHING is filtered for length. The 3s clip the fake proposes used to be
     # deleted here; six of eight on a real run were 24s shorts that were fine to

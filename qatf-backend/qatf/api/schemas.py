@@ -204,6 +204,11 @@ class JobOptions(BaseModel):
                     "big lines, zooms and end card, and draws no word-by-word "
                     "captions.",
     )
+    brand_color: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    brand_font: Literal["Alexandria", "Tajawal"] = "Alexandria"
+    brand_logo: str | None = Field(
+        None, min_length=12288, max_length=12288, pattern=r"^[A-Za-z0-9+/]+$",
+        description="Base64 of 48×48 uncompressed RGBA pixels, no URL or path.")
     template: Literal["saffron", "pulse", "cinema"] = Field(
         "saffron", description="Visual style for Finished clips. Saffron uses rounded "
                                "cards, Pulse uses punchy cuts and kinetic type, and "
@@ -585,6 +590,7 @@ class ClipModel(BaseModel):
                     "clip; `[]` means it was asked and nothing was worth a "
                     "line. The two are kept apart on purpose. Text only: it "
                     "never moves a cut.")
+    zoom: Literal["auto", "off", "soft", "bold"] = "auto"
     title_accent: str | None = Field(
         None, max_length=TITLE_ACCENT_MAX,
         description="the part of `title` the finished template draws in the "
@@ -614,6 +620,22 @@ class ClipModel(BaseModel):
         if self.end <= self.start:
             raise ValueError("end must be greater than start")
         return self
+
+
+class EditRequest(BaseModel):
+    clip: ClipModel
+    instruction: str = Field("", max_length=1200)
+    language: Literal["ar", "en"] = "ar"
+    review: bool = False
+
+
+class EditProposal(BaseModel):
+    title: str
+    title_accent: str | None
+    emphasis: list[str]
+    zoom: Literal["auto", "off", "soft", "bold"]
+    note: str
+    filtered: int
 
 
 class PlanUpdate(BaseModel):

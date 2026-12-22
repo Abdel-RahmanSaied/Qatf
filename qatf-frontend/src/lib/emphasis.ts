@@ -91,7 +91,7 @@ export function phraseTooLong(text: string): boolean {
 
 /** Mirror of `token_key` in core/arabic.py: one word, with the differences the
  * server ignores taken out. */
-function wordKey(word: string): string {
+export function wordKey(word: string): string {
   return word.normalize("NFC")
     .toUpperCase().toLowerCase()               // Python's casefold: ß is ss
     .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
@@ -99,7 +99,7 @@ function wordKey(word: string): string {
     .replace(/^\p{P}+|\p{P}+$/gu, "");
 }
 
-const wordKeys = (text: string) => text.split(/\s+/).map(wordKey).filter(Boolean);
+export const wordKeys = (text: string) => text.split(/\s+/).map(wordKey).filter(Boolean);
 
 export function accentMissing(clip: DraftClip): boolean {
   return accentNotIn(clip.title, clip.title_accent);

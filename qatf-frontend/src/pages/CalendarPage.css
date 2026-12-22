@@ -1,0 +1,13 @@
+.calendar-bar {display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;margin-block:1.6rem 1rem}
+.calendar-bar h2 {margin-inline-end:auto;font-size:1.2rem}
+.calendar-layout {display:grid;grid-template-columns:minmax(0,2.6fr) minmax(235px,1fr);align-items:start;gap:1rem;margin-block:1rem}
+.month-grid {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;border:1px solid var(--line);background:var(--line);overflow:hidden;border-radius:var(--radius-lg)}
+.month-grid strong,.month-grid>span {text-align:center;background:var(--ink-sunken);font-size:.82rem;padding-block:.7rem}
+.month-grid button {display:flex;flex-direction:column;align-items:start;color:var(--parchment);background:var(--ink-raised);border:0;padding:.7rem;gap:.65rem;min-height:5.8rem;cursor:pointer;font:inherit}
+.month-grid button:is(:hover,[aria-pressed=true],:focus-visible) {box-shadow:inset 0 0 0 2px var(--saffron);background:var(--ink-sunken)}
+.month-grid button[aria-current=date] span,.month-grid small {font-weight:bold;color:var(--saffron)}
+.month-grid small {font-size:.72rem;overflow-wrap:anywhere}
+.calendar-day {background:var(--ink-raised);border:1px solid var(--line);border-radius:var(--radius-lg);padding:1.1rem;display:grid;gap:.8rem;overflow-wrap:anywhere;max-height:70vh;overflow:auto}
+.calendar-day article {display:grid;gap:.3rem;border-bottom:1px solid var(--line);padding-bottom:1rem}
+.calendar-day a {color:var(--saffron);text-decoration:underline;text-underline-offset:4px}
+@media(max-width:960px){.calendar-layout{grid-template-columns:1fr}.calendar-day{max-height:none}.month-grid button{min-height:4rem;padding:.3rem}.month-grid strong{font-size:.68rem}.month-grid small{font-size:.61rem}}

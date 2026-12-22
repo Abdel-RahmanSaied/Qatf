@@ -21,8 +21,8 @@ export const BigLine = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const rows = line.rows.map((indexes) => {
     const list = indexes.map((i) => m.words[i]);
     const measured = m.template === "saffron"
-      ? widthOf(list.map((w) => w.text).join(" "), 100, 800)
-      : list.reduce((sum, word) => sum + widthOf(word.text, 100, 800), 24 * (list.length - 1));
+      ? widthOf(list.map((w) => w.text).join(" "), 100, 800, m.brand_font)
+      : list.reduce((sum, word) => sum + widthOf(word.text, 100, 800, m.brand_font), 24 * (list.length - 1));
     const size = Math.min(cinema ? 230 : MAX_SIZE, (WIDTH / measured) * 100);
     return { list, size };
   });
@@ -32,7 +32,7 @@ export const BigLine = ({ m, t }: { m: Manifest; t: Timeline }) => {
       lang={m.direction === "rtl" ? "ar" : undefined}
       style={{
         position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center",
-        justifyContent: "center", fontFamily, fontWeight: 800, opacity: out,
+        justifyContent: "center", fontFamily: m.brand_font ?? fontFamily, fontWeight: 800, opacity: out,
         rotate: pulse ? "-4deg" : undefined,
         translate: cinema ? `0px ${(1 - enter) * 46}px` : undefined,
       }}
@@ -48,7 +48,7 @@ export const BigLine = ({ m, t }: { m: Manifest; t: Timeline }) => {
               <span
                 key={n}
                 style={{
-                  color: accent ? look.accent : look.text,
+                  color: accent ? m.brand_color ?? look.accent : look.text,
                   textShadow: pulse ? `-7px 9px ${look.paper}` : undefined,
                   translate: pulse ? `${(r % 2 ? -1 : 1) * 155 * (1 - rise)}px 0px` : undefined,
                   opacity: interpolate(frame, [at, at + 3], [0, 1], clamp),

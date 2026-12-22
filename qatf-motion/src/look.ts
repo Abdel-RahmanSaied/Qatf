@@ -7,7 +7,8 @@ const FONT_URL = staticFile("fonts/Alexandria[wght].ttf");
 /** One variable file serves both weights; resolves once both faces are in. */
 const waitUntilDone = () =>
   Promise.all(
-    ["600", "800"].map((weight) => loadFont({ family: fontFamily, url: FONT_URL, weight })),
+    [...["600", "800"].map((weight) => loadFont({ family: fontFamily, url: FONT_URL, weight })),
+      loadFont({ family: "Tajawal", url: staticFile("fonts/Tajawal-Bold.ttf"), weight: "700" })],
   ).then(() => undefined);
 export const SAFFRON = "#F5A91E";
 export const INK = "#17120A";

@@ -1,5 +1,12 @@
 # Security
 
+The clip preview exposes source video to API callers with access to a clip
+job. It resolves the stored file inside the media root or job source folder.
+Restrict API access before using private recordings. The editor and quality
+review submit text to the configured provider when requested. A brand logo
+is a fixed-size pixel buffer, never a file path or remote URL. Named kits
+remain in the browser profile and are shared by people using that profile.
+
 What this system trusts, where it stops trusting, and what it does not defend
 against.
 

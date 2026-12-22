@@ -1,3 +1,5 @@
+import { directedZoom } from "./director.mjs";
+import type { Manifest } from "./manifest.mjs";
 import { Video } from "@remotion/media";
 import { vignette } from "@remotion/effects/vignette";
 import { zoomBlur } from "@remotion/effects/zoom-blur";
@@ -37,6 +39,7 @@ const mixBox = (a: Box, b: Box, p: number): Box => ({
 
 type Props = {
   t: Timeline;
+  zoomMode?: Manifest["zoom"];
   template: Template;
   /** Centre of the face, as a share of the frame. */
   face: { x: number; y: number };
@@ -44,7 +47,7 @@ type Props = {
   lastFrame: string;
 };
 
-export const Speaker = ({ t, template, face, video, lastFrame }: Props) => {
+export const Speaker = ({ t, template, zoomMode, face, video, lastFrame }: Props) => {
   const frame = useCurrentFrame();
   const { intro, end } = WINDOWS[template];
   const pulse = template === "pulse";
@@ -63,10 +66,11 @@ export const Speaker = ({ t, template, face, video, lastFrame }: Props) => {
   // A slow push on top of every shot keeps a locked-off camera alive.
   const push = shot ? Math.min((frame - shot.at) * 0.00035, 0.04) : 0;
   const punch = Math.sin(snap * Math.PI);
-  const zoom = cinema
+  const baseZoom = cinema
     ? 1 + 0.09 * (1 - Math.cos(frame / t.fps * 0.48))
     : (shot ? before + (shot.zoom - before) * snap + push : 1) + (pulse ? 0.065 * punch : 0);
 
+  const zoom = zoomMode ? directedZoom(frame / t.fps, t.big, zoomMode, baseZoom) : baseZoom;
   const dim = DIM * dimAt(t, frame);
 
   const box = close > 0 ? mixBox(FULL, end, close) : mixBox(intro, FULL, open);
@@ -74,7 +78,7 @@ export const Speaker = ({ t, template, face, video, lastFrame }: Props) => {
     close > 0
       ? zoom + (end.k - zoom) * close
       : intro.k + frame * 0.0004 * (1 - open) + (zoom - intro.k) * open;
-  const blur = !cinema && shot && frame < shot.at + SNAP_FRAMES ? punch * 0.16 : 0;
+  const blur = zoomMode !== "off" && !cinema && shot && frame < shot.at + SNAP_FRAMES ? punch * 0.16 : 0;
   const slant = pulse ? (1 - open) * 108 : 0;
   const edge = 1 - open + close;
 

@@ -10,6 +10,7 @@ import { pageLoader } from "./lib/pageLoader";
 // One chunk per page — its component AND its stylesheet — fetched the first
 // time the page is opened. The shell and base.css are the only things every
 // visit pays for.
+const CalendarPage = lazy(pageLoader(() => import("./pages/CalendarPage"), PageUnavailable));
 const JobsPage = lazy(pageLoader(() => import("./pages/jobs/JobsPage"), PageUnavailable));
 const NewJobPage = lazy(pageLoader(() => import("./pages/new-job/NewJobPage"), PageUnavailable));
 const JobPage = lazy(pageLoader(() => import("./pages/job/JobPage"), PageUnavailable));
@@ -42,7 +43,7 @@ function PageLoading() {
 }
 
 export default function App() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
 
@@ -81,6 +82,10 @@ export default function App() {
               <Icon name="video" />
               <span>{t.app.navVideos}</span>
             </NavLink>
+            <NavLink to="/calendar" className={navClass}>
+              <Icon name="clock" />
+              <span>{lang === "ar" ? "تقويم النشر" : "Calendar"}</span>
+            </NavLink>
             <NavLink to="/settings" className={navClass}>
               <Icon name="settings" />
               <span>{t.app.navSettings}</span>
@@ -100,6 +105,7 @@ export default function App() {
               <Route path="/new" element={<NewJobPage />} />
               <Route path="/jobs/:id" element={<JobPage />} />
               <Route path="/jobs/:id/transcript" element={<TranscriptPage />} />
+              <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/youtube/callback" element={<YouTubeCallback />} />
             </Routes>

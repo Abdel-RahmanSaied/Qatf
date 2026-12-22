@@ -92,6 +92,9 @@ export interface JobOptions {
    * `finish_note`. */
   finish: "captions" | "template";
   /** The three below are ignored unless `finish` is `template`. */
+  brand_color?: string | null;
+  brand_font?: "Alexandria" | "Tajawal";
+  brand_logo?: string | null;
   template: "saffron" | "pulse" | "cinema";
   /** HANDLE_PATTERN, checked whatever `finish` is. Null = no handle. Also read
    * on a promo. */
@@ -195,6 +198,7 @@ export interface ClipModel {
   emphasis: string[] | null;
   /** The part of `title` drawn in the accent colour. */
   title_accent: string | null;
+  zoom?: "auto" | "off" | "soft" | "bold";
 }
 
 /** One editable server setting. Mirrors SettingItem.

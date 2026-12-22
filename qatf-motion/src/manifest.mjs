@@ -18,6 +18,8 @@ export class ManifestError extends Error {
  *   video: string, audio: string, output: string, last_frame: string, bed: string,
  *   duration: number, words: ManifestWord[], timing_source: string, direction: "rtl" | "ltr",
  *   pauses: [number, number][], face: { x: number, y: number, source: string },
+ *   brand_color?: string, brand_logo?: string, brand_font?: "Alexandria" | "Tajawal",
+ *   zoom?: "auto" | "off" | "soft" | "bold",
  *   title: string, title_accent: string, title_direction: "rtl" | "ltr", emphasis: { from: number, to: number }[],
  *   end_card?: { label: string, title: string, title_direction: "rtl" | "ltr", handle: string },
  *   scale: number, codec: "h264" | "h265", crf: number, preset: string, music: boolean,
@@ -95,6 +97,10 @@ export const validateManifest = (x) => {
   need(isDirection(m.direction), "direction");
   need(str(m.timing_source), "timing_source");
   need(str(m.title), "title");
+  need(m.brand_font === undefined || m.brand_font === "Alexandria" || m.brand_font === "Tajawal", "brand_font");
+  need(m.brand_color === undefined || (str(m.brand_color) && /^#[0-9a-f]{6}$/i.test(m.brand_color)), "brand_color");
+  need(m.brand_logo === undefined || (str(m.brand_logo) && m.brand_logo.length === 12288 && /^[A-Za-z0-9+/]+$/.test(m.brand_logo)), "brand_logo");
+  need(m.zoom === undefined || ["auto", "off", "soft", "bold"].some(z => z === m.zoom), "zoom");
   need(str(m.title_accent), "title_accent");
   need(isDirection(m.title_direction), "title_direction");
   need(wordsOk(m.words, m.duration), "words");

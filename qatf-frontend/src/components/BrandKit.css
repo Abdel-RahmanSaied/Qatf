@@ -1,0 +1,6 @@
+.brand-kit {border-block:1px solid var(--line);padding:1rem 0}
+.brand-kit summary {font-weight:600;cursor:pointer}
+.brand-fields {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));align-items:end;margin-top:1rem}
+.brand-fields label {display:grid;gap:.35rem;min-width:0;font-size:.92rem}
+.brand-fields input {max-width:100%;min-width:0}
+.brand-fields input[type=color] {height:2.7rem;width:100%;padding:.3rem;cursor:pointer}

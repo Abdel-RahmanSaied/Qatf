@@ -82,6 +82,8 @@ export function health(): Promise<Health> {
   return request<Health>("/healthz");
 }
 
+export type CalendarEntry = PublicationReceipt & { job_id: string; publish_at: string };
+export const publicationCalendar = () => request<CalendarEntry[]>("/publishing/calendar");
 export const youtubeConnection = () => request<YouTubeConnection>("/publishing/youtube");
 export const startYouTube = () =>
   request<{ url: string }>("/publishing/youtube/connect", { method: "POST" });
@@ -159,6 +161,21 @@ export function cancelJob(id: string): Promise<JobResponse> {
 
 export function deleteJob(id: string): Promise<void> {
   return request<void>(`/jobs/${id}`, { method: "DELETE" });
+}
+
+export interface EditProposal {
+  title: string;
+  title_accent: string | null;
+  emphasis: string[];
+  zoom: NonNullable<ClipModel["zoom"]>;
+  note: string;
+  filtered: number;
+}
+
+export function suggestEdit(id: string, clip: ClipModel, language: string,
+                            instruction: string, review = false) {
+  return request<EditProposal>(`/jobs/${id}/editor`,
+    jsonInit("POST", { clip, language, instruction, review }));
 }
 
 export function getTranscript(id: string): Promise<TranscriptResponse> {

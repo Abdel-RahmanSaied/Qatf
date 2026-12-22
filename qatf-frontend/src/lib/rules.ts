@@ -76,7 +76,7 @@ export function channelHandleError(value: string): string | null {
 
 /** The options a promo does not read. The page hides them. */
 const CLIPS_ONLY = [
-  "clips", "min_len", "max_len", "finish", "template", "music", "font", "captions",
+  "brand_color", "brand_font", "brand_logo", "clips", "min_len", "max_len", "finish", "template", "music", "font", "captions",
   "per_line", "caption_style", "ten_bit", "auto_render",
 ] as const satisfies readonly (keyof JobOptions)[];
 

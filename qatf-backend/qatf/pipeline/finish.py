@@ -442,6 +442,7 @@ def build_manifest(clip: Clip, words: list[Word], *, paths: ClipPaths, root: Pat
         "title_accent": emphasis.accent_run(clip.title, clip.title_accent),
         "title_direction": text_direction(clip.title, clip_direction),
         "emphasis": spans,
+        "zoom": clip.zoom,
     }
     if end_card is not None:
         manifest["end_card"] = {k: str(end_card.get(k, ""))
@@ -745,6 +746,9 @@ class FinishOptions:
     captions: bool
     fallback: dict
     template: str = FINISH_TEMPLATES[0]
+    brand_color: str | None = None
+    brand_logo: str | None = None
+    brand_font: str = "Alexandria"
 
 
 @dataclass
@@ -878,6 +882,11 @@ def _finish_clip(index: int, clip: Clip, video: Path, words: list[Word],
         codec="h264" if reencode else opts.codec,
         crf=K.REENCODE_CRF if reencode else opts.crf,
         preset=opts.preset, music=opts.music, captions=opts.captions, template=opts.template)
+    manifest["brand_font"] = opts.brand_font
+    if opts.brand_color:
+        manifest["brand_color"] = opts.brand_color
+    if opts.brand_logo:
+        manifest["brand_logo"] = opts.brand_logo
     result = motion.render(url, manifest, on_progress=on_progress, should_stop=should_stop)
     paths.out.parent.mkdir(parents=True, exist_ok=True)
     with _step("the finished video and its sound could not be put together"):

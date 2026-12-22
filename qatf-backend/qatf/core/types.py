@@ -161,6 +161,7 @@ class Clip:
     emphasis: list[str] | None = None
     #: the word or phrase of `title` the template draws in the accent colour
     title_accent: str | None = None
+    zoom: str = "auto"
 
     @property
     def duration(self) -> float:
@@ -201,6 +202,7 @@ def clips_from_dicts(data: Iterable[dict]) -> list[Clip]:
             score=float(item.get("score", 0.0)),
             emphasis=_emphasis_from(item.get("emphasis")),
             title_accent=_accent_from(item.get("title_accent")),
+            zoom=item["zoom"] if item.get("zoom") in ("off", "soft", "bold") else "auto",
         )
         for item in data
     ]

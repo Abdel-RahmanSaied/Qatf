@@ -8,6 +8,13 @@ describe("validateManifest", () => {
   it("accepts the sample", () => {
     expect(validateManifest(sample).words.length).toBe(56);
   });
+  it("accepts a bounded raster logo, fixed fonts and safe accent colors", () => {
+    const kit = {...sample, brand_logo:"A".repeat(12288), brand_color:"#76AB90", brand_font:"Tajawal", zoom:"bold"};
+    expect(validateManifest(kit).brand_font).toBe("Tajawal");
+    for (const bad of [{zoom:"infinite"}, {brand_logo:"https://example.com"}, {brand_color:"url(bad)"}, {brand_font:"file:x"}]) {
+      expect(() => validateManifest({...kit,...bad})).toThrow(ManifestError);
+    }
+  });
   it("names the bad field", () => {
     expect(() => validateManifest({ ...sample, version: 2 })).toThrow(/version/);
     expect(() => validateManifest({ ...sample, video: "../x.mp4" })).toThrow(/video/);

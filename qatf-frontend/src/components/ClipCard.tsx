@@ -10,6 +10,7 @@ import {
 import type { DraftClip } from "../lib/emphasis";
 import { formatBytes, formatSeconds } from "../lib/format";
 import { lengthIssue } from "../lib/rules";
+import { ClipStudio } from "./ClipStudio";
 import { ClipDownload } from "./ClipDownload";
 import { Icon } from "./Icon";
 import { PublishButton } from "./Publishing";
@@ -167,6 +168,7 @@ export function ClipCard({
           )}
         </div>
       </div>
+      {editable && <ClipStudio job={job} clip={clip} onChange={onChange} />}
     </li>
   );
 }

@@ -175,6 +175,14 @@ with client_for(app) as client:
               "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False,
                          "containsSyntheticMedia": True,
                          "publishAt": future.astimezone(timezone.utc).isoformat()}})
+    entries = client.get("/api/publishing/calendar").json()
+    check("calendar returns the confirmed schedule",
+          len(entries) == 1 and entries[0]["job_id"] == job.id
+          and entries[0]["publish_at"] == receipt["publish_at"])
+    client.cookies.clear()
+    check("calendar is private to the linked session",
+          client.get("/api/publishing/calendar").json() == [])
+    client.cookies.set("qatf_youtube", key, path="/api/publishing")
     check("completed uploads cannot be posted twice", client.post(route,
           json={**post, "retry_unknown": True}).status_code == 409)
 

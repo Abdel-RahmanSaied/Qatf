@@ -1,5 +1,35 @@
 # HTTP API
 
+## Clip studio
+
+On a clip job, expand **Preview & edit clip**. Use the playhead to seek,
+the In and Out controls to trim, and the transcript to jump to a word.
+**Save** sends the plan through the usual word-boundary snap. The preview
+uses the original video and approximate title and highlight timing. The
+actual crop, transitions, audio mix and end card are produced on render.
+
+- `GET /jobs/{job_id}/preview` streams the recorded source with range
+  support once the clip plan exists. Browser codec support varies.
+- `POST /jobs/{job_id}/editor` takes a draft `clip`, `instruction`,
+  `language` (ar or en) and `review` (boolean). It calls the configured
+  provider on the selected speech and returns a proposed title, accent,
+  emphasis, zoom, note and filtered count. The review covers text and
+  timing. Check picture and sound by playing the clip. Applying the
+  suggestion only updates the draft.
+- Each clip carries `zoom` (auto, soft, bold or off). In Finished clips,
+  the selected phrases drive camera moves anchored to the speaker.
+  Off keeps the title and end-card transitions.
+- Finished jobs and render overrides accept `brand_font` (Alexandria or
+  Tajawal for captions and big lines), `brand_color` (six-digit hex with
+  a leading #) and `brand_logo` (base64 of 48 × 48 raw RGBA pixels).
+  The web app keeps named kits in browser storage, including template,
+  channel handle and the music toggle. A job receives a snapshot.
+- `GET /publishing/calendar` lists receipts with a scheduled date for the
+  linked channel, including earlier renders of retained jobs. The calendar
+  shows local time. Choose a day, then a video and its Publish button to
+  prefill the schedule. Verify the time before confirming the upload.
+  Later changes made on YouTube are outside this history.
+
 ```bash
 cd qatf-backend
 uvicorn qatf.api:app --reload      # or: qatf-serve, or: python -m qatf.api

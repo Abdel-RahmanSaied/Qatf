@@ -60,6 +60,7 @@ def clip_models(clips: list[dict], options: dict) -> list[ClipModel]:
         # `Clip` has already sanitised these two against a hand-damaged record
         body["emphasis"] = clip.emphasis
         body["title_accent"] = clip.title_accent
+        body["zoom"] = clip.zoom
         label = classify_duration(clip, lo, hi) or None
         try:
             models.append(ClipModel(**body, out_of_range=label))

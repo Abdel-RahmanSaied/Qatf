@@ -11,14 +11,14 @@ const SIZE = 80, GAP = 32, PAD = 40, HEIGHT = 160, PILL = 118;
 type Item = Caption & { x: number; w: number };
 type Line = { items: Item[]; width: number } & CaptionLine;
 
-export const captionWidth = (text: string) => widthOf(text, SIZE, 600);
+export const captionWidth = (text: string, family = fontFamily) => widthOf(text, SIZE, 600, family);
 
 /** Where each word of each caption line sits in its box. */
 const layout = (m: Manifest, t: Timeline): Line[] => {
   const rtl = m.direction === "rtl";
   return t.captions.map((line) => {
     const { row } = line;
-    const widths = row.map((i) => captionWidth(m.words[i].text));
+    const widths = row.map((i) => captionWidth(m.words[i].text, m.brand_font));
     const width = widths.reduce((s, w) => s + w, 0) + GAP * (row.length - 1);
     // Words are laid out in reading order: from the right edge on RTL, from the left on LTR.
     let x = rtl ? width : 0;
@@ -61,7 +61,7 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const top = line.from < t.openAt || frame < t.openAt + OPEN_FRAMES ? 1560 : 1270;
   if (m.template !== "saffron") {
     const pulse = m.template === "pulse";
-    const look = looks[m.template];
+    const look = {...looks[m.template], accent: m.brand_color ?? looks[m.template].accent};
     const fit = Math.min(pulse ? 1.04 : 0.94, 874 / line.width);
     const pop = interpolate(frame, [at - 1, at + fps * 0.075, at + fps * 0.21], [0, 1, 0], clamp);
     // Keep the wash steady across consecutive rows. Fading it out and back
@@ -75,7 +75,7 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
           opacity: (pulse ? 0.46 : 0.73) * Math.min(fadeIn, fadeOut) }} />
         <div dir={m.direction} lang={rtl ? "ar" : undefined} style={{
           position: "absolute", top, left: (1080 - line.width) / 2, width: line.width, height: HEIGHT,
-          fontFamily, fontWeight: 600, fontSize: SIZE, textAlign: "center", whiteSpace: "nowrap",
+          fontFamily: m.brand_font ?? fontFamily, fontWeight: 600, fontSize: SIZE, textAlign: "center", whiteSpace: "nowrap",
           scale: fit, translate: `0px ${(1 - settle) * (pulse ? 34 : 16)}px`, opacity: fadeIn,
         }}>
           {line.items.map((word, n) => {
@@ -111,7 +111,7 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
         key={n}
         style={{
           position: "absolute", left: left + w.x, width: w.w, top: 0, height: HEIGHT, lineHeight: `${HEIGHT - 4}px`,
-          whiteSpace: "nowrap", fontFamily, fontWeight: 600, fontSize: SIZE, color,
+          whiteSpace: "nowrap", fontFamily: m.brand_font ?? fontFamily, fontWeight: 600, fontSize: SIZE, color,
           translate: `0px ${interpolate(frame, [start + n, start + n + 7], [26, 0], { ...clamp, easing: OUT })}px`,
           opacity: interpolate(frame, [start + n, start + n + 4], [0, 1], clamp),
         }}
@@ -135,7 +135,7 @@ export const Captions = ({ m, t }: { m: Manifest; t: Timeline }) => {
       {pillW > 4 ? (
         <div
           style={{
-            position: "absolute", inset: 0, background: SAFFRON,
+            position: "absolute", inset: 0, background: m.brand_color ?? SAFFRON,
             clipPath: `inset(${(HEIGHT - PILL) / 2}px ${boxWidth - (left + pillX + pillW + 18)}px ${(HEIGHT - PILL) / 2}px ${left + pillX - 18}px round 26px)`,
           }}
         >

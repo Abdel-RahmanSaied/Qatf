@@ -193,6 +193,21 @@ def disconnect(request: Request, response: Response, service: Publishing = Depen
     return Disconnected(revoked=not grant or youtube.revoke(grant))
 
 
+class CalendarEntry(Receipt):
+    job_id: str
+
+
+@router.get("/calendar", operation_id="publicationCalendar",
+            summary="List scheduled uploads for the linked channel",
+            responses=PUBLISH_DISABLED)
+def calendar(request: Request, service: Publishing = Depends(_service)) -> list[CalendarEntry]:
+    """Scheduling receipts across jobs including earlier renders, scoped to this session.
+    Returns an empty list when disconnected. Changes made later on YouTube are not synced.
+    """
+    grant = service.grant(_session(request))
+    return [CalendarEntry(**row) for row in service.calendar(grant)] if grant else []
+
+
 @router.get("/jobs/{job_id}", operation_id="listPublications", summary="Read upload receipts",
             responses=NOT_FOUND)
 def receipts(job_id: str, request: Request, service: Publishing = Depends(_service)

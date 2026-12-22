@@ -144,6 +144,13 @@ TIMING_LOCKED = {422: _error(
     "point is snapped to.")}
 
 
+EDITOR_FAILURE = {
+    502: _error("invalid model answer", "editorial suggestion unavailable"),
+    503: _error("provider not ready", "provider unavailable"),
+    413: _error("input too long", "transcript too long"),
+}
+
+
 def merge(*groups: dict) -> dict:
     """Combine response groups, joining descriptions that share a status code.
 

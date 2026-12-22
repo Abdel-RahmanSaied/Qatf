@@ -23,7 +23,7 @@ export const Title = ({ m, t }: { m: Manifest; t: Timeline }) => {
   const frame = useCurrentFrame();
   const cinema = m.template === "cinema";
   const pulse = m.template === "pulse";
-  const look = looks[m.template];
+  const look = {...looks[m.template], accent: m.brand_color ?? looks[m.template].accent};
   const { width, maxSize, height, center } = TITLES[m.template];
   // Lines are broken for the largest size; a line still too wide (the accent is
   // never wrapped, and a fourth line is folded back) shrinks the whole title.
@@ -84,7 +84,7 @@ export const Title = ({ m, t }: { m: Manifest; t: Timeline }) => {
               />
             ) : null}
             <span style={{ position: "relative",
-              color: !line.accent ? look.text : pulse ? look.dark : cinema ? look.accent : swipe > 0.45 ? SAFFRON : INK,
+              color: !line.accent ? look.text : pulse ? look.dark : cinema ? look.accent : swipe > 0.45 ? m.brand_color ?? SAFFRON : INK,
             }}>{line.text}</span>
           </div>
         );

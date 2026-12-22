@@ -9,7 +9,7 @@ import type { FieldErrors } from "./rules";
 /** The options making the clips reads. The others describe steps that are over
  * (the text, the choice of moments), and changing them here would do nothing. */
 export const RENDER_FIELDS = [
-  "finish", "template", "channel_handle", "music",
+  "finish", "brand_color", "brand_font", "brand_logo", "template", "channel_handle", "music",
   "captions", "caption_style", "font", "per_line",
   "reframe", "track_tier", "resolution", "codec", "preset", "crf", "ten_bit",
 ] as const satisfies readonly (keyof JobOptions)[];
@@ -26,7 +26,7 @@ function renderFields(kind: JobKind): readonly (keyof JobOptions)[] {
 }
 
 /** Shown only on a Finished job, so a half-typed one left behind is not sent. */
-const FINISHED_ONLY: readonly string[] = ["template", "channel_handle", "music"];
+const FINISHED_ONLY: readonly string[] = ["brand_color", "brand_font", "brand_logo", "template", "channel_handle", "music"];
 
 export function renderChanges(saved: JobOptions, draft: JobOptions): Partial<JobOptions> {
   return Object.fromEntries(

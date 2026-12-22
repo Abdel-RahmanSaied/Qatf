@@ -1,0 +1,24 @@
+.studio {margin-block-start:1rem;border-top:1px solid var(--line);padding-top:.8rem}
+.studio-review,.studio-chat {grid-column:1/-1;display:grid;gap:.65rem;border-top:1px solid var(--line);padding-top:1rem;overflow-wrap:anywhere}
+.studio-review small,.studio-answer p {color:var(--muted)}
+.studio-review ul {margin:0;padding-inline-start:1.4rem}
+.studio-answer {padding:1rem;background:var(--ink-sunken);border-radius:12px;display:grid;gap:.6rem}
+.studio-chat textarea {width:100%;resize:vertical}
+.studio summary {cursor:pointer;font-weight:600;color:var(--saffron)}
+.studio-work {display:grid;grid-template-columns:minmax(145px,230px) minmax(0,1fr);gap:1.25rem;margin-block:1rem;align-items:start}
+.studio-screen {position:relative;aspect-ratio:9/16;background:#172120;border-radius:14px;overflow:hidden}
+.studio-screen video {width:100%;height:100%;object-fit:cover;transition:transform .45s ease}
+.studio-screen strong {pointer-events:none;position:absolute;inset:55% 6% auto;text-align:center;color:white;text-shadow:0 1px 5px #111;font-size:1.2rem;overflow-wrap:anywhere}
+.studio-controls {display:grid;gap:.7rem;min-width:0}
+.studio-actions {display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.studio-track {position:relative;background:var(--ink-sunken);border-radius:6px;overflow:hidden;height:38px}
+.studio-track i,.studio-track b {position:absolute;height:100%;background:var(--saffron);opacity:.23}
+.studio-track b {width:3px;opacity:1}
+.studio-track input[type=range] {position:absolute;inset:0;width:100%;height:100%;margin:0}
+.studio input[type=range] {padding:0;min-width:0;accent-color:var(--saffron);background:transparent;cursor:pointer}
+.studio-trim {display:grid;grid-template-columns:4rem minmax(0,1fr) 6rem;align-items:center;gap:.4rem;font-size:.88rem}
+.studio-words {max-height:8rem;overflow:auto;line-height:2}
+.studio-words button {border:0;background:transparent;padding:.15rem .24rem;color:var(--muted);cursor:pointer;font:inherit}
+.studio-words button[aria-current=true],.studio-words button:hover {color:var(--saffron);text-decoration:underline}
+@media(max-width:700px){.studio-work{grid-template-columns:1fr}.studio-screen{width:min(210px,100%);justify-self:center}}
+@media(prefers-reduced-motion:reduce){.studio-screen video{transition:none}}

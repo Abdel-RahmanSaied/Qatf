@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { clipUrl, publications, publish, youtubeConnection } from "../api/client";
 import type { ClipOutput, JobResponse, PublicationReceipt, YouTubeConnection } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
@@ -136,7 +136,9 @@ function UploadDialog({ selection, job, close, sent }: {
   const [error, setError] = useState("");
   const [title, setTitle] = useState(selection.title);
   const [description, setDescription] = useState("");
-  const [visibility, setVisibility] = useState<Visibility>("private");
+  const day = useLocation().state?.scheduleDay;
+  const date = typeof day === "string" && /^\d{4}-\d\d-\d\d$/.test(day) ? day : "";
+  const [visibility, setVisibility] = useState<Visibility>(date ? "schedule" : "private");
   const [audience, setAudience] = useState("");
   const [synthetic, setSynthetic] = useState(false);
   const actions = { private: p.uploadPrivate, unlisted: p.uploadUnlisted,
@@ -208,7 +210,7 @@ function UploadDialog({ selection, job, close, sent }: {
             </label>
             {visibility === "schedule" && <label className="yt-time">
               <span className="field-label">{p.date}</span>
-              <input type="datetime-local" name="publish_at" required dir="ltr" />
+              <input type="datetime-local" defaultValue={date ? date + "T18:00" : ""} name="publish_at" required dir="ltr" />
               <span className="field-help">{p.zone(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span>
             </label>}
             <label>
