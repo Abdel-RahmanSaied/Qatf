@@ -1,5 +1,6 @@
 // The one document the template, the music composer and the render server share.
 // Validation names a FIELD, never a value: a path or a title is caller text.
+import { validatePromoManifest } from "./promo-manifest.mjs";
 
 export class ManifestError extends Error {
   /** @param {string} field */
@@ -13,7 +14,7 @@ export class ManifestError extends Error {
 /**
  * @typedef {{ text: string, start: number, end: number, caption: boolean }} ManifestWord
  * @typedef {{
- *   version: 1, template: string, fps: number,
+ *   version: 1, template: "saffron", fps: number,
  *   video: string, audio: string, output: string, last_frame: string, bed: string,
  *   duration: number, words: ManifestWord[], timing_source: string, direction: "rtl" | "ltr",
  *   pauses: [number, number][], face: { x: number, y: number, source: string },
@@ -22,10 +23,10 @@ export class ManifestError extends Error {
  *   scale: number, codec: "h264" | "h265", crf: number, preset: string, music: boolean,
  *   media?: { video: string, last_frame: string },
  * }} Manifest
+ * @typedef {Manifest | import("./promo-manifest.mjs").PromoManifest} AnyManifest
  */
 
-const TEMPLATES = ["saffron"];
-const MAX_FPS = 120;
+export const MAX_FPS = 120;
 /** Seconds. Clips are under a minute; ten covers any end card with room to spare. */
 const MAX_DURATION = 600;
 /** Words, and pauses, in one clip: ten a second for the longest one. Working out the captions goes over them many times. */
@@ -34,18 +35,42 @@ const MAX_WORDS = 6000;
 const MAX_PHRASES = 20;
 /** Seconds a time may fall outside the clip. The backend clamps to the clip and rounds to a millisecond. */
 const TIME_SLACK = 0.01;
-const isObj = (/** @type {unknown} */ x) => typeof x === "object" && x !== null && !Array.isArray(x);
-const num = (/** @type {unknown} */ x) => typeof x === "number" && Number.isFinite(x);
-const str = (/** @type {unknown} */ x) => typeof x === "string";
-const isDirection = (/** @type {unknown} */ x) => x === "rtl" || x === "ltr";
+export const isObj = (/** @type {unknown} */ x) => typeof x === "object" && x !== null && !Array.isArray(x);
+export const num = (/** @type {unknown} */ x) => typeof x === "number" && Number.isFinite(x);
+export const str = (/** @type {unknown} */ x) => typeof x === "string";
+export const isDirection = (/** @type {unknown} */ x) => x === "rtl" || x === "ltr";
 
 /** Relative, inside the root: no drive, no leading slash, no `..` segment, no NUL. */
-const safePath = (/** @type {unknown} */ p) =>
+export const safePath = (/** @type {unknown} */ p) =>
   str(p) &&
   p !== "" &&
   !String(p).includes("\0") &&
   !/^([a-zA-Z]:|[\\/])/.test(String(p)) &&
   !String(p).split(/[\\/]/).includes("..");
+
+/** The first of the encoder's fields that breaks its rule, or null. @param {Record<string, any>} m */
+export const encodingField = (m) => {
+  if (!(num(m.scale) && m.scale >= 1 && m.scale <= 2)) return "scale";
+  if (!(m.codec === "h264" || m.codec === "h265")) return "codec";
+  if (!(num(m.crf) && m.crf >= 0 && m.crf <= 51)) return "crf";
+  return str(m.preset) ? null : "preset";
+};
+
+const inside = (/** @type {unknown} */ t, /** @type {number} */ duration) =>
+  num(t) && Number(t) >= -TIME_SLACK && Number(t) <= duration + TIME_SLACK;
+
+/**
+ * Whether these are words of a clip this long, and not too many of them. Their
+ * order is not checked: the backend keeps the transcript's, and nothing there sorts it.
+ * @param {unknown} words
+ * @param {number} duration
+ */
+export const wordsOk = (words, duration) =>
+  Array.isArray(words) &&
+  words.length <= MAX_WORDS &&
+  words.every(
+    (w) => isObj(w) && str(w.text) && inside(w.start, duration) && inside(w.end, duration) && w.end >= w.start && typeof w.caption === "boolean",
+  );
 
 /**
  * @param {unknown} x
@@ -59,29 +84,21 @@ export const validateManifest = (x) => {
   need(isObj(x), "manifest");
   const m = /** @type {Record<string, any>} */ (x);
   need(m.version === 1, "version");
-  need(TEMPLATES.includes(m.template), "template");
+  need(m.template === "saffron", "template");
   for (const f of ["video", "audio", "output", "last_frame", "bed"]) need(safePath(m[f]), f);
   // Upper bounds keep one request from asking for an endless render.
   need(num(m.fps) && m.fps > 0 && m.fps <= MAX_FPS, "fps");
   need(num(m.duration) && m.duration > 0 && m.duration <= MAX_DURATION, "duration");
-  need(num(m.scale) && m.scale >= 1 && m.scale <= 2, "scale");
-  need(m.codec === "h264" || m.codec === "h265", "codec");
-  need(num(m.crf) && m.crf >= 0 && m.crf <= 51, "crf");
-  need(str(m.preset), "preset");
+  const encoding = encodingField(m);
+  need(encoding === null, String(encoding));
   need(typeof m.music === "boolean", "music");
   need(isDirection(m.direction), "direction");
   need(str(m.timing_source), "timing_source");
   need(str(m.title), "title");
   need(str(m.title_accent), "title_accent");
   need(isDirection(m.title_direction), "title_direction");
-  // Order is not checked: the backend keeps the transcript's, and nothing there sorts it.
-  const inClip = (/** @type {unknown} */ t) => num(t) && Number(t) >= -TIME_SLACK && Number(t) <= m.duration + TIME_SLACK;
-  need(
-    Array.isArray(m.words) &&
-      m.words.length <= MAX_WORDS &&
-      m.words.every((w) => isObj(w) && str(w.text) && inClip(w.start) && inClip(w.end) && w.end >= w.start && typeof w.caption === "boolean"),
-    "words",
-  );
+  need(wordsOk(m.words, m.duration), "words");
+  const inClip = (/** @type {unknown} */ t) => inside(t, m.duration);
   need(
     Array.isArray(m.pauses) &&
       m.pauses.length <= MAX_WORDS &&
@@ -109,3 +126,11 @@ export const validateManifest = (x) => {
   need(m.media === undefined || (isObj(m.media) && str(m.media.video) && str(m.media.last_frame)), "media");
   return /** @type {Manifest} */ (m);
 };
+
+/**
+ * Validate a manifest by the rules of the template it names.
+ * @param {unknown} x
+ * @returns {AnyManifest}
+ */
+export const validateAny = (x) =>
+  isObj(x) && /** @type {Record<string, unknown>} */ (x).template === "promo" ? validatePromoManifest(x) : validateManifest(x);

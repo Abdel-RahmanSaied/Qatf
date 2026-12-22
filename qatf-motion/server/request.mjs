@@ -4,8 +4,13 @@
 // resolve every path and check it sits inside the root.
 import fs from "node:fs";
 import path from "node:path";
-import { ManifestError, validateManifest } from "../src/manifest.mjs";
+import { ManifestError, validateAny } from "../src/manifest.mjs";
 import { PathError, resolveInRoot } from "./paths.mjs";
+
+/** @typedef {import("../src/manifest.mjs").AnyManifest} AnyManifest */
+
+/** The composition that draws each template. */
+export const COMPOSITIONS = /** @type {const} */ ({ saffron: "Finished", promo: "Promo" });
 
 export const X264_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"];
 
@@ -47,7 +52,7 @@ export const guard = (headers) => {
  * @param {import("../src/manifest.mjs").Manifest} m
  * @returns {import("../src/manifest.mjs").Manifest}
  */
-const pick = (m) => ({
+const pickFinished = (m) => ({
   version: m.version,
   template: m.template,
   fps: m.fps,
@@ -83,15 +88,54 @@ const pick = (m) => ({
   music: m.music,
 });
 
+/**
+ * The same for a promo.
+ * @param {import("../src/promo-manifest.mjs").PromoManifest} m
+ * @returns {import("../src/promo-manifest.mjs").PromoManifest}
+ */
+const pickPromo = (m) => ({
+  version: m.version,
+  template: m.template,
+  fps: m.fps,
+  video: m.video,
+  audio: m.audio,
+  output: m.output,
+  sfx: m.sfx,
+  frame: m.frame,
+  ...(m.thumbnail === undefined ? {} : { thumbnail: m.thumbnail }),
+  duration: m.duration,
+  words: m.words.map((w) => ({ text: w.text, start: w.start, end: w.end, caption: w.caption })),
+  timing_source: m.timing_source,
+  cuts: m.cuts.map((c) => ({ at: c.at, beat: c.beat })),
+  holds: [...m.holds],
+  face: { x: m.face.x, y: m.face.y, source: String(m.face.source ?? "") },
+  direction: m.direction,
+  series: m.series,
+  hook: m.hook,
+  hook_accent: m.hook_accent,
+  hook_direction: m.hook_direction,
+  badge: m.badge,
+  cta: m.cta,
+  cta_accent: m.cta_accent,
+  episode_title: m.episode_title,
+  title_direction: m.title_direction,
+  length_label: m.length_label,
+  search: m.search,
+  scale: m.scale,
+  codec: m.codec,
+  crf: m.crf,
+  preset: m.preset,
+});
+
 /** What each written file may be called. The root is shared with the backend's own files. */
-const EXTENSIONS = /** @type {const} */ ({ output: ".mp4", bed: ".wav" });
-const WRITTEN = /** @type {const} */ (["output", "bed"]);
+const EXTENSIONS = /** @type {const} */ ({ output: ".mp4", bed: ".wav", sfx: ".wav" });
+/** @typedef {keyof typeof EXTENSIONS} Written */
 
 /**
  * Whether a resolved path may be written as `field`. Checked on the caller's
  * string AND on the resolved path: a link would otherwise give a `.mp4` name a
  * database's body.
- * @param {"output" | "bed"} field
+ * @param {Written} field
  * @param {string} p
  */
 export const extensionOk = (field, p) => p.toLowerCase().endsWith(EXTENSIONS[field]);
@@ -111,54 +155,89 @@ export const isLinkAt = (root, rel) => {
   }
 };
 
-/** Inputs must exist; written files need only a parent. */
-const PATHS = /** @type {const} */ ([
-  ["video", true],
-  ["last_frame", true],
-  ["audio", false],
-  ["output", false],
-  ["bed", false],
-]);
+/**
+ * The files of each template's manifest. `served`: Chrome reads them, so they must
+ * exist. `read`: the backend's own, named here only so that nothing is written over
+ * them. `written`: they need only a parent. `optional`: may be left out.
+ * @type {Record<AnyManifest["template"], { served: string[], read: string[], written: Written[], optional?: string }>}
+ */
+const FILES = {
+  saffron: { served: ["video", "last_frame"], read: ["audio"], written: ["output", "bed"] },
+  promo: { served: ["video", "frame", "thumbnail"], read: ["audio"], written: ["output", "sfx"], optional: "thumbnail" },
+};
+
+/**
+ * What a render hands to Chrome and what it writes, for a request already prepared.
+ * @param {AnyManifest} m
+ * @param {Record<string, string>} paths
+ * @returns {{ served: string[], written: string[] }} `served`: field names. `written`: resolved paths.
+ */
+export const filesOf = (m, paths) => {
+  const { served, written } = FILES[m.template];
+  return { served: served.filter((f) => f in paths), written: written.map((f) => paths[f]) };
+};
 
 /**
  * Validate a parsed body and resolve its files under `root`.
  * @param {unknown} raw
  * @param {string} root
- * @returns {{ m: import("../src/manifest.mjs").Manifest, paths: Record<string, string> }}
+ * @returns {{ m: AnyManifest, paths: Record<string, string> }}
  * @throws {Refusal}
  */
 export const prepare = (raw, root) => {
-  /** @type {import("../src/manifest.mjs").Manifest} */
+  /** @type {AnyManifest} */
   let m;
   try {
-    m = pick(validateManifest(raw));
+    const valid = validateAny(raw);
+    m = valid.template === "promo" ? pickPromo(valid) : pickFinished(valid);
   } catch (e) {
     if (e instanceof ManifestError) throw invalid(e.field);
     throw e;
   }
   if (!X264_PRESETS.includes(m.preset)) throw invalid("preset");
-  for (const field of WRITTEN) {
-    if (!extensionOk(field, m[field])) throw invalid(field);
-    if (isLinkAt(root, m[field])) throw invalid(field);
+  const named = /** @type {Record<string, any>} */ (m);
+  const { served, read, written, optional } = FILES[m.template];
+  for (const field of written) {
+    if (!extensionOk(field, named[field])) throw invalid(field);
+    if (isLinkAt(root, named[field])) throw invalid(field);
   }
   /** @type {Record<string, string>} */
   const paths = {};
-  for (const [field, mustExist] of PATHS) {
+  for (const field of [...served, ...read, ...written]) {
+    if (field === optional && named[field] === undefined) continue;
     try {
-      paths[field] = resolveInRoot(root, m[field], { mustExist });
+      paths[field] = resolveInRoot(root, named[field], { mustExist: served.includes(field) });
     } catch (e) {
       if (e instanceof PathError) throw invalid(field);
       throw e;
     }
   }
-  for (const field of WRITTEN) if (!extensionOk(field, paths[field])) throw invalid(field);
+  for (const field of written) if (!extensionOk(field, paths[field])) throw invalid(field);
   // A file this render writes may not be one it reads, nor the other file it writes.
   const same = (/** @type {string} */ a, /** @type {string} */ b) => path.relative(a, b) === "";
-  for (const field of ["output", "bed"]) {
-    const others = ["video", "last_frame", "audio", "output"].filter((f) => f !== field);
+  written.forEach((field, i) => {
+    const others = [...served, ...read, ...written.slice(0, i)].filter((f) => f in paths);
     if (others.some((f) => same(paths[field], paths[f]))) throw invalid(field);
-  }
+  });
   return { m, paths };
+};
+
+/**
+ * The texts a person or a model wrote, by the name to show in place of each.
+ * @param {AnyManifest} m
+ * @returns {[string, string][]}
+ */
+const freeText = (m) => {
+  if (m.template === "promo") {
+    const fields = /** @type {const} */ ([
+      "series", "hook", "hook_accent", "badge", "cta", "cta_accent", "episode_title", "length_label", "search",
+    ]);
+    return fields.map((f) => [m[f], `<${f}>`]);
+  }
+  /** @type {[string, string][]} */
+  const texts = [[m.title, "<title>"], [m.title_accent, "<title_accent>"]];
+  if (m.end_card) for (const k of /** @type {const} */ (["label", "title", "handle"])) texts.push([m.end_card[k], `<end_card.${k}>`]);
+  return texts;
 };
 
 /** Escape a string for use inside a RegExp. @param {string} s */
@@ -169,7 +248,7 @@ const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * relative path and each served URL becomes its field name, the root becomes
  * <root>, and the free-text fields become their names. First line only, bounded.
  * @param {unknown} err
- * @param {{ root: string, paths: Record<string, string>, m: import("../src/manifest.mjs").Manifest, media: Record<string, string> }} ctx
+ * @param {{ root: string, paths: Record<string, string>, m: AnyManifest, media: Record<string, string> }} ctx
  */
 export const scrub = (err, { root, paths, m, media }) => {
   let msg = (err instanceof Error ? err.message : String(err)).split("\n")[0];
@@ -184,8 +263,7 @@ export const scrub = (err, { root, paths, m, media }) => {
   }
   for (const [field, url] of Object.entries(media)) swaps.push([url, `<${field}>`]);
   both(root, "<root>");
-  swaps.push([m.title, "<title>"], [m.title_accent, "<title_accent>"]);
-  if (m.end_card) for (const k of /** @type {const} */ (["label", "title", "handle"])) swaps.push([m.end_card[k], `<end_card.${k}>`]);
+  swaps.push(...freeText(m));
   for (const w of m.words) if (w.text.trim().length >= 3) swaps.push([w.text, "<word>"]);
   // Longest first, so a path is replaced whole before any piece of it.
   swaps.sort((a, b) => b[0].length - a[0].length);

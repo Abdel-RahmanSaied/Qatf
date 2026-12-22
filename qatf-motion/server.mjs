@@ -9,10 +9,11 @@ import { fileURLToPath } from "node:url";
 import { ensureBrowser, makeCancelSignal, openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
 import { VERSION } from "remotion/version";
 import { composeBed, writeWav } from "./music/compose.mjs";
+import { composeSfx } from "./music/sfx.mjs";
 import { handle as serveMedia, register, release } from "./server/media.mjs";
 import { makeRenderRoute } from "./server/flow.mjs";
 import { drawsInSoftware, gpuSettings, nvencOptions } from "./server/gpu.mjs";
-import { discard, scrub, snapshot } from "./server/request.mjs";
+import { COMPOSITIONS, discard, filesOf, scrub, snapshot } from "./server/request.mjs";
 import { phraseOutcomes } from "./src/schedule.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -97,6 +98,22 @@ const json = (res, status, body) => {
 };
 
 /**
+ * Write a drawn render's sound, and say what the `done` line carries. The paths go
+ * back exactly as the caller sent them: relative to the root.
+ * @param {ReturnType<typeof import("./server/request.mjs").prepare>} prepared
+ */
+const finish = ({ m, paths }) => {
+  if (m.template === "promo") {
+    writeWav(paths.sfx, composeSfx(m));
+    // `phrases` and `bed` have nothing to say here, but the client reads them on every done line.
+    return { type: "done", video: m.output, bed: null, phrases: [], sfx: m.sfx };
+  }
+  // The bed, only when asked for.
+  if (m.music) writeWav(paths.bed, composeBed(m));
+  return { type: "done", video: m.output, bed: m.music ? m.bed : null, phrases: phraseOutcomes(m) };
+};
+
+/**
  * One render, start to finish, for a request server/flow.mjs has already read,
  * validated and resolved, and with the one-at-a-time lock held.
  * @param {http.ServerResponse} res
@@ -106,9 +123,9 @@ const render = async (res, prepared) => {
   const { m, paths } = prepared;
 
   // 3. register what Chrome reads; `media` is always ours, never the request's.
-  const tokens = [register(paths.video), register(paths.last_frame)];
-  const base = `http://127.0.0.1:${PORT}/media/`;
-  const media = { video: base + tokens[0], last_frame: base + tokens[1] };
+  const { served, written: writes } = filesOf(m, paths);
+  const tokens = served.map((field) => register(paths[field]));
+  const media = Object.fromEntries(served.map((field, i) => [field, `http://127.0.0.1:${PORT}/media/${tokens[i]}`]));
   const manifest = { ...m, media };
 
   const { cancelSignal, cancel } = makeCancelSignal();
@@ -124,7 +141,7 @@ const render = async (res, prepared) => {
     if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(line) + "\n");
   };
 
-  const written = snapshot([paths.output, paths.bed]);
+  const written = snapshot(writes);
   const started = Date.now();
   try {
     const inputProps = { manifest };
@@ -134,7 +151,7 @@ const render = async (res, prepared) => {
       // 4. the composition's fps and length come from the manifest via calculateMetadata.
       const composition = await selectComposition({
         serveUrl: BUNDLE,
-        id: "Finished",
+        id: COMPOSITIONS[m.template],
         inputProps,
         chromiumOptions,
         cancelSignal,
@@ -178,11 +195,10 @@ const render = async (res, prepared) => {
       console.error(`render failed on the graphics card, drawing in software: ${scrub(e, { root: ROOT, paths, m, media })}`);
       await draw(false);
     }
-    // 6. the bed, only when asked for.
-    if (m.music) writeWav(paths.bed, composeBed(m));
-    // 7. done. The paths go back exactly as the caller sent them: relative to the root.
+    // 6. the sound. 7. done.
+    const done = finish(prepared);
     finished = true;
-    send({ type: "done", video: m.output, bed: m.music ? m.bed : null, phrases: phraseOutcomes(m) });
+    send(done);
     console.log(`render done in ${((Date.now() - started) / 1000).toFixed(1)}s`);
   } catch (e) {
     finished = true;

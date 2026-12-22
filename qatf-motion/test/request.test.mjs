@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discard, extensionOk, guard, isLinkAt, prepare, Refusal, scrub, snapshot } from "../server/request.mjs";
+import { promoSample } from "./promo-sample.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 
@@ -51,7 +52,7 @@ describe("prepare", () => {
     const raw = base();
     raw.title_direction = "ltr";
     raw.end_card.title_direction = "ltr";
-    const { m } = prepare(raw, root);
+    const m = /** @type {import("../src/manifest.mjs").Manifest} */ (prepare(raw, root).m);
     expect([m.direction, m.title_direction, m.end_card?.title_direction]).toEqual(["rtl", "ltr", "ltr"]);
   });
   it("names a field that fails validation", () => {
@@ -165,5 +166,69 @@ describe("a written file is never reached through a link", () => {
     expect(refusal({ ...base(), bed: "job/planted.wav" })).toBeNull();
     symlinkSync(join(root, "qatf.db"), join(root, "job/planted.wav"), "file");
     expect(refusal({ ...base(), bed: "job/planted.wav" })?.body.field).toBe("bed");
+  });
+});
+
+describe("prepare, for a promo", () => {
+  const promo = () => promoSample();
+  beforeAll(() => {
+    mkdirSync(join(root, "job/promo"), { recursive: true });
+    for (const f of ["video.mp4", "first.jpg", "thumb.jpg"]) writeFileSync(join(root, "job/promo", f), f);
+  });
+
+  it("resolves its own files, the thumbnail only when it is there", () => {
+    const { m, paths } = prepare(promo(), root);
+    const at = (/** @type {string} */ f) => join(root, "job/promo", f);
+    expect(m.template).toBe("promo");
+    expect(paths).toEqual({
+      video: at("video.mp4"), frame: at("first.jpg"), thumbnail: at("thumb.jpg"),
+      audio: at("voice.wav"), output: at("motion.mp4"), sfx: at("sfx.wav"),
+    });
+    const { thumbnail: _, ...bare } = promo();
+    const without = prepare(bare, root);
+    expect("thumbnail" in without.paths).toBe(false);
+    expect("thumbnail" in without.m).toBe(false);
+  });
+  it("passes on every field the backend writes, and nothing else", () => {
+    const raw = { ...promo(), media: { video: "http://169.254.169.254/", frame: "file:///etc/passwd" }, extra: 1 };
+    expect(prepare(raw, root).m).toEqual(promo());
+  });
+  it("needs its picture, its first frame and a thumbnail it names to exist", () => {
+    for (const f of ["video", "frame", "thumbnail"]) {
+      expect(refusal({ ...promo(), [f]: "job/promo/missing.jpg" })?.body.field).toBe(f);
+    }
+    expect(refusal({ ...promo(), sfx: "nodir/x.wav" })?.body.field).toBe("sfx");
+  });
+  it("allowlists the preset", () => {
+    expect(refusal({ ...promo(), preset: "medium -x264-params foo" })?.body.field).toBe("preset");
+  });
+  it("lets the sounds be only a .wav, and never a file the promo reads or the video it writes", () => {
+    expect(refusal({ ...promo(), sfx: "job/promo/video.mp4" })?.body.field).toBe("sfx");
+    expect(refusal({ ...promo(), sfx: "qatf.db" })?.body.field).toBe("sfx");
+    expect(refusal({ ...promo(), sfx: "job/promo/voice.wav" })?.body.field).toBe("sfx");
+    // By the name alone these would pass: a picture may be called anything.
+    writeFileSync(join(root, "job/promo/odd.wav"), "x");
+    for (const f of ["video", "frame", "thumbnail"]) {
+      expect(refusal({ ...promo(), [f]: "job/promo/odd.wav", sfx: "job/promo/./odd.wav" })?.body.field).toBe("sfx");
+    }
+    expect(refusal({ ...promo(), output: "job/promo/video.mp4" })?.body.field).toBe("output");
+    expect(refusal({ ...promo(), output: "job/promo/x.wav" })?.body.field).toBe("output");
+  });
+  it("never writes the sounds through a link", () => {
+    mkdirSync(join(root, "job/promo/inner"), { recursive: true });
+    symlinkSync(join(root, "job/promo/inner"), join(root, "job/promo/junction.wav"), "junction");
+    expect(refusal({ ...promo(), sfx: "job/promo/junction.wav" })?.body.field).toBe("sfx");
+  });
+  it("keeps every text a person typed out of an error", () => {
+    /** @type {Record<string, any>} */
+    const raw = {
+      ...promo(), series: "SERIES-S", hook: "HOOK-S", hook_accent: "ACCENT-S", badge: "BADGE-S", cta: "CTA-S",
+      cta_accent: "CTACC-S", episode_title: "TITLE-S", search: "SEARCH-S",
+    };
+    const { m, paths } = prepare(raw, root);
+    const typed = [raw.series, raw.hook, raw.hook_accent, raw.badge, raw.cta, raw.cta_accent, raw.episode_title, raw.search, raw.length_label, raw.words[0].text];
+    const msg = scrub(new Error(`${typed.join(" ")} ${paths.sfx} ${raw.thumbnail}`), { root, paths, m, media: {} });
+    for (const t of [...typed, "job/"]) expect(msg).not.toContain(t);
+    expect(msg).toContain("<sfx> <thumbnail>");
   });
 });
