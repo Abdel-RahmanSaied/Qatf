@@ -4980,6 +4980,10 @@ check("spelling variants match by token key",
 _stutter = [Word("قال", 0.0, 0.3), Word("كـ", 0.35, 0.4), Word("طبيعتنا", 0.45, 0.9)]
 check("a quote reads across a tatweel fragment",
       promo.find_quote(_stutter, "قال طبيعتنا", near=0) == (0, 2))
+check("so does a quote that copies the fragment, as the model is told to",
+      promo.find_quote(_stutter, "قال كـ طبيعتنا", near=0) == (0, 2))
+check("a quote of nothing but fragments is no match",
+      promo.find_quote(_stutter, "كـ كـ", near=0) is None)
 
 section("promo: edges stay off the neighbouring words")
 _tight = [Word("x", 0.0, 0.40), Word("y", 0.42, 0.80), Word("z", 0.82, 1.20)]

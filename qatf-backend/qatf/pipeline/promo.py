@@ -26,6 +26,9 @@ def find_quote(words: list[Word], quote: str, near: float,
                window: float = QUOTE_WINDOW) -> tuple[int, int] | None:
     """The match whose first word starts closest to `near`, within `window`
     seconds of it, as indexes into `words`."""
+    # The model copies what it is shown, stutters included, and the matcher skips
+    # those in the transcript: they have to go from the quote as well.
+    quote = " ".join(t for t in quote.split() if not t.endswith(emphasis.TATWEEL))
     found = [(abs(words[i].start - near), i, j)
              for i, j in emphasis.phrase_matches(words, quote)]
     found = [f for f in found if f[0] <= window]
