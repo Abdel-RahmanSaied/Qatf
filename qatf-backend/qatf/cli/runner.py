@@ -76,6 +76,10 @@ def preflight(args: argparse.Namespace) -> str | None:
             return str(exc)
     if args.promo:
         return _promo_preflight(args)
+    if args.plan and (problem := _clips_plan_problem(args.plan)):
+        return problem
+    if unused := _typed(args, PROMO_OPTIONS):
+        log(f"      NOTE only a promo uses {', '.join(unused)}: add --promo to make one")
     if args.finish == "template" and (problem := _finish_preflight(args)):
         return problem
     if not args.no_captions and (note := pipeline.font_warning(
@@ -148,6 +152,36 @@ CLIP_OPTIONS = {
     "no_captions": "--no-captions", "ten_bit": "--10bit",
 }
 
+#: And the ones that mean nothing without `--promo`.
+PROMO_OPTIONS = {
+    "promo_seconds": "--promo-seconds", "episode_title": "--episode-title",
+    "series": "--series", "thumbnail": "--thumbnail",
+}
+
+
+def _typed(args: argparse.Namespace, options: dict[str, str]) -> list[str]:
+    """The flags of `options` this run was given. One typed at its default value cannot
+    be told from one left out."""
+    defaults = build_parser()
+    return [flag for name, flag in options.items()
+            if getattr(args, name) != defaults.get_default(name)]
+
+
+def _clips_plan_problem(path: Path) -> str | None:
+    """Why `path` is not a plan for clips, when it is clearly something else.
+
+    Only an object with something in it: the reader takes a list, and would fail on
+    this after the transcription. Anything else is left for the reader to judge."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or not data:
+        return None
+    if "pieces" in data:
+        return f"{path}: this is a promo's plan: add --promo"
+    return f"{path}: a plan must be a list of clips"
+
 
 def _promo_preflight(args: argparse.Namespace) -> str | None:
     """The checks a promo makes before any stage. The plan file is read here, and kept
@@ -171,15 +205,19 @@ def _promo_preflight(args: argparse.Namespace) -> str | None:
         if args.episode_title is not None:
             log("      NOTE --episode-title is not used with --plan: the plan file "
                 "holds the title")
-    defaults = build_parser()
-    # Typed at its default value, an option cannot be told from one left out.
-    if unused := [flag for name, flag in CLIP_OPTIONS.items()
-                  if getattr(args, name) != defaults.get_default(name)]:
+    if unused := _typed(args, CLIP_OPTIONS):
         log(f"      NOTE a promo does not use {', '.join(unused)}")
     if args.plan_only:
         return None
-    if not (args.plan or pipeline.is_url(args.video)
-            or args.episode_title or args.series or args.channel_handle):
+    if args.promo_plan is not None:
+        # What can never be drawn, before the transcription. The rest needs the words.
+        try:
+            pipeline.promo_render.check_plan(args.promo_plan, series=args.series,
+                                             handle=args.channel_handle)
+        except PromoNotReady as exc:
+            return f"{args.plan}: {exc}"
+    elif not (pipeline.is_url(args.video)
+              or args.episode_title or args.series or args.channel_handle):
         return ("a promo's end card needs something to look for: add --episode-title, "
                 "--series or --channel-handle")
     url = get_settings().motion_url
@@ -225,8 +263,10 @@ def report_promo(plan, words: list[Word]) -> None:
 
 
 def run_promo(args: argparse.Namespace, video: Path, work: Path, words: list[Word], *,
-              baseline: list[Word], scope: str, timing_source: str, fetched) -> int:
-    """Stages 3 to 5 of a promo. `baseline` is the words before any correction."""
+              baseline: list[Word], scope: str, timing_source: str, fetched,
+              new_thumbnail: bool) -> int:
+    """Stages 3 to 5 of a promo. `baseline` is the words before any correction, and
+    `new_thumbnail` says that the stored picture is this run's own."""
     settings = get_settings()
     plan_path = args.out / "promo-plan.json"
     if args.promo_plan is not None:
@@ -249,6 +289,21 @@ def run_promo(args: argparse.Namespace, video: Path, work: Path, words: list[Wor
     plan_path.write_text(
         json.dumps(promo_to_dict(plan), indent=2, ensure_ascii=False), encoding="utf-8")
 
+    again = f"--promo --plan {plan_path}"
+
+    def failed(exc: QatfError) -> int:
+        log(f"the promo was not made: {exc}")
+        log(f"its plan is in {plan_path}: edit it if it needs it, then rerun with {again}")
+        return 1
+
+    if not args.plan_only:
+        # Before the spelling pass, which asks a model.
+        try:
+            pipeline.promo_render.check_renderable(
+                plan, words, series=args.series, handle=args.channel_handle)
+        except PromoNotReady as exc:
+            report_promo(plan, words)
+            return failed(exc)
     if not pipeline.edits.spelling_done(work, scope):
         log("[4/5] checking the spelling")
         report_spelling(pipeline.finish.spelling_pass(baseline, work, scope, settings))
@@ -256,21 +311,24 @@ def run_promo(args: argparse.Namespace, video: Path, work: Path, words: list[Wor
             copy.deepcopy(baseline), pipeline.edits.load(work, scope))[0]
     report_promo(plan, words)
 
-    again = f"--promo --plan {plan_path}"
     if args.plan_only:
         log(f"\npromo plan written to {plan_path} — review, edit, then rerun with "
             f"{again}\nThe plan holds the pieces and the texts only: give your other "
-            f"options again, such as --language, --series and --channel-handle")
+            f"options again, such as --language, --series, --channel-handle and --thumbnail")
         return 0
 
     thumbnail = pipeline.thumbnail.path_for(work / "source")
+    if thumbnail and not new_thumbnail:
+        log(f"      NOTE the thumbnail is from an earlier run in this folder, and may be "
+            f"another video's: --thumbnail replaces it, and deleting {thumbnail} "
+            f"goes without")
     log("[5/5] rendering the promo"
         + (f", with the thumbnail in {thumbnail}" if thumbnail else
            ". It has no thumbnail, so its end card shows a frame of the promo"))
-    src = probe_video(video)
     # Asked again: the transcription may have taken an hour.
     pipeline.motion.prime_probe(settings.motion_url)
     try:
+        src = probe_video(video)
         made = pipeline.promo_render.render_promo(
             video, plan, words, args.out, work,
             root=settings.motion_root, url=settings.motion_url,
@@ -281,10 +339,8 @@ def run_promo(args: argparse.Namespace, video: Path, work: Path, words: list[Wor
                 src=(int(src["width"]), int(src["height"])),
                 track_tier=args.track_tier),
             thumbnail=thumbnail)
-    except PromoNotReady as exc:
-        log(f"the promo cannot be made: {exc}")
-        log(f"its plan is in {plan_path}: edit it, then rerun with {again}")
-        return 1
+    except QatfError as exc:
+        return failed(exc)
     log(f"\ndone. {made}")
     return 0
 
@@ -298,9 +354,9 @@ def run(args: argparse.Namespace) -> int:
     work = args.out / ".work"
     work.mkdir(exist_ok=True)
 
-    if args.promo and args.thumbnail:
-        # Before the fetch, which keeps a picture that is already there, and before
-        # anything slow, because this can refuse it.
+    new_thumbnail = bool(args.promo and args.thumbnail)
+    if new_thumbnail:
+        # Before anything slow, because this can refuse it.
         pipeline.thumbnail.store_file(args.thumbnail, work / "source")
 
     fetched = None
@@ -316,7 +372,9 @@ def run(args: argparse.Namespace) -> int:
         video = fetched.video
         # It is deleted there, so be sure that it is not the video.
         if fetched.thumbnail is not None and fetched.thumbnail != video:
-            pipeline.thumbnail.keep_fetched(fetched.thumbnail, work / "source")
+            # What an earlier run left there is not this run's choice.
+            new_thumbnail |= pipeline.thumbnail.keep_fetched(
+                fetched.thumbnail, work / "source", replace=not args.thumbnail)
         log(f"      {fetched.title!r} ({fetched.duration}s) -> {video.name}")
         if want_captions and fetched.captions is None:
             log("      no usable caption track — transcription will run")
@@ -414,7 +472,8 @@ def run(args: argparse.Namespace) -> int:
 
     if args.promo:
         return run_promo(args, video, work, words, baseline=baseline, scope=scope,
-                         timing_source=transcript.timing_source, fetched=fetched)
+                         timing_source=transcript.timing_source, fetched=fetched,
+                         new_thumbnail=new_thumbnail)
 
     plan_path = args.out / "plan.json"
     # Derived from the transcript, not from a flag, so `--plan` re-snaps with

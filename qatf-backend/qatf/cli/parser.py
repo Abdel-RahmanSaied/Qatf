@@ -24,6 +24,7 @@ from ..core.constants import (
 )
 from ..pipeline import DEVICES, REFRAME_MODES
 from ..pipeline.encode import CODECS, DEFAULT_CODEC, DEFAULT_PRESET, PRESETS
+from ..pipeline.promo import is_text
 
 
 def handle(value: str) -> str:
@@ -59,6 +60,8 @@ def one_line(limit: int) -> Callable[[str], str]:
             raise argparse.ArgumentTypeError(f"must be at most {limit} characters")
         if value and value.splitlines() != [value]:
             raise argparse.ArgumentTypeError("must be one line")
+        if not is_text(value):              # it goes into the plan file
+            raise argparse.ArgumentTypeError("must be valid text")
         return value
     return check
 

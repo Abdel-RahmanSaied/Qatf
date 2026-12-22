@@ -120,14 +120,17 @@ def store_file(path: Path, source_dir: Path) -> Path:
     return store(data, source_dir)
 
 
-def keep_fetched(picture: Path, source_dir: Path) -> None:
-    """Store our own copy of the picture stage 0 fetched, unless a person has already
-    chosen one, and delete the original either way.
+def keep_fetched(picture: Path, source_dir: Path, *, replace: bool = False) -> bool:
+    """Store our own copy of the picture stage 0 fetched, and delete the original either
+    way. Whether it was stored is returned.
 
-    A promo does without a thumbnail, so nothing here is a failure."""
+    One already there may have been chosen by a person, and is kept. A caller that knows
+    it was not says `replace`: it can be another video's. A promo does without a
+    thumbnail, so nothing here is a failure."""
     try:
-        if path_for(source_dir) is None:
+        if replace or path_for(source_dir) is None:
             store_file(picture, source_dir)
+            return True
     except (ThumbnailInvalid, UploadTooLarge, OSError) as exc:
         log(f"      the video's thumbnail was not used: {type(exc).__name__}: {exc}")
     finally:
@@ -135,6 +138,7 @@ def keep_fetched(picture: Path, source_dir: Path) -> None:
             picture.unlink(missing_ok=True)
         except OSError as exc:
             log(f"      the fetched thumbnail was not deleted: {type(exc).__name__}")
+    return False
 
 
 def path_for(source_dir: Path) -> Path | None:

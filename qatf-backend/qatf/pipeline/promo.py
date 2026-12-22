@@ -188,7 +188,7 @@ _FILE_TEXTS = ("hook", "hook_accent", "badge", "cta", "cta_accent", "episode_tit
                "length_label")
 
 
-def _is_text(value) -> bool:
+def is_text(value) -> bool:
     """Text that can be written out again: JSON can hold half of a character pair."""
     if not isinstance(value, str):
         return False
@@ -224,7 +224,7 @@ def _check_file_piece(number: int, piece) -> None:
     if start is not None and end is not None and end <= start:
         raise PromoNotReady(f"piece {number} ends before it starts")
     for key in ("quote", "role"):
-        if not _is_text(piece.get(key, "")):
+        if not is_text(piece.get(key, "")):
             raise PromoNotReady(f'piece {number}: "{key}" must be text')
     if not isinstance(piece.get("beat", False), bool):
         raise PromoNotReady(f'piece {number}: "beat" must be true or false')
@@ -259,6 +259,6 @@ def read_plan(path: Path) -> PromoPlan:
     for number, piece in enumerate(data["pieces"], 1):
         _check_file_piece(number, piece)
     for key in _FILE_TEXTS:
-        if not _is_text(data[key]):
+        if not is_text(data[key]):
             raise PromoNotReady(f'"{key}" must be text in the plan file')
     return promo_from_dict(data)

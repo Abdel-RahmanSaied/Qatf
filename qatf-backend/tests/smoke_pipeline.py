@@ -6162,6 +6162,13 @@ try:
     thumbnail.keep_fetched(_orig, _ts / "source")
     check("a fetched picture never replaces a chosen one, and its original goes",
           _kept.read_bytes() == b"ours" and not _orig.exists())
+    _orig.write_bytes(_png)
+    try:
+        _took = thumbnail.keep_fetched(_orig, _ts / "source", replace=True)
+    except TypeError as _exc:
+        _took = _exc
+    check("unless the caller says that none was chosen", _took is True
+          and _kept.read_bytes() == b"again" and not _orig.exists(), repr(_took))
     _kept.unlink()
     _orig.write_bytes(_png)
     thumbnail.keep_fetched(_orig, _ts / "source")
@@ -6209,12 +6216,13 @@ _promo_file.write_text(json.dumps({**_good_file, "pieces": [
     encoding="utf-8")
 _pcalls: dict[str, list] = {k: [] for k in ("plan", "render", "spell", "download", "extract",
                                             "store")}
-_pstate = {"error": None, "plan": None, "spelled": []}
+_pstate = {"error": None, "plan": None, "spelled": [], "whole": False}
 
 
 def _p_plan(words, seconds, title, **kw):
     _pcalls["plan"].append(([w.text for w in words], seconds, title, kw))
     return _pstate["plan"] or PromoPlan(
+        [Piece(0.0, 1.9, "الأول ثاني", "hook")] if _pstate["whole"] else
         [Piece(0.0, 1.9, "الأول ثاني", "hook"), Piece(None, None, "quoted", "turn",
                                                       problem="unmatched"),
          Piece(1.0, 1.9, "ثاني", "problem", True, "overlap")],
@@ -6277,6 +6285,15 @@ def _pgo(*argv, video=str(_vid), out=None):
         v.clear()
     code = _cli_runner.run(_parse([video, "-o", str(out), "--promo", *argv]))
     return code, out, "\n".join(_logged)
+
+
+def _ptry(*argv, **kw):
+    """`_pgo`, with what it raised in place of the exit code."""
+    out = kw.pop("out", None) or _root / f"promo-{_time_ns()}"
+    try:
+        return _pgo(*argv, out=out, **kw)
+    except Exception as exc:                          # noqa: BLE001
+        return exc, out, "\n".join(_logged)
 
 
 def _stopped(result, *says):
@@ -6372,6 +6389,7 @@ try:
           sum("--episode-title" in m for m in _logged) == 1)
 
     # ---- thumbnails, and a link
+    _pstate["whole"] = True
     _mine.write_bytes(_png)
     _code, _o, _ = _pgo("--series", "S", "--thumbnail", str(_mine))
     check("the user's thumbnail reaches the render as our own copy, and is not touched",
@@ -6405,6 +6423,120 @@ try:
     check("no pieces is a failure, and writes no plan over an earlier one",
           _code == 1 and not _pcalls["render"] and not (_o / "promo-plan.json").exists()
           and "no pieces" in _text)
+    _pstate["plan"] = None
+
+    # ---- a failure that is not the plan's still says where the plan is
+    for _exc in (MotionNotAvailable("gone"), MotionFailed("it broke"),
+                 errors.CommandFailed("disk full")):
+        _pstate["error"] = _exc
+        _code, _o, _text = _ptry("--series", "S")
+        check(f"{type(_exc).__name__} exits 1, with its reason and how to go on",
+              _code == 1 and str(_exc) in _text
+              and f"--promo --plan {_o / 'promo-plan.json'}" in _text, f"{_code!r} {_text}")
+    _pstate["error"] = None
+
+    # ---- what can never be drawn is refused before it is paid for
+    def _file_with(**change):
+        path = _tmp / "changed.json"
+        path.write_text(json.dumps({**json.loads(_promo_file.read_text(encoding="utf-8")),
+                                    **change}), encoding="utf-8")
+        return str(path)
+
+    _two = [{"start": 0.1, "end": 1.9, "beat": True}, {"start": 3.0, "end": 4.0, "beat": True}]
+    for _label, _change, _says in [
+        ("no title, show name or handle", {"episode_title": " "}, "nothing to search for"),
+        ("a hook that is too long", {"hook": "x" * 81}, "hook is longer than 80"),
+        ("a bad length label", {"length_label": "9 min"}, "length label"),
+        ("two beats", {"pieces": _two}, "only one piece can be the beat"),
+        ("no pieces", {"pieces": []}, "no pieces"),
+        ("too many pieces", {"pieces": _two[:1] * 15}, "more than 14 pieces"),
+    ]:
+        check(f"a plan file with {_label} is refused before stage 1",
+              _stopped(_ptry("--plan", _file_with(**_change)), _says), str(_logged)[-200:])
+    check("the title in the plan file is something to look for",
+          _ptry("--plan", _file_with())[0] == 0, str(_logged)[-200:])
+    check("and a plan that is only looked at may lack all of it",
+          _ptry("--plan-only", "--plan", _file_with(episode_title=""))[0] == 0)
+    _pcalls["spell"].clear()
+    _code, _o, _text = _ptry("--plan", _file_with(pieces=[
+        *_two[:1], {"start": None, "end": None, "quote": "lost line"}]))
+    check("an unplaced piece is refused before the spelling model is asked, and is shown",
+          _code == 1 and _pcalls["extract"] and not _pcalls["spell"] and not _pcalls["render"]
+          and "piece 2 is not placed" in _text and "lost line" in _text
+          and f"--plan {_o / 'promo-plan.json'}" in _text, _text)
+
+    # ---- whose thumbnail it is
+    def _thumb(*argv, bytes_=b"ours", **kw):
+        """A run whose stored picture would be `bytes_`: what the render was given,
+        and whether the user was told that it is an earlier run's."""
+        thumbnail.run = lambda cmd: Path(cmd[-1]).write_bytes(bytes_)
+        code, out, text = _ptry(*argv, **kw)
+        used = _pcalls["render"][0]["thumbnail"] if _pcalls["render"] else None
+        return (used.read_bytes() if used else None), "earlier run" in text
+
+    _link_url = "https://www.youtube.com/watch?v=abc123xyz00"
+    _o = _root / "one-folder"
+    check("a link's own picture is used", _thumb(bytes_=b"first", video=_link_url, out=_o)
+          == (b"first", False))
+    check("a second link into the same folder does not keep the first one's",
+          _thumb(bytes_=b"second", video=_link_url, out=_o) == (b"second", False))
+    check("a local video that finds it there says that it is from an earlier run",
+          _thumb("--series", "S", out=_o) == (b"second", True))
+    check("--thumbnail wins over a link's own, and nothing is said",
+          _thumb("--thumbnail", str(_mine), bytes_=b"chosen", video=_link_url, out=_o)
+          == (b"chosen", False)
+          and not (_o / ".work" / "source" / "source.webp").exists())
+
+    def _no_picture(url, dest, **kw):
+        return _dc.replace(_p_download(url, dest, **kw), thumbnail=None)
+
+    fetch.download = _no_picture
+    check("a link whose picture could not be fetched says so of an old one too",
+          _thumb(video=_link_url, out=_o) == (b"chosen", True))
+    fetch.download = _p_download
+    check("with none anywhere the run says that a frame is shown instead",
+          _thumb("--series", "S") == (None, False) and "no thumbnail" in "\n".join(_logged))
+
+    # ---- a flag or a plan file that belongs to the other kind of run
+    def _clips(*argv):
+        _logged.clear()
+        return _cli_runner.preflight(_parse([str(_vid), "-o", str(_root / "c"), *argv]))
+
+    _other = _tmp / "other.json"
+    for _label, _raw, _want in [
+        ("a promo's plan", json.dumps(_good_file).encode(), "add --promo"),
+        ("one with a byte order mark", b"\xef\xbb\xbf" + json.dumps(_good_file).encode(),
+         "add --promo"),
+        ("an object that is neither", b'{"clips": []}', "list of clips"),
+    ]:
+        _other.write_bytes(_raw)
+        _r = _clips("--plan", str(_other))
+        check(f"without --promo, {_label} is refused at once",
+              isinstance(_r, str) and _want in _r, str(_r))
+    _shapes = [b"[]", b"{}", b'[{"start": 1, "end": 2}]',
+               b'[{"start": "1.5", "end": 2, "title": "a", "score": 1, "extra": 0}]']
+    _took = []
+    for _raw in _shapes:
+        _other.write_bytes(_raw)
+        clips_from_dicts(json.loads(_raw))                  # the reader takes it
+        _took.append(_clips("--plan", str(_other)))
+    check("every clips plan the reader takes is let through", _took == [None] * 4, str(_took))
+    _clips("--series", "S", "--thumbnail", "t.png", "--episode-title", "T",
+           "--promo-seconds", "30")
+    _notes = [m for m in _logged if "--promo" in m]
+    check("a promo's options without --promo are named in one line",
+          len(_notes) == 1 and "NOTE" in _notes[0] and all(
+              f in _notes[0] for f in ("--series", "--thumbnail", "--episode-title",
+                                       "--promo-seconds")), str(_logged))
+    _clips()
+    check("and a plain run is told nothing", not any("--promo" in m for m in _logged))
+    for _flag in ("--series", "--episode-title"):
+        try:
+            _code, _msg = _rejects(["v", _flag, "SECRET\udce9"])
+        except UnicodeEncodeError as _exc:
+            _code, _msg = _exc, ""
+        check(f"{_flag} refuses text that could not be written to a file",
+              _code == 2 and "SECRET" not in _msg and _flag in _msg, repr(_code))
 finally:
     for _m, _n, _f in _psaved:
         setattr(_m, _n, _f)

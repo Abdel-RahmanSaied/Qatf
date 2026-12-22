@@ -254,25 +254,15 @@ _TEXT_LIMITS = {
 }
 
 
-def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
-                     handle: str | None) -> None:
-    """Raise `PromoNotReady` when the plan cannot become a promo in full. A piece is
-    named by its number in playing order, never by its words.
-
-    What the service would refuse is refused here too: its own answer comes after
-    every piece has been cut, and names a field instead of the trouble."""
+def check_plan(plan: PromoPlan, *, series: str | None, handle: str | None) -> None:
+    """The part of `check_renderable` that needs no transcript, for a caller that has a
+    plan before it has paid for one."""
     if not plan.pieces:
         raise PromoNotReady("the promo has no pieces")
     if len(plan.pieces) > K.PROMO_MAX_PIECES:
         raise PromoNotReady(f"the promo has more than {K.PROMO_MAX_PIECES} pieces")
-    for number, p in enumerate(plan.pieces, 1):
-        if p.start is None or p.end is None:
-            raise PromoNotReady(f"piece {number} is not placed")
-        if not p.end > p.start or not promo.piece_text(p, words):
-            raise PromoNotReady(f"piece {number} has no words left in it")
     if sum(p.beat for p in plan.pieces) > 1:
         raise PromoNotReady("only one piece can be the beat")
-    _check_length(promo.total_seconds(plan.pieces) + sum(holds_for(plan.pieces)))
     for name, limit in _TEXT_LIMITS.items():
         text = (series or "").strip() if name == "series" else getattr(plan, name)
         if len(text) > limit:
@@ -283,6 +273,22 @@ def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
     if not any((text or "").strip() for text in (plan.episode_title, series, handle)):
         raise PromoNotReady("the end card gives nothing to search for: add a title, "
                             "a show name or a channel handle")
+
+
+def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
+                     handle: str | None) -> None:
+    """Raise `PromoNotReady` when the plan cannot become a promo in full. A piece is
+    named by its number in playing order, never by its words.
+
+    What the service would refuse is refused here too: its own answer comes after
+    every piece has been cut, and names a field instead of the trouble."""
+    check_plan(plan, series=series, handle=handle)
+    for number, p in enumerate(plan.pieces, 1):
+        if p.start is None or p.end is None:
+            raise PromoNotReady(f"piece {number} is not placed")
+        if not p.end > p.start or not promo.piece_text(p, words):
+            raise PromoNotReady(f"piece {number} has no words left in it")
+    _check_length(promo.total_seconds(plan.pieces) + sum(holds_for(plan.pieces)))
 
 
 def build_manifest(plan: PromoPlan, words: list[Word], *, paths: PromoPaths, root: Path,
