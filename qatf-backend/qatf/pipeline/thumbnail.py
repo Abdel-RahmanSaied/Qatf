@@ -1,0 +1,114 @@
+"""The episode's thumbnail, for a promo's end card.
+
+This module owns a trust boundary. The picture is uploaded by a caller or
+fetched from YouTube, and it ends up in front of Chrome, so the original bytes
+are never kept or served: ffmpeg decodes one frame, and what is stored is
+qatf's own JPEG.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from pathlib import Path
+
+from ..core.constants import MAX_THUMBNAIL_BYTES, THUMBNAIL_BOX
+from ..core.errors import CommandFailed, ThumbnailInvalid, UploadTooLarge
+from ..core.utils import run
+
+#: The one name a stored thumbnail has, next to the job's source video.
+NAME = "thumbnail.jpg"
+
+#: What `sniff` found -> the demuxer and decoder ffmpeg is held to. Left to guess,
+#: ffmpeg would open a playlist or a video hidden behind a picture's first bytes.
+_FORMATS = {
+    "png": ("png_pipe", "png"),
+    "jpeg": ("jpeg_pipe", "mjpeg"),
+    "webp": ("webp_pipe", "webp"),
+}
+
+#: A few KB can declare a picture of billions of pixels. ffmpeg enforces the limit
+#: itself, before it allocates the frame, so there is no second header parser here
+#: to disagree with it. 40 MP is above any thumbnail and most phone photos.
+MAX_PIXELS = 40_000_000
+
+#: The largest single allocation: room for `MAX_PIXELS` at 16 bits a channel.
+#: A compressed text chunk inside a PNG is not bounded by the pixel limit.
+_MAX_ALLOC = 400_000_000
+
+#: CPU seconds. A real picture takes well under one.
+_TIME_LIMIT = 20
+
+
+def sniff(data: bytes) -> str | None:
+    """`"png"`, `"jpeg"` or `"webp"`, from the first bytes alone.
+
+    Never the file name or the declared content type: a caller writes both."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def normalise_cmd(src: Path, dest: Path, kind: str) -> list[str]:
+    """Decode one frame of `src`, a `kind` from `sniff`, into a JPEG at `dest`."""
+    demuxer, decoder = _FORMATS[kind]
+    width, height = THUMBNAIL_BOX
+    return [
+        "ffmpeg", "-y", "-nostdin", "-v", "error",
+        "-timelimit", str(_TIME_LIMIT), "-max_alloc", str(_MAX_ALLOC),
+        "-protocol_whitelist", "file", "-f", demuxer,
+        "-c:v", decoder, "-max_pixels", str(MAX_PIXELS),
+        "-i", str(src),
+        "-frames:v", "1", "-map_metadata", "-1",
+        # Multiplying by alpha is the picture over black. Dropping alpha instead
+        # would show whatever colour the file keeps under its transparent parts.
+        "-vf", (f"format=gbrap,premultiply=inplace=1,"
+                f"scale=w='min({width},iw)':h='min({height},ih)'"
+                f":force_original_aspect_ratio=decrease,format=yuvj420p"),
+        # The raw muxer, not image2: image2 reads a `%d` in the path as a pattern.
+        "-c:v", "mjpeg", "-q:v", "3", "-f", "mjpeg", str(dest),
+    ]
+
+
+def store(data: bytes, source_dir: Path) -> Path:
+    """Re-encode `data` as `source_dir`'s thumbnail and return its path.
+
+    A failure leaves the thumbnail already there untouched, and no message says
+    anything about the bytes or where they were put."""
+    if len(data) > MAX_THUMBNAIL_BYTES:
+        raise UploadTooLarge(
+            f"the thumbnail is over the {MAX_THUMBNAIL_BYTES // 1024 ** 2} MB limit")
+    kind = sniff(data)
+    if kind is None:
+        raise ThumbnailInvalid("the thumbnail must be a PNG, JPEG or WebP picture")
+
+    source_dir.mkdir(parents=True, exist_ok=True)
+    # Unique names, so two uploads at once cannot read each other's bytes.
+    token = uuid.uuid4().hex
+    raw = source_dir / f"thumbnail-{token}.in"
+    made = source_dir / f"thumbnail-{token}.out"
+    dest = source_dir / NAME
+    try:
+        raw.write_bytes(data)
+        try:
+            run(normalise_cmd(raw, made, kind))
+        except CommandFailed as exc:
+            raise ThumbnailInvalid("the thumbnail could not be read as a picture") from exc
+        # ffmpeg can exit cleanly having decoded nothing.
+        if not made.is_file() or made.stat().st_size == 0:
+            raise ThumbnailInvalid("the thumbnail could not be read as a picture")
+        os.replace(made, dest)
+    finally:
+        raw.unlink(missing_ok=True)
+        made.unlink(missing_ok=True)
+    return dest
+
+
+def path_for(source_dir: Path) -> Path | None:
+    """The stored thumbnail, or None when there is none."""
+    path = source_dir / NAME
+    return path if path.is_file() else None

@@ -42,6 +42,10 @@ from ..core.utils import log
 #: per-token offsets — vtt/srt/ttml are line-level, which stage 4 cannot cut on.
 CAPTION_FORMAT = "json3"
 
+#: Every picture type a thumbnail can arrive as. It lands beside the video under the
+#: same stem, and must never be taken for it.
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".avif", ".gif")
+
 #: Filename stem inside the job's source directory. Fixed rather than derived
 #: from the video title: a YouTube title is caller-influenced text reaching a
 #: filesystem path, and `slugify` is ASCII-only so an Arabic title would slug to
@@ -60,6 +64,9 @@ class Fetched:
     duration: float | None = None
     video_id: str = ""
     language: str | None = None
+    #: the picture yt-dlp wrote, exactly as it came. Untrusted: `thumbnail.store`
+    #: re-encodes it before anything opens it.
+    thumbnail: Path | None = None
 
 
 @dataclass
@@ -283,6 +290,7 @@ def caption_languages(language: str | None) -> list[str]:
 
 def download(url: str, dest: Path, *, language: str | None = None,
              want_captions: bool = True,
+             want_thumbnail: bool = False,
              on_progress: Callable[[FetchProgress], None] | None = None) -> Fetched:
     """Fetch the video, and its caption track when asked, into `dest`.
 
@@ -292,7 +300,10 @@ def download(url: str, dest: Path, *, language: str | None = None,
     `on_progress` is called with a `FetchProgress` as bytes land. It is passed
     IN rather than reached for, so this module still knows nothing about jobs or
     a store: the layer arrows say `pipeline` may not import `jobs`, and a
-    progress feature is not a reason to bend that."""
+    progress feature is not a reason to bend that.
+
+    `want_thumbnail` also asks for the picture. A thumbnail that cannot be
+    downloaded never costs the video: yt-dlp only warns, and `thumbnail` is None."""
     url = validate_url(url)
     yt_dlp = ytdlp_module()
     dest.mkdir(parents=True, exist_ok=True)
@@ -312,6 +323,8 @@ def download(url: str, dest: Path, *, language: str | None = None,
         "subtitlesformat": CAPTION_FORMAT,
         "merge_output_format": "mp4",
     }
+    if want_thumbnail:
+        options["writethumbnail"] = True
     if on_progress is not None:
         options["progress_hooks"] = [progress_hook(on_progress)]
 
@@ -351,14 +364,28 @@ def download(url: str, dest: Path, *, language: str | None = None,
         duration=info.get("duration"),
         video_id=str(info.get("id") or ""),
         language=info.get("language") or language,
+        thumbnail=_thumbnail_file(dest, info) if want_thumbnail else None,
     )
 
 
 def _one_media_file(dest: Path) -> Path | None:
     """The downloaded media, whatever container it landed in."""
     candidates = [p for p in sorted(dest.glob(f"{STEM}.*"))
-                  if p.suffix.lower() not in (".json3", ".json", ".vtt", ".srt", ".ttml")]
+                  if p.suffix.lower() not in (".json3", ".json", ".vtt", ".srt", ".ttml",
+                                              *IMAGE_SUFFIXES)]
     return candidates[0] if candidates else None
+
+
+def _thumbnail_file(dest: Path, info: dict) -> Path | None:
+    """The thumbnail yt-dlp says it finished.
+
+    Read from its own record, not by listing the folder: a download that broke
+    half way leaves its file behind, next to the one that then worked."""
+    for entry in info.get("thumbnails") or []:
+        path = dest / Path(entry.get("filepath") or "").name
+        if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file():
+            return path
+    return None
 
 
 def _one_caption_file(dest: Path) -> Path | None:

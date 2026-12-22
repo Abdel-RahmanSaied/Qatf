@@ -19,6 +19,7 @@
     finish.py    5d, 5f. Finished clips     ffmpeg, before and after motion.py
     motion.py    5e. Finished clips         HTTP client of the Remotion service
     promo.py     find and cut promo pieces  local, deterministic
+    thumbnail.py a picture -> our own JPEG  ffmpeg, owns the thumbnail boundary
 
 A job makes one language-model call, stage 3. A Finished job adds at most two:
 the spelling pass of 2f, and 2g. The rest of 2f runs only when a person asks.
@@ -59,6 +60,7 @@ from . import (
     promo,
     select,
     subs,
+    thumbnail,
 )
 from .asr import (
     DEVICES,

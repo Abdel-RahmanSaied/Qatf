@@ -60,6 +60,7 @@ from qatf.pipeline import (
     motion,
     select,
     subs,
+    thumbnail,
 )
 
 
@@ -898,6 +899,160 @@ try:
 except BaseException as _exc:                         # noqa: BLE001 — that IS the check
     _escaped = _exc
 check("a failing callback cannot kill the download", _escaped is None, repr(_escaped))
+
+section("thumbnails: bytes from a caller")
+# A promo's end card shows a picture somebody uploaded or YouTube served, so
+# nothing downstream may open the original: what is kept is qatf's own JPEG.
+_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+_JPG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 24
+_WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 24
+check("the picture type is read from the bytes",
+      [thumbnail.sniff(d) for d in (_PNG, _JPG, _WEBP)] == ["png", "jpeg", "webp"])
+for _why, _junk in [("nothing", b""), ("text", b"#EXTM3U\nfile:///etc/passwd\n"),
+                    ("an mp4", b"\x00\x00\x00\x20ftypisom" + b"\x00" * 24),
+                    ("a wav, which is RIFF too", b"RIFF\x24\x00\x00\x00WAVEfmt "),
+                    ("half a png signature", _PNG[:5])]:
+    check(f"not a picture: {_why}", thumbnail.sniff(_junk) is None)
+
+_dest = Path("d") / "out.jpg"
+for _kind, _demuxer, _decoder in [("png", "png_pipe", "png"), ("jpeg", "jpeg_pipe", "mjpeg"),
+                                  ("webp", "webp_pipe", "webp")]:
+    _cmd = thumbnail.normalise_cmd(Path("in"), _dest, _kind)
+    _in = _cmd[:_cmd.index("-i")]
+    check(f"{_kind}: ffmpeg is told the format and may open files only",
+          _in[_in.index("-f") + 1] == _demuxer and _in[_in.index("-c:v") + 1] == _decoder
+          and _in[_in.index("-protocol_whitelist") + 1] == "file", str(_cmd))
+    check(f"{_kind}: pixels, memory and time are all bounded before the input",
+          {"-max_pixels", "-max_alloc", "-timelimit"} <= set(_in), str(_cmd))
+_out = _cmd[_cmd.index("-i") + 2:]
+_vf = _out[_out.index("-vf") + 1]
+check("one frame, no metadata, a JPEG, written to dest",
+      _out[_out.index("-frames:v") + 1] == "1"
+      and _out[_out.index("-map_metadata") + 1] == "-1"
+      and _out[_out.index("-f") + 1] == "mjpeg" and _cmd[-1] == str(_dest), str(_out))
+check("scaled to fit the box and never up",
+      "min(1280,iw)" in _vf and "min(720,ih)" in _vf
+      and "force_original_aspect_ratio=decrease" in _vf, _vf)
+check("transparency is put on black, then the JPEG pixel format",
+      "premultiply=inplace=1" in _vf and _vf.endswith("format=yuvj420p"), _vf)
+
+
+def _store(data: bytes, folder: Path, fake):
+    """(result or exception, file names left) of one `store` with ffmpeg faked."""
+    saved, thumbnail.run = thumbnail.run, fake
+    try:
+        result = thumbnail.store(data, folder)
+    except Exception as exc:                          # noqa: BLE001 — returned to the check
+        result = exc
+    finally:
+        thumbnail.run = saved
+    return result, sorted(p.name for p in folder.glob("*"))
+
+
+def _ff_ok(cmd):
+    check("ffmpeg reads the caller's bytes from a file of ours",
+          Path(cmd[cmd.index("-i") + 1]).read_bytes() == _PNG)
+    Path(cmd[-1]).write_bytes(b"new jpeg")
+
+
+def _ff_fails(cmd):
+    Path(cmd[-1]).write_bytes(b"half")                # ffmpeg can die part-way through
+    raise errors.CommandFailed(f"command failed: {cmd}\nsecret stderr")
+
+
+def _ff_missing(cmd):
+    raise errors.FFmpegNotFound("ffmpeg not found on PATH")
+
+
+def _ff_never(cmd):
+    raise AssertionError("ffmpeg must not run")
+
+
+with tempfile.TemporaryDirectory() as _td:
+    _dir = Path(_td) / "source"
+    check("no thumbnail yet", thumbnail.path_for(_dir) is None)
+    _res, _left = _store(_PNG, _dir, _ff_ok)
+    check("the folder is made, and only the JPEG stays in it",
+          _res == _dir / "thumbnail.jpg" and _left == ["thumbnail.jpg"], f"{_res} {_left}")
+    check("path_for finds it", thumbnail.path_for(_dir) == _dir / "thumbnail.jpg")
+    for _why, _data, _fake, _kind in [
+        ("ffmpeg failing", _PNG, _ff_fails, errors.ThumbnailInvalid),
+        ("ffmpeg writing nothing", _PNG, lambda cmd: None, errors.ThumbnailInvalid),
+        ("ffmpeg writing an empty file", _PNG,
+         lambda cmd: Path(cmd[-1]).write_bytes(b""), errors.ThumbnailInvalid),
+        ("ffmpeg missing, which is not the picture's fault", _PNG, _ff_missing,
+         errors.FFmpegNotFound),
+        ("not a picture", b"hello there", _ff_never, errors.ThumbnailInvalid),
+        ("one byte too many", _PNG + b"\0" * (10 * 1024 * 1024 + 1 - len(_PNG)), _ff_never,
+         errors.UploadTooLarge),
+    ]:
+        _res, _left = _store(_data, _dir, _fake)
+        check(f"{_why}: {_kind.__name__}", type(_res) is _kind, repr(_res))
+        check(f"{_why}: the good thumbnail stays and nothing else does",
+              _left == ["thumbnail.jpg"]
+              and (_dir / "thumbnail.jpg").read_bytes() == b"new jpeg", str(_left))
+        check(f"{_why}: the message names no path, bytes or stderr",
+              not any(t in str(_res) for t in (_td, "secret", "hello", "command")), str(_res))
+    check("exactly the limit is accepted",
+          _store(_PNG + b"\0" * (10 * 1024 * 1024 - len(_PNG)), _dir,
+                 lambda cmd: Path(cmd[-1]).write_bytes(b"x"))[0] == _dir / "thumbnail.jpg")
+
+section("thumbnails: from stage 0")
+
+
+def _fetch(files: list[str], written: list[str] = (), **kwargs):
+    """`download` with yt-dlp faked: it leaves `files`, and reports `written` as
+    the thumbnails it finished. Returns (Fetched or exception, options)."""
+    seen: dict = {}
+
+    class _YDL:
+        def __init__(self, options):
+            seen.update(options)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def extract_info(self, url, download):
+            folder = Path(seen["outtmpl"]).parent
+            for name in files:
+                (folder / name).write_bytes(b"x")
+            return {"id": "v", "title": "t", "thumbnails": [
+                {"id": "none"}, *({"filepath": str(folder / n)} for n in written)]}
+
+    saved = fetch.ytdlp_module
+    fetch.ytdlp_module = lambda: types.SimpleNamespace(YoutubeDL=_YDL)
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            return fetch.download("https://youtu.be/x", Path(td), **kwargs), seen
+    except errors.SourceNotFetchable as exc:
+        return exc, seen
+    finally:
+        fetch.ytdlp_module = saved
+
+
+_got, _opts = _fetch(["source.mp4"])
+check("a thumbnail is not asked for by default",
+      "writethumbnail" not in _opts and _got.thumbnail is None)
+for _ext in ("jpg", "png", "webp"):
+    _files = [f"source.{_ext}", "source.ar-orig.json3", "source.webm"]
+    _got, _opts = _fetch(_files, [f"source.{_ext}"], want_thumbnail=True)
+    check(f"a .{_ext} thumbnail, the video and the captions are told apart",
+          _opts.get("writethumbnail") is True
+          and [p.name for p in (_got.thumbnail, _got.captions, _got.video)] == _files,
+          str(_got))
+_got, _ = _fetch(["source.mp4"], want_thumbnail=True)
+check("a video whose thumbnail failed is still fetched",
+      _got.video.name == "source.mp4" and _got.thumbnail is None)
+_got, _ = _fetch(["source.mp4", "source.jpg", "source.webp"], ["source.webp"],
+                 want_thumbnail=True)
+check("a half-downloaded thumbnail is not taken for the finished one",
+      _got.thumbnail.name == "source.webp")
+check("a thumbnail alone is not a video",
+      isinstance(_fetch(["source.jpg"], ["source.jpg"], want_thumbnail=True)[0],
+                 errors.SourceNotFetchable))
 
 section("ffmpeg binary resolution")
 # For hosts where ffmpeg exists but is not on PATH. Overriding the binary is
