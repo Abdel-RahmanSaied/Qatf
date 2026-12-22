@@ -23,7 +23,8 @@ import { useToast } from "../../components/Toasts";
 import { useI18n } from "../../i18n/I18nProvider";
 import { earlierFiles } from "../../lib/clips";
 import {
-  deviceKind, failureKind, finishNoteKind, problemText, safeLink, stateName, statusKind, videoName,
+  awaitsReview, deviceKind, failureKind, finishNoteKind, problemText, safeLink, stateName,
+  statusKind, videoName,
 } from "../../lib/display";
 import { thumbnailFailure } from "../../lib/heldThumbnail";
 import { failedPiece, promoBlockers, promoDirty, promoFile, versioned } from "../../lib/promo";
@@ -145,9 +146,7 @@ export default function JobPage() {
     : unsaved;
   const make = isPromo ? t.promo.make : tj.make;
   const remake = isPromo ? t.promo.remake : tj.remake;
-  // The one moment the job is waiting on the READER rather than the server:
-  // a plan exists and nothing has been rendered from it yet.
-  const awaitingReview = hasPlan && job.state === "planned" && job.outputs.length === 0;
+  const awaitingReview = awaitsReview(job);
   const name = videoName(job);
   const noteKind = finishNoteKind(job);
   const language = languageName(job.language);

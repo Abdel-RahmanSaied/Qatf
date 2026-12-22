@@ -339,7 +339,7 @@ export default function NewJobPage() {
         <aside className="compose-aside" aria-label={tn.summaryTitle}>
           <div className="summary">
             <div className="summary-title">{tn.summaryTitle}</div>
-            <ol className="summary-list">
+            <ol className={isPromo ? "summary-list is-promo" : "summary-list"}>
               <li>
                 <span className="summary-k">{tn.sumVideo}</span>
                 <span className="summary-v truncate" dir="auto" title={sourceLabel}>{sourceLabel}</span>

@@ -102,6 +102,13 @@ export function statusKind(
   return job.outputs.length > 0 ? "plannedChanged" : "planned";
 }
 
+/** The one moment the job is waiting on the READER rather than the server: the
+ * picking is over and nothing has been made from it yet. An empty list counts. The
+ * model can pick nothing, and the page still has to say that it is the reader's turn. */
+export function awaitsReview(job: { state: JobState; outputs: readonly unknown[] }): boolean {
+  return job.state === "planned" && job.outputs.length === 0;
+}
+
 /** A state in words. Two of them are not about clips on a promo job. */
 export function stateName(
   t: Pick<Dict, "state" | "promo">, state: JobState, kind: JobKind,

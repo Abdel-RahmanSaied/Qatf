@@ -177,6 +177,9 @@
 }
 .summary-k { font-size: .72rem; color: var(--muted); }
 .summary-v { font-size: .86rem; color: var(--parchment); min-width: 0; }
+/* On a promo, a Latin file name keeps its own direction and still starts under its
+   label on an Arabic page. */
+.summary-list.is-promo .summary-v { text-align: -webkit-match-parent; text-align: match-parent; }
 
 /* ================================================================= upload === */
 
@@ -251,7 +254,3 @@
   color: var(--parchment);
 }
 .link-note .icon { flex: none; margin-top: .15rem; color: var(--saffron); }
-
-/* A Latin file name keeps its own direction, and still starts under its label on
-   an Arabic page. */
-.summary-v { text-align: -webkit-match-parent; text-align: match-parent; }

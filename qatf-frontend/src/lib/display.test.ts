@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import { en } from "../i18n/en";
 import {
-  deviceKind, failureKind, finishNoteKind, firstClipTitle, problemText, providerName, safeLink,
-  statusKind, videoName, youtubeId,
+  awaitsReview, deviceKind, failureKind, finishNoteKind, firstClipTitle, problemText,
+  providerName, safeLink, statusKind, videoName, youtubeId,
 } from "./display";
 
 describe("finishNoteKind", () => {
@@ -113,6 +113,24 @@ describe("statusKind", () => {
     expect(statusKind(job("planned", 3, 3))).toBe("plannedChanged");
     // nothing picked wins: there is no list for the files to differ from
     expect(statusKind(job("planned", 0, 2))).toBe("plannedEmpty");
+  });
+});
+
+describe("awaitsReview", () => {
+  const job = (state: Parameters<typeof awaitsReview>[0]["state"], clips: number, outputs: number) =>
+    ({ state, clips: Array(clips).fill(0), outputs: Array(outputs).fill(0) });
+
+  it("holds while a plan is waiting and nothing was made from it", () => {
+    expect(awaitsReview(job("planned", 3, 0))).toBe(true);
+    expect(awaitsReview({ ...job("planned", 0, 0), promo: { pieces: [0] } })).toBe(true);
+    expect(awaitsReview(job("planned", 3, 3))).toBe(false);
+    expect(awaitsReview(job("selecting", 0, 0))).toBe(false);
+    expect(awaitsReview(job("done", 3, 0))).toBe(false);
+  });
+
+  it("holds when the model picked nothing, for clips as for a promo", () => {
+    expect(awaitsReview(job("planned", 0, 0))).toBe(true);
+    expect(awaitsReview({ ...job("planned", 0, 0), promo: { pieces: [] } })).toBe(true);
   });
 });
 

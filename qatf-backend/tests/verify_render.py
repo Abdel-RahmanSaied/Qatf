@@ -9,7 +9,7 @@ NOT one of the dependency-free suites. `smoke_pipeline.py`, `smoke_llm.py` and
 a filtergraph must be verified by rendering a clip and looking at a frame — this
 automates the looking, so the check survives into the next refactor.
 
-Five fixtures, deliberately different in what they can prove:
+Six fixtures, deliberately different in what they can prove:
 
   A. synthetic   a red bar on a known path, detections hand-built.
                  Exercises framing + sendcmd + the filtergraph with NO detector,
@@ -27,6 +27,12 @@ Five fixtures, deliberately different in what they can prove:
   E. finished    a Finished clip through the motion service: its tags, length and
                  frame rate, the caption pill's sweep and the zoom on a pause.
                  Skipped unless `QATF_MOTION_URL` answers ready.
+  F. promo       a promo of three flat colours through the motion service: its tags
+                 and length, that the pieces play in the plan's order, that picture
+                 and zoom change on the cut's own frame, the header's label and the
+                 end card. Skipped as E is.
+
+And, with ffmpeg alone, that the limits on an uploaded thumbnail hold.
 
 Fixtures A and B both render `crop` alongside `track` as a control, and both
 ASSERT THE CONTROL FAILS to hold the subject. That is not decoration: the first
@@ -40,6 +46,7 @@ Fixture D's control is the same caption file with its direction marks removed,
 which must put the full stop back on the wrong side.
 Fixture E's control is the captions-only render of the same clip, which must
 fail the zoom check and show no pill.
+Fixture F's control asks for the pieces in the source's order, which must fail.
 
 Measure position, never pixel equality — see the RTL section in CLAUDE.md for
 what byte-for-byte frame diffs did to a caption test.
@@ -56,17 +63,37 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
+import zlib
 from pathlib import Path
 
 import score_transcript
 from _harness import check, report, section
 
 from qatf.core.config import Settings
-from qatf.core.constants import DEFAULT_FONT, END_SECONDS, FACE_DEFAULT, PILL_FILL
-from qatf.core.errors import CommandFailed, FFmpegNotFound
-from qatf.core.types import Clip, Detection, Word
-from qatf.core.utils import binary, check_ffmpeg
-from qatf.pipeline import audio, captions, detect, encode, finish, framing, motion
+from qatf.core.constants import (
+    DEFAULT_FONT,
+    END_SECONDS,
+    FACE_DEFAULT,
+    PILL_FILL,
+    PROMO_END_SECONDS,
+    SNAP_TAIL,
+    THUMBNAIL_BOX,
+)
+from qatf.core.errors import CommandFailed, FFmpegNotFound, ThumbnailInvalid
+from qatf.core.types import Clip, Detection, Piece, PromoPlan, Word
+from qatf.core.utils import binary, check_ffmpeg, probe_video
+from qatf.pipeline import (
+    audio,
+    captions,
+    detect,
+    encode,
+    finish,
+    framing,
+    motion,
+    promo,
+    promo_render,
+    thumbnail,
+)
 
 WORK = Path(__file__).resolve().parent / ".render-check"
 SRC_W, SRC_H = 1280, 720
@@ -406,6 +433,56 @@ except CommandFailed:
 finally:
     score_transcript.probe_duration = _real_probe_duration
 
+# ------------------------------------------------------------- the thumbnail
+section("thumbnail — the limits hold on a real ffmpeg")
+
+
+def grey_png(width: int, height: int, rows: int | None = None) -> bytes:
+    """A black PNG of one bit a pixel: a few KB, however large it says it is.
+    `rows` is how many are really there."""
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (len(body).to_bytes(4, "big") + kind + body
+                + zlib.crc32(kind + body).to_bytes(4, "big"))
+    size = width.to_bytes(4, "big") + height.to_bytes(4, "big")
+    pixels = bytes(((width + 7) // 8 + 1) * (height if rows is None else rows))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", size + b"\x01\x00\x00\x00\x00")
+            + chunk(b"IDAT", zlib.compress(pixels, 9)) + chunk(b"IEND", b""))
+
+
+def stored(data: bytes, folder: Path) -> tuple[int, int] | None:
+    """The stored picture's width and height, or None when it was refused."""
+    try:
+        size = probe_video(thumbnail.store(data, folder))
+    except ThumbnailInvalid:
+        return None
+    return size["width"], size["height"]
+
+
+t_dir = WORK / "thumb"
+t_dir.mkdir()
+for t_ext, t_args in (("png", ()), ("jpg", ("-q:v", "2")), ("webp", ("-c:v", "libwebp"))):
+    t_src = t_dir / f"in.{t_ext}"
+    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080", "-frames:v", "1", *t_args, str(t_src))
+    t_size = stored(t_src.read_bytes(), t_dir / t_ext)
+    check(f"a real {t_ext} picture is stored, scaled into the box",
+          t_size == THUMBNAIL_BOX, str(t_size))
+# The same picture on both sides of the limit, whole both times: only its size can be
+# what refuses the second.
+t_wide = 8000
+t_most = thumbnail.MAX_PIXELS // t_wide
+t_size = stored(grey_png(t_wide, t_most - 1), t_dir / "png")
+check("CONTROL — a picture just under the pixel limit is stored", t_size is not None,
+      str(t_size))
+t_kept = (t_dir / "png" / thumbnail.NAME).read_bytes()
+check("the same picture just over the pixel limit is refused",
+      stored(grey_png(t_wide, t_most + 1), t_dir / "png") is None)
+check("a few KB that say 3.6 billion pixels are refused",
+      stored(grey_png(60000, 60000, rows=100), t_dir / "png") is None)
+t_left = sorted(p.name for p in (t_dir / "png").iterdir())
+check("a refused picture leaves the earlier thumbnail, and nothing of its own",
+      t_left == [thumbnail.NAME]
+      and (t_dir / "png" / thumbnail.NAME).read_bytes() == t_kept, str(t_left))
+
 # ---------------------------------------------------------------- fixture B
 section("fixture B — real face, full stage 4b chain")
 try:
@@ -740,12 +817,15 @@ def stream(video: Path, kind: str, *fields: str) -> list[str]:
 
 
 _motion = Settings.from_env()
-if not _motion.motion_url:
-    print("  SKIP  QATF_MOTION_URL is not set; start the motion service to run this")
-elif not motion.ready(_motion.motion_url):
-    print("  SKIP  the motion service at QATF_MOTION_URL is not ready")
-elif _motion.motion_root is None:
-    print("  SKIP  QATF_MOTION_ROOT is not set; it names the folder the service shares")
+_no_service = (
+    "QATF_MOTION_URL is not set; start the motion service to run this"
+    if not _motion.motion_url else
+    "the motion service at QATF_MOTION_URL is not ready"
+    if not motion.ready(_motion.motion_url) else
+    "QATF_MOTION_ROOT is not set; it names the folder the service shares"
+    if _motion.motion_root is None else "")
+if _no_service:
+    print(f"  SKIP  {_no_service}")
 else:
     # Inside the shared folder, because the service reads and writes there. The
     # clips are copied to WORK and this folder is removed, whatever happens.
@@ -832,6 +912,160 @@ else:
               "stays the same size", not grew and abs(ratio - 1) < 0.02, f"area x{ratio:.3f}")
     finally:
         shutil.rmtree(e_work, ignore_errors=True)
+
+# ---------------------------------------------------------------- fixture F
+section("fixture F — a promo: tags, length, order, cuts and end card")
+F_FPS = 30000 / 1001
+F_FRAMES = 120
+#: One flat colour for every F_FRAMES of the source, in the source's order.
+F_SOURCE = {"red": "0xc02020", "green": "0x20a030", "blue": "0x2030c0"}
+#: The order the plan plays them in. Not the source's, or a promo that ignored the plan
+#: would pass.
+F_PLAYED = ("green", "blue", "red")
+#: The first three `ZOOMS` in `qatf-motion/src/promo-schedule.mjs`.
+F_ZOOMS = (1.15, 1.3, 1.12)
+#: The white square in the source's middle, and its width in an unzoomed promo.
+F_SQUARE = 90
+F_SQUARE_OUT = F_SQUARE * OUT_H / SRC_H
+
+
+def flat_colour(raw: bytes) -> str | None:
+    """Which segment is on screen, read left of the square, where the template draws
+    nothing: under the header's shade and over the captions."""
+    sums = [0, 0, 0]                     # blue, green, red
+    for y in range(850, 1000, 10):
+        for x in range(60, 300, 10):
+            i = (y * OUT_W + x) * 3
+            for c in range(3):
+                sums[c] += raw[i + c]
+    top = max(range(3), key=sums.__getitem__)
+    if any(sums[top] < 1.6 * sums[c] for c in range(3) if c != top):
+        return None
+    return ("blue", "green", "red")[top]
+
+
+def square_zoom(raw: bytes) -> float:
+    """How far the template is zoomed in, from the width of the white square."""
+    row = 900 * OUT_W * 3
+    white = sum(min(raw[i:i + 3]) > 180 for i in range(row, row + OUT_W * 3, 3))
+    return white / F_SQUARE_OUT
+
+
+def share(raw: bytes, test, rows: range) -> float:
+    """Share of the pixels in `rows` for which `test(red, green, blue)` holds."""
+    n = 0
+    for y in rows:
+        row = y * OUT_W * 3
+        n += sum(test(raw[i + 2], raw[i + 1], raw[i])
+                 for i in range(row, row + OUT_W * 3, 12))
+    return n / (len(rows) * (OUT_W // 4))
+
+
+def plays(video: Path, starts: list[float], colours: tuple[str, ...]) -> tuple[bool, list]:
+    """Whether each colour is on screen 0.1 s after its piece starts."""
+    seen = [flat_colour(raw_frame(video, at + 0.1)) for at in starts]
+    return seen == list(colours), seen
+
+
+if _no_service:
+    print(f"  SKIP  {_no_service}")
+else:
+    f_work = _motion.motion_root / f".render-check-{uuid.uuid4().hex[:12]}"
+    f_work.mkdir()
+    try:
+        # Encoded without colour tags, so the BT.709 below can only be ours.
+        f_src = f_work / "src.mp4"
+        f_box = (f"drawbox=x={(SRC_W - F_SQUARE) // 2}:y=240:w={F_SQUARE}:h={F_SQUARE}"
+                 ":color=white:t=fill")
+        ff(*(a for c in F_SOURCE.values() for a in (
+                "-f", "lavfi", "-i", f"color=c={c}:s={SRC_W}x{SRC_H}:r={E_FPS}")),
+           "-f", "lavfi", "-i", "sine=f=220:r=48000",
+           "-filter_complex",
+           "".join(f"[{i}:v]trim=end_frame={F_FRAMES},{f_box}[s{i}];" for i in range(3))
+           + "[s0][s1][s2]concat=n=3[v]",
+           "-map", "[v]", "-map", "3:a", "-t", f"{3 * F_FRAMES / F_FPS:.3f}",
+           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", str(f_src))
+        f_colour = ("color_space", "color_transfer", "color_primaries")
+        f_tags = stream(f_src, "v", *f_colour)
+        check("fixture: the source says nothing about its colour",
+              set(f_tags) <= {"", "unknown"}, str(f_tags))
+        f_png = f_work / "thumb.png"
+        ff("-f", "lavfi", "-i", "color=c=0xff00ff:s=1280x720", "-frames:v", "1", str(f_png))
+
+        # Two words in the middle of each segment, far from the next segment's.
+        f_from = {c: i * F_FRAMES / F_FPS + 1.0 for i, c in enumerate(F_SOURCE)}
+        f_words = [Word(text, at + a, at + b)
+                   for at, texts in zip(f_from.values(), (
+                       ("أهلا", "وسهلا"), ("الطقس", "جميل"), ("السيرفر", "وقع")), strict=True)
+                   for text, (a, b) in zip(texts, ((0.0, 0.5), (0.5, 1.1)), strict=True)]
+        f_pieces = [Piece(*promo.cut(f_from[c], f_from[c] + 1.1, f_words, SNAP_TAIL),
+                          beat=i == 1) for i, c in enumerate(F_PLAYED)]
+        f_plan = PromoPlan(f_pieces, hook="تطبيق بـ2000 جنيه؟", hook_accent="بـ2000 جنيه؟",
+                           episode_title="الحلقة الأولى", length_label="9:03",
+                           **promo.default_texts("rtl"))
+        motion.prime_probe(_motion.motion_url)
+        f_out = promo_render.render_promo(
+            f_src, f_plan, f_words, f_work / "out", f_work,
+            root=_motion.motion_root, url=_motion.motion_url,
+            opts=promo_render.PromoOptions(
+                mode="crop", codec="h265", preset="veryfast", crf=20, resolution="1080p",
+                series="</> السوفتوير فين؟ #1", handle=None, timing_source="whisper",
+                src=(SRC_W, SRC_H)),
+            thumbnail=thumbnail.store_file(f_png, f_work))
+        f_out = Path(shutil.copy(f_out, WORK / "f-promo.mp4"))
+
+        f_holds = promo_render.holds_for(f_pieces)
+        f_starts = promo_render.starts_for(f_pieces, f_holds)
+        tag = stream(f_out, "v", "codec_name", "codec_tag_string", "width", "height",
+                     "r_frame_rate", "avg_frame_rate")
+        check("promo is H.265 tagged hvc1, 1080x1920 at the source's 30000/1001",
+              tag == ["hevc", "hvc1", "1080", "1920", E_FPS, E_FPS], str(tag))
+        f_raw = WORK / "f-promo.hevc"
+        ff("-i", str(f_out), "-map", "0:v:0", "-c", "copy", "-f", "hevc", str(f_raw))
+        for name, path in (("file", f_out), ("H.265 stream itself", f_raw)):
+            colour = stream(path, "v", *f_colour)
+            check(f"BT.709 is in the promo's {name}, from a source that did not say",
+                  colour == ["bt709"] * 3, str(colour))
+        f_speech = promo.total_seconds(f_pieces) + sum(f_holds)
+        f_want = f_speech + PROMO_END_SECONDS
+        for kind, what in (("v", "picture"), ("a", "sound")):
+            length = float(stream(f_out, kind, "duration")[0] or 0)
+            check(f"promo {what} lasts the speech, its holds and the end card, to a frame",
+                  abs(length - f_want) <= 1 / F_FPS, f"{length:.3f}s, wanted {f_want:.3f}s")
+
+        ok, seen = plays(f_out, f_starts, F_PLAYED)
+        check("each piece is on screen 0.1 s after its cut, in the plan's order", ok, str(seen))
+        ok, seen = plays(f_out, f_starts, tuple(F_SOURCE))
+        check("CONTROL — the same check FAILS for the source's order", not ok, str(seen))
+
+        # A frame is asked for by the time half way to the one before it.
+        for k in (1, 2):
+            n = round(f_starts[k] * F_FPS)
+            before, after = (raw_frame(f_out, (f - 0.5) / F_FPS) for f in (n - 1, n))
+            got = [(flat_colour(f), round(square_zoom(f), 2)) for f in (before, after)]
+            check(f"cut {k}: picture and zoom change together, on the cut's own frame",
+                  [c for c, _ in got] == list(F_PLAYED[k - 1:k + 1])
+                  and all(abs(z - want) < 0.03
+                          for (_, z), want in zip(got, F_ZOOMS[k - 1:k + 1], strict=True)),
+                  str(got))
+
+        def is_label(r: int, g: int, b: int) -> bool:
+            return r > 220 and g < 70 and b < 110
+
+        def is_picture(r: int, g: int, b: int) -> bool:
+            return r > 190 and b > 190 and g < 90
+
+        labels = [share(raw_frame(f_out, at + 1.2), is_label, range(0, 520, 4))
+                  for at in f_starts]
+        check("the red YouTube label is in the header over every piece",
+              all(v > 0.04 for v in labels), str([round(v, 3) for v in labels]))
+        card = share(raw_frame(f_out, f_speech + 2.5), is_picture, range(0, OUT_H, 4))
+        check("the end card shows the thumbnail", 0.15 < card < 0.3, f"{card:.3f} of the frame")
+        card = share(raw_frame(f_out, f_starts[2] + 0.5), is_picture, range(0, OUT_H, 4))
+        check("CONTROL — no thumbnail is found while a piece plays", card == 0, f"{card:.3f}")
+    finally:
+        shutil.rmtree(f_work, ignore_errors=True)
 
 print(f"\nartifacts left in {WORK} — open the two .mp4 pairs to look at them")
 sys.exit(report())
