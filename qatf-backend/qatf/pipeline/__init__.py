@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from ..core.constants import PROMO_HOOK_MAX, PROMO_QUOTE_MAX, PROMO_TITLE_MAX
 from ..core.types import Clip, Detection, PromoPlan, Track, Transcript, Word, track_to_dict
 from . import (
     asr,
@@ -149,11 +150,21 @@ def plan_promo(words: list[Word], seconds: int, title: str, *, settings=None,
 
     A piece that cannot be placed, or that overlaps another, stays in the plan
     with its `problem` named, and is logged. Goes through the modules, and threads
-    `settings` and `timing_source`, for the reasons `plan_clips` gives."""
+    `settings` and `timing_source`, for the reasons `plan_clips` gives.
+
+    The model's texts and the title are cut to the lengths a saved plan may have, or
+    the plan could be neither returned nor drawn. `length_label` is left for the
+    caller, who knows the video."""
+    title = promo.fit_text(title, PROMO_TITLE_MAX)
     draft = select.pick_promo(words, seconds, title, model=model, settings=settings)
     pieces = promo.flag_overlaps(promo.place(draft, words, cuts.tail_for(timing_source)))
     promo.report(pieces, seconds)
-    return PromoPlan(pieces, hook=draft.hook, hook_accent=draft.hook_accent,
+    # Only now: the whole quote is what the pieces were looked for by.
+    pieces = [replace(p, quote=promo.fit_text(p.quote, PROMO_QUOTE_MAX)) for p in pieces]
+    hook = promo.fit_text(draft.hook, PROMO_HOOK_MAX)
+    # As the hook spells it, so it is never longer than the hook, and "" once cut away.
+    accent = emphasis.accent_run(hook, draft.hook_accent)
+    return PromoPlan(pieces, hook=hook, hook_accent=accent,
                      episode_title=title, **promo.default_texts(finish.direction(words)))
 
 

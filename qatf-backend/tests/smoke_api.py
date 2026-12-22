@@ -998,7 +998,16 @@ def _caption_doc(tokens: int = 260, step_ms: int = 500, word_level: bool = True)
 NEXT_CAPTIONS: list = [_caption_doc()]
 
 
-def fake_download(url, dest, *, language=None, want_captions=True, on_progress=None):
+#: What the fake finds on YouTube: a picture's bytes or None, and a title. And
+#: whether each download was asked for the picture.
+THUMBNAILS: list[bytes | None] = [None]
+TITLES: list[str] = ["a title"]
+ASKED_THUMBNAIL: list[bool] = []
+
+
+def fake_download(url, dest, *, language=None, want_captions=True, on_progress=None,
+                  want_thumbnail=False):
+    ASKED_THUMBNAIL.append(want_thumbnail)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     video = dest / "source.mp4"
@@ -1017,8 +1026,13 @@ def fake_download(url, dest, *, language=None, want_captions=True, on_progress=N
     if want_captions and NEXT_CAPTIONS[0] is not None:
         captions = dest / "source.ar-orig.json3"
         captions.write_text(json.dumps(NEXT_CAPTIONS[0]), encoding="utf-8")
-    return _fetch.Fetched(video=video, captions=captions, title="a title",
-                          duration=130.0, video_id="vid", language=language)
+    picture = None
+    if want_thumbnail and THUMBNAILS[0] is not None:
+        picture = dest / "source.webp"
+        picture.write_bytes(THUMBNAILS[0])
+    return _fetch.Fetched(video=video, captions=captions, title=TITLES[0],
+                          duration=130.0, video_id="vid", language=language,
+                          thumbnail=picture)
 
 
 _fetch.download = fake_download
@@ -2185,6 +2199,357 @@ with TestClient(create_app(settings=FSETTINGS)) as jc:
 (enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
  worker.probe_video, finish.probe_fps, worker.FETCH_PROGRESS_SECONDS,
  finish.FINISH_H265_ROUTE) = _saved
+
+
+section("promo — the job")
+# Faked like the Finished job: the model, the service and ffmpeg. The state machine,
+# the placing, the spelling overlay, the manifest and the record run for real.
+from qatf.core.types import DraftPiece, PromoDraft, promo_from_dict  # noqa: E402
+from qatf.pipeline import promo_render, thumbnail  # noqa: E402
+
+PROMO_ASKS: list = []
+DRAFT: list[PromoDraft] = []
+GOOD_DRAFT = PromoDraft([DraftPiece(10.0, "word20 word21 word22 word23 word24", "hook"),
+                         DraftPiece(14.0, "word30 word31 word32", "problem", True),
+                         DraftPiece(40.0, "word80 word81 word82 word83", "cliffhanger")],
+                        hook="what broke?", hook_accent="broke")
+
+
+def promo_ask(words, seconds, title, model=None, provider=None, settings=None):
+    PROMO_ASKS.append({"seconds": seconds, "title": title, "settings": settings})
+    return DRAFT[0]
+
+
+def promo_motion(url, manifest, *, on_progress=None, should_stop=None, timeout=3600.0):
+    MANIFESTS.append(manifest)
+    root = FSETTINGS.data_dir
+    for name in ("output", "sfx"):
+        (root / manifest[name]).write_bytes(b"\0" * 64)
+    on_progress(1.0)
+    on_progress(manifest["duration"] + 5.0)
+    if HOOKS.get("motion"):
+        HOOKS["motion"](manifest, should_stop)
+    return motion.MotionResult(video=manifest["output"], bed=None, phrases=[])
+
+
+def promo_length(path):
+    """What ffprobe would say: each file as long as its own command made it."""
+    path = Path(path)
+    if path.name not in LENGTHS:
+        return 3600.0
+    return LENGTHS[path.name]
+
+
+LENGTHS: dict[str, float] = {}
+
+
+def promo_run(cmd, quiet=True, on_output=None):
+    if HOOKS.get("run"):
+        HOOKS["run"](cmd)
+    out = Path(cmd[-1])
+    if out.name.startswith("piece-") and out.suffix == ".mp4":
+        graph = cmd[cmd.index("-filter_complex") + 1]
+        LENGTHS[out.name] = int(re.findall(r"trim=end_frame=(\d+)", graph)[-1]) / (30000 / 1001)
+    if out.name == "video.mp4":
+        LENGTHS[out.name] = sum(v for k, v in LENGTHS.items() if k.startswith("piece-"))
+    fake_run(cmd, quiet, on_output)
+
+
+PSETTINGS = dataclasses.replace(FSETTINGS, data_dir=(SCRATCH / "data-promo").resolve())
+_saved = (enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
+          worker.probe_video, worker.probe_duration, worker.FETCH_PROGRESS_SECONDS,
+          select.pick_promo, promo_render.run, promo_render.probe_fps,
+          promo_render.probe_duration, thumbnail.run, FSETTINGS)
+FSETTINGS = PSETTINGS
+enhance.spell, emphasis.ask, motion.render = job_spell, job_ask, promo_motion
+motion.ready = lambda url, timeout=2.0: bool(url)
+finish.run = encode.run = promo_render.run = promo_run
+worker.probe_video = lambda path: {"width": 1920, "height": 1080}
+worker.probe_duration = lambda path: 543.2
+worker.FETCH_PROGRESS_SECONDS = 0.0
+select.pick_promo = promo_ask
+promo_render.probe_fps = lambda path: 30000 / 1001
+promo_render.probe_duration = promo_length
+
+
+def fake_thumbnail_run(cmd, quiet=True, on_output=None):
+    Path(cmd[-1]).write_bytes(b"clean copy")
+
+
+thumbnail.run = fake_thumbnail_run
+
+
+def reset_promo(draft=GOOD_DRAFT, **hooks):
+    reset(**hooks)
+    PROMO_ASKS.clear()
+    LENGTHS.clear()
+    DRAFT[:] = [draft]
+
+
+with TestClient(create_app(settings=PSETTINGS)) as pc:
+    pstore = pc.app.state.store
+    STOPPED = {"planned", "done", "failed", "cancelled"}
+
+    def promo_job(until=STOPPED, **options):
+        r = pc.post("/jobs", json={"path": "talk.mp4", "language": "en", "kind": "promo",
+                                   **options})
+        assert r.status_code == 202, r.text
+        wait(pc, r.json()["id"], until)
+        return pstore.require(r.json()["id"])
+
+    def promo_render_again(job_id, options=None):
+        r = pc.post(f"/jobs/{job_id}/render", json=options)
+        assert r.status_code == 202, r.text
+        wait(pc, job_id, STOPPED - {"planned"})
+        return pstore.require(job_id)
+
+    def promo_file(job):
+        return PSETTINGS.data_dir / job.id / "clips" / "promo.mp4"
+
+    # -- options ------------------------------------------------------------------
+    _opt = JobOptions(kind="promo", episode_title="  The crash ", series=" The Show\n")
+    check("a promo stops for review unless told otherwise, and its texts are stripped",
+          _opt.auto_render is False and _opt.promo_seconds == K.PROMO_SECONDS
+          and (_opt.episode_title, _opt.series) == ("The crash", "The Show"))
+    check("auto_render sent as true is kept",
+          JobOptions(kind="promo", auto_render=True).auto_render)
+    check("a clips job still renders by itself",
+          JobOptions().kind == "clips" and JobOptions().auto_render is True)
+    for _field, _value in (("promo_seconds", 46), ("promo_seconds", 9), ("kind", "SECRETkind"),
+                           ("episode_title", "SECRET\nline"), ("series", "SECRET\u2028line"),
+                           ("episode_title", "SECRET" * 40), ("series", "SECRET" * 14)):
+        r = pc.post("/jobs", json={"path": "talk.mp4", _field: _value})
+        check(f"a bad {_field} is 422, named, and not echoed",
+              r.status_code == 422 and _field in r.text and "SECRET" not in r.text,
+              r.text[:200])
+
+    # -- planning -----------------------------------------------------------------
+    reset_promo()
+    job = promo_job(episode_title="The crash", series="The Show")
+    plan = promo_from_dict(job.promo or {})
+    check("a promo job stops at planned with every piece placed",
+          job.state == "planned" and len(plan.pieces) == 3
+          and all(p.start is not None and p.end > p.start and p.problem is None
+                  for p in plan.pieces), f"{job.state} {job.error} {job.promo}")
+    check("it made no clips and rendered nothing",
+          job.clips == [] and job.outputs == [] and not RENDERED and not MANIFESTS)
+    check("the model was asked once, with the length, the title and the per-job settings",
+          PROMO_ASKS == [{"seconds": 20, "title": "The crash", "settings": PSETTINGS}])
+    check("the plan has the title, the hook, the default texts and the source's length",
+          (plan.episode_title, plan.hook, plan.hook_accent, plan.badge, plan.length_label)
+          == ("The crash", "what broke?", "broke?", "Full episode on YouTube", "9:03"),
+          str(plan))
+    check("the spelling pass ran once and is on the record; no big lines were asked for",
+          len(SPELL_CALLS) == 1 and not ASK_CALLS
+          and job.spelling == {"fixed": 2, "refused": 1, "note": ""}, str(job.spelling))
+    reset_promo()
+    r = pc.post("/jobs", json={"path": "talk.mp4", "language": "en", "auto_render": False})
+    wait(pc, r.json()["id"], STOPPED)
+    clips_job = pstore.require(r.json()["id"])
+    check("a clips job has no promo and asks for none",
+          clips_job.promo is None and len(clips_job.clips) == 3 and not PROMO_ASKS)
+
+    reset_promo(PromoDraft([*GOOD_DRAFT.pieces, DraftPiece(50.0, "never said")], "h"))
+    bad = promo_job(series="The Show")
+    check("a piece that is not found stays in the plan, and the message counts it",
+          [p["problem"] for p in bad.promo["pieces"]] == [None, None, None, "unmatched"]
+          and "1 of 4" in bad.message, bad.message)
+    reset_promo()
+    refused = promo_render_again(bad.id)
+    check("and rendering it fails with the piece's number",
+          refused.state == "failed" and "piece 4 is not placed" in refused.error, refused.error)
+    reset_promo(PromoDraft([]))
+    empty = promo_job(auto_render=True)
+    check("a promo with no pieces waits at planned, as an empty clip plan does",
+          empty.state == "planned" and not MANIFESTS, f"{empty.state} {empty.error}")
+
+    # -- rendering ------------------------------------------------------------------
+    reset_promo()
+    readings = []
+    _update = pstore.update
+
+    def promo_spy(job_id, **fields):
+        if fields.get("render_progress"):
+            readings.append(fields["render_progress"])
+        return _update(job_id, **fields)
+
+    pstore.update = promo_spy
+    done = promo_render_again(job.id)
+    pstore.update = _update
+    check("rendering it ends done, with one file and its size",
+          done.state == "done" and done.outputs == ["promo.mp4"]
+          and done.output_sizes == {"promo.mp4": promo_file(done).stat().st_size}
+          and done.finish_used == "promo" and done.finish_note == "",
+          f"{done.state} {done.error} {done.outputs} {done.finish_note}")
+    check("and the API lists it", pc.get(f"/jobs/{job.id}/clips/promo.mp4").status_code == 200)
+    check("the service drew the plan's texts and the corrected words",
+          len(MANIFESTS) == 1 and MANIFESTS[0]["hook"] == "what broke?"
+          and MANIFESTS[0]["series"] == "The Show"
+          and "Word30" in [w["text"] for w in MANIFESTS[0]["words"]]
+          and "thumbnail" not in MANIFESTS[0])
+    check("a second render does not ask the model again", not (SPELL_CALLS or PROMO_ASKS))
+    check("progress is one clip of one, moves, and ends at its own total",
+          all(r["clip_index"] == r["clip_count"] == 1 for r in readings)
+          and readings[0]["done_seconds"] == 0
+          and any(r["done_seconds"] == 1.0 for r in readings)
+          and all(r["done_seconds"] <= r["total_seconds"] for r in readings)
+          and readings[-1]["done_seconds"] == readings[-1]["total_seconds"] > 0, str(readings))
+
+    # -- a refused render keeps the file -----------------------------------------------
+    motion.ready = lambda url, timeout=2.0: False
+    promo_file(done).write_bytes(b"the good one")
+    reset_promo()
+    down = promo_render_again(job.id)
+    check("no motion service: failed, and the error names it",
+          down.state == "failed" and "motion service" in down.error
+          and not MANIFESTS and not RENDERED, down.error)
+    check("the good file is kept and still listed",
+          promo_file(done).read_bytes() == b"the good one"
+          and down.outputs == ["promo.mp4"] and down.finish_used == "promo"
+          and set(down.output_sizes) == {"promo.mp4"})
+    motion.ready = lambda url, timeout=2.0: bool(url)
+    reset_promo()
+    up = promo_render_again(job.id)
+    check("a service that came up since is used, not judged on the last answer",
+          up.state == "done", str(up.error))
+    reset_promo(motion=explode(MotionFailed("the service broke")))
+    broke = promo_render_again(job.id)
+    check("a render that fails after the old file is gone lists nothing",
+          broke.state == "failed" and not promo_file(broke).exists() and broke.outputs == []
+          and broke.output_sizes == {} and broke.finish_used == "", str(broke.outputs))
+
+    reset_promo()
+    nameless = promo_job()
+    nameless = promo_render_again(nameless.id)
+    check("no title, show or handle: failed, with nothing to search for",
+          nameless.state == "failed" and "nothing to search for" in nameless.error,
+          nameless.error)
+    reset_promo()
+    named = promo_render_again(nameless.id, {"channel_handle": "@qatf.team"})
+    check("a handle sent with the render is enough",
+          named.state == "done" and MANIFESTS[0]["search"] == "Search YouTube: @qatf.team",
+          str(named.error))
+    reset_promo()
+    odd = promo_render_again(named.id, {"resolution": "source", "ten_bit": True})
+    check("a size and a bit depth a promo cannot have are noted",
+          odd.state == "done" and "1080p" in odd.finish_note and "8-bit" in odd.finish_note
+          and not any(p in odd.finish_note for p in PATHISH), odd.finish_note)
+
+    # -- auto_render, and a spelling pass that fails ---------------------------------------
+    reset_promo(spell=explode(ProviderNotConfigured("no key")))
+    auto = promo_job(auto_render=True, series="The Show")
+    check("auto_render goes straight to done, and a failed spelling pass is asked once",
+          auto.state == "done" and len(SPELL_CALLS) == 1 and auto.spelling["note"] != "",
+          f"{auto.state} {auto.error} {len(SPELL_CALLS)}")
+    reset_promo()
+    auto = promo_render_again(auto.id)
+    check("the next render asks again, and draws the corrected words",
+          len(SPELL_CALLS) == 1 and auto.spelling["fixed"] == 2
+          and "Word30" in [w["text"] for w in MANIFESTS[0]["words"]])
+
+    # -- cancel --------------------------------------------------------------------------
+    def cancel_promo(*_args):
+        for j in pstore.list():
+            if j.running:
+                pstore.request_cancel(j.id)
+
+    def stop_promo(manifest, should_stop):
+        cancel_promo()
+        if should_stop():
+            raise MotionStopped("the render was stopped")
+
+    reset_promo(motion=stop_promo)
+    stopped = promo_render_again(auto.id)
+    check("cancel while the service draws: cancelled, with nothing listed",
+          stopped.state == "cancelled" and stopped.error is None and stopped.outputs == []
+          and not promo_file(stopped).exists(), f"{stopped.state} {stopped.error}")
+
+    def cancel_and_fail(cmd):
+        cancel_promo()
+        raise CommandFailed("killed")
+
+    reset_promo(run=cancel_and_fail)
+    stopped = promo_render_again(auto.id)
+    check("cancel during a cut that then fails: cancelled too",
+          stopped.state == "cancelled" and stopped.error is None, str(stopped.error))
+    reset_promo()
+    auto = promo_render_again(auto.id)
+    reset_promo()
+
+    def cancel_at_probe(url, timeout=2.0):
+        cancel_promo()
+        return True
+
+    motion.ready = cancel_at_probe
+    stopped = promo_render_again(auto.id)
+    motion.ready = lambda url, timeout=2.0: bool(url)
+    check("cancel before the old file is deleted keeps it, and keeps it listed",
+          stopped.state == "cancelled" and promo_file(stopped).exists()
+          and stopped.outputs == ["promo.mp4"], f"{stopped.state} {stopped.outputs}")
+    for auto_render in (True, False):
+        reset_promo(spell=cancel_promo)
+        stopped = promo_job(auto_render=auto_render, series="The Show")
+        check(f"cancel during the spelling pass (auto_render {auto_render}): cancelled",
+              stopped.state == "cancelled" and not RENDERED, stopped.state)
+
+    # -- from a link ---------------------------------------------------------------------
+    def link_job(picture, **options):
+        THUMBNAILS[:] = [picture]
+        r = pc.post("/jobs/url", json={"url": URL, "language": "en", "kind": "promo",
+                                       **options})
+        wait(pc, r.json()["id"], STOPPED)
+        j = pstore.require(r.json()["id"])
+        return j, sorted(p.name for p in j.source_dir(pstore.root).iterdir()
+                         if p.suffix != ".json3")
+
+    NEXT_CAPTIONS[0] = _caption_doc()
+    reset_promo()
+    linked, files = link_job(b"\x89PNG\r\n\x1a\n original")
+    check("a link job asks for the thumbnail and keeps only our copy, beside the video",
+          linked.state == "planned" and ASKED_THUMBNAIL[-1] is True
+          and files == ["source.mp4", "thumbnail.jpg"], f"{linked.error} {files}")
+    check("the title and the length come from YouTube",
+          linked.promo["episode_title"] == "a title" and linked.promo["length_label"] == "2:10")
+    linked = promo_render_again(linked.id)
+    check("and the thumbnail reaches the service",
+          linked.state == "done" and "thumbnail" in MANIFESTS[-1], str(linked.error))
+    for label, picture in (("not a picture", b"<html>"),
+                           ("too large", b"\x89PNG\r\n\x1a\n" + b"0" * K.MAX_THUMBNAIL_BYTES)):
+        reset_promo()
+        linked, files = link_job(picture)
+        check(f"a thumbnail that is {label} costs neither the job nor the video",
+              linked.state == "planned" and files == ["source.mp4"], f"{linked.error} {files}")
+
+    def full_disk(cmd, **_):
+        raise OSError("disk full")
+
+    thumbnail.run = full_disk
+    reset_promo()
+    linked, files = link_job(b"\x89PNG\r\n\x1a\n original")
+    check("nor does a disk error while it is stored",
+          linked.state == "planned" and files == ["source.mp4"], f"{linked.error} {files}")
+    thumbnail.run = fake_thumbnail_run
+    TITLES[:] = ["word " * 60]
+    reset_promo()
+    linked, _ = link_job(None)
+    check("a long YouTube title is cut to what a plan may hold",
+          linked.promo["episode_title"] == ("word " * 40).strip(),
+          linked.promo["episode_title"])
+    TITLES[:] = ["a title"]
+    pc.post("/jobs/url", json={"url": URL, "language": "en", "auto_render": False})
+    settle(pc)
+    check("a clips job from a link asks for no thumbnail", ASKED_THUMBNAIL[-1] is False)
+
+    # -- restart ---------------------------------------------------------------------------
+    pstore.update(auto.id, state="rendering")
+    back = JobStore(PSETTINGS.data_dir, settings=PSETTINGS).require(auto.id)
+    check("a restart fails a promo that was rendering and keeps its plan",
+          back.state == "failed" and "restart" in back.error and back.promo == auto.promo)
+
+(enhance.spell, emphasis.ask, motion.render, motion.ready, finish.run, encode.run,
+ worker.probe_video, worker.probe_duration, worker.FETCH_PROGRESS_SECONDS,
+ select.pick_promo, promo_render.run, promo_render.probe_fps,
+ promo_render.probe_duration, thumbnail.run, FSETTINGS) = _saved
 
 
 raise SystemExit(report())

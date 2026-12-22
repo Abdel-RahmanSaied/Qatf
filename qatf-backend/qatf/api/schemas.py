@@ -16,9 +16,16 @@ the generated client's docstring.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from ..core.constants import (
     CAPTION_MAX_WORDS,
@@ -30,6 +37,10 @@ from ..core.constants import (
     HANDLE_PATTERN,
     LANGUAGE_TAG_PATTERN,
     PILL_FONT,
+    PROMO_SECONDS,
+    PROMO_SECONDS_RANGE,
+    PROMO_SERIES_MAX,
+    PROMO_TITLE_MAX,
     TITLE_ACCENT_MAX,
 )
 from ..jobs.model import RUNNING_STATE_VALUES, RUNNING_STATES, JobState
@@ -93,6 +104,37 @@ class JobOptions(BaseModel):
         }],
     })
 
+    kind: Literal["clips", "promo"] = Field(
+        "clips",
+        description="what the job makes. `clips` is several standalone shorts. "
+                    "`promo` is one vertical trailer of the whole video that sends "
+                    "people to it on YouTube, as a single `promo.mp4`. A promo needs "
+                    "the motion service and fails without it, and it ignores the "
+                    "options that shape clips: `clips`, `min_len`, `max_len`, "
+                    "`finish`, `template`, `music`, `font`, `captions`, "
+                    "`per_line`, `caption_style` and `ten_bit`.",
+    )
+    promo_seconds: int = Field(
+        PROMO_SECONDS, ge=PROMO_SECONDS_RANGE[0], le=PROMO_SECONDS_RANGE[1],
+        description="seconds of speech to aim for in a promo, before its end card. "
+                    "Read only when `kind` is `promo`.",
+    )
+    episode_title: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=PROMO_TITLE_MAX)
+    ] | None = Field(
+        None,
+        description="the episode's title, on one line, as a promo's end card first "
+                    "shows it. Unset means the title YouTube gives, on a job made from "
+                    "a link. Read when the promo is planned; after that the title is "
+                    "part of the plan.",
+    )
+    series: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=PROMO_SERIES_MAX)
+    ] | None = Field(
+        None,
+        description="the show's name, on one line, above a promo's hook. Unset means "
+                    "no such line.",
+    )
     clips: int = Field(5, ge=1, le=50, description="how many clips to ask stage 3 for")
     min_len: int = Field(30, ge=1, le=600,
                          description="seconds; a shorter clip is kept and flagged")
@@ -162,7 +204,8 @@ class JobOptions(BaseModel):
         None, pattern=HANDLE_PATTERN, max_length=31,
         description="the channel's handle as shown on the clip, an at-sign "
                     "then up to 30 letters, digits, dots, dashes or "
-                    "underscores. Ignored unless `finish` is `template`.",
+                    "underscores. Read when `finish` is `template`, and on a "
+                    "promo.",
         examples=["@qatf.team"],
     )
     music: bool = Field(
@@ -268,8 +311,23 @@ class JobOptions(BaseModel):
     auto_render: bool = Field(
         True,
         description="false stops at state=planned so the plan can be edited "
-                    "via PUT /jobs/{id}/plan before rendering",
+                    "via PUT /jobs/{id}/plan before rendering. A promo job stops "
+                    "there unless this is sent as true.",
     )
+
+    @field_validator("episode_title", "series")
+    @classmethod
+    def _one_line(cls, value: str | None) -> str | None:
+        if value and value.splitlines() != [value]:
+            raise ValueError("must be a single line")
+        return value
+
+    @model_validator(mode="after")
+    def _promo_is_reviewed(self) -> JobOptions:
+        # The review is part of the feature, so only an explicit true skips it.
+        if self.kind == "promo" and "auto_render" not in self.model_fields_set:
+            self.auto_render = False
+        return self
 
     @model_validator(mode="after")
     def _lengths_ordered(self) -> JobOptions:
@@ -324,6 +382,11 @@ class RenderOptions(OptionsIn):
     def _lengths_ordered(self) -> RenderOptions:
         # A partial body has only one of the two, and the other is the job's, not
         # the default. The route judges the merged set by `JobOptions`.
+        return self
+
+    @model_validator(mode="after")
+    def _promo_is_reviewed(self) -> RenderOptions:
+        # Setting `auto_render` here would send a change the caller did not make.
         return self
 
 

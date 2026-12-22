@@ -17,10 +17,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import pipeline
-from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER
-from ..core.errors import EmptyPlan, NoSpeechFound, QatfError
-from ..core.types import Clip, Word, clips_from_dicts, clips_to_dicts
-from ..core.utils import log, probe_video
+from ..core.constants import DEFAULT_CAPTION_STYLE, DEFAULT_TRACK_TIER, PROMO_OUTPUT
+from ..core.errors import (
+    EmptyPlan,
+    NoSpeechFound,
+    QatfError,
+    ThumbnailInvalid,
+    UploadTooLarge,
+)
+from ..core.types import (
+    Clip,
+    PromoPlan,
+    Word,
+    clips_from_dicts,
+    clips_to_dicts,
+    promo_from_dict,
+    promo_to_dict,
+)
+from ..core.utils import log, probe_duration, probe_video
 from ..llm.presets import resolve_model
 from .model import JobState
 
@@ -173,6 +187,30 @@ def render_reporter(
     return report
 
 
+def is_promo(opts: dict) -> bool:
+    return opts.get("kind") == "promo"
+
+
+def keep_thumbnail(picture: Path, source_dir: Path) -> None:
+    """Store our own copy of the picture stage 0 fetched, and delete the original.
+
+    The original goes whether or not it could be used: its bytes are never kept. A
+    promo does without a thumbnail, so nothing here fails the job."""
+    try:
+        # One may have been uploaded while the video was still downloading, and
+        # that one was chosen by a person.
+        if pipeline.thumbnail.path_for(source_dir) is None:
+            pipeline.thumbnail.store(picture.read_bytes(), source_dir)
+    except (ThumbnailInvalid, UploadTooLarge, OSError) as exc:
+        log(f"stage 0: the thumbnail was not used: {type(exc).__name__}: {exc}")
+    finally:
+        try:
+            picture.unlink(missing_ok=True)
+        except OSError as exc:
+            log(f"stage 0: the fetched thumbnail was not deleted: "
+                f"{type(exc).__name__}: {exc}")
+
+
 #: longest `source_title` kept on the record
 SOURCE_TITLE_MAX = 300
 
@@ -196,7 +234,11 @@ def fetch_source(store: JobStore, job_id: str, job) -> object | None:
         language=job.options.get("language"),
         want_captions=want_captions,
         on_progress=fetch_reporter(store, job_id),
+        want_thumbnail=is_promo(job.options),
     )
+    # It is deleted below, so be sure that it is not the video.
+    if fetched.thumbnail is not None and fetched.thumbnail != fetched.video:
+        keep_thumbnail(Path(fetched.thumbnail), job.source_dir(store.root))
     # Metadata only. Bounded, and never used to build a path (see `Fetched.title`).
     store.update(job_id, video=str(fetched.video),
                  source_title=fetched.title[:SOURCE_TITLE_MAX])
@@ -337,6 +379,10 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
     # the record would report a provider the run did not use.
     settings = store.settings_for_job()
     model = resolve_model(settings.llm_provider, settings.llm_model)
+    if is_promo(opts):
+        run_promo(store, job_id, words, transcript.timing_source, fetched,
+                  settings, model)
+        return
     store.update(job_id, state=JobState.selecting.value,
                  message=f"[3/5] asking {settings.llm_provider}:{model} "
                          f"for {opts['clips']} clips")
@@ -378,11 +424,65 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
     render_plan(store, job_id, words, clips, texts=texts)
 
 
+def promo_note(plan: PromoPlan) -> str:
+    """`out_of_range_note` for a promo: the pieces that need a person's decision."""
+    n = sum(1 for p in plan.pieces if p.problem)
+    return f" — {n} of {len(plan.pieces)} pieces need fixing, kept and flagged" if n else ""
+
+
+def check_spelling(store: JobStore, job_id: str, settings) -> None:
+    """The spelling pass of a promo job, once per job, recorded as a Finished job's
+    is. One that failed is not marked done, so the next render asks again."""
+    job = store.require(job_id)
+    work = job.work_dir(store.root)
+    if pipeline.edits.spelling_done(work, job_id):
+        return
+    # Read from the cache again, as `prepare_texts` does and for its reason.
+    baseline, _ = baseline_words(store.transcript_for(job), job.options)
+    store.update(job_id, spelling=pipeline.finish.spelling_pass(
+        baseline, work, job_id, settings))
+
+
+def run_promo(store: JobStore, job_id: str, words: list[Word], timing_source: str,
+              fetched, settings, model: str) -> None:
+    """Stages 3 and 4 of a promo job, then stage 5 when `auto_render` asks for it."""
+    job = store.require(job_id)
+    opts = job.options
+    store.update(job_id, state=JobState.selecting.value,
+                 message=f"[3/5] asking {settings.llm_provider}:{model} for a promo")
+    plan = pipeline.plan_promo(
+        words, opts["promo_seconds"], opts.get("episode_title") or job.source_title,
+        settings=settings, timing_source=timing_source, model=model)
+    seconds = (fetched.duration if fetched is not None else None) or probe_duration(job.video)
+    if seconds:
+        plan.length_label = pipeline.promo.length_label(seconds)
+    store.update(job_id, promo=promo_to_dict(plan),
+                 message="[4/5] cut the pieces on word boundaries" + promo_note(plan))
+    if not plan.pieces:
+        store.update(job_id, state=JobState.planned.value,
+                     message="stage 3 returned no pieces")
+        return
+
+    store.checkpoint(job_id)
+    store.update(job_id, message="[4/5] checking the spelling")
+    check_spelling(store, job_id, settings)
+    store.checkpoint(job_id)
+
+    if not opts.get("auto_render", False):
+        store.update(job_id, state=JobState.planned.value,
+                     message="promo plan ready — POST /render to make it" + promo_note(plan))
+        return
+    render_promo_job(store, job_id, spelling_checked=True)
+
+
 def run_render(store: JobStore, job_id: str) -> None:
     """Stage 5 alone, over whatever plan the job currently holds. No model call —
     this is what makes the hand-edit round trip cheap. A Finished job's two text
     passes are the exception, and they run only for what was never asked."""
     job = store.require(job_id)
+    if is_promo(job.options):
+        render_promo_job(store, job_id)
+        return
     clips = clips_from_dicts(job.clips)
     if not clips:
         raise EmptyPlan("job has no plan to render")
@@ -392,6 +492,84 @@ def run_render(store: JobStore, job_id: str) -> None:
     words, _, _, _ = caption_words(transcript, job.options,
                                    job.work_dir(store.root), job_id)
     render_plan(store, job_id, words, clips)
+
+
+def render_promo_job(store: JobStore, job_id: str, *,
+                     spelling_checked: bool = False) -> None:
+    """Stage 5 of a promo job. It draws the whole promo or it fails: there is no
+    captions-only version to fall back to.
+
+    `render_promo` deletes the previous file itself, once nothing can refuse the
+    render any more, so nothing is deleted here. `spelling_checked` is for a caller
+    that ran the pass a moment ago: a failed one is not worth a second timeout."""
+    job = store.require(job_id)
+    opts = job.options
+    if not job.promo:
+        raise EmptyPlan("job has no promo to render")
+    transcript = store.transcript_for(job)
+    if transcript is None:
+        raise EmptyPlan("job has no transcript to caption from")
+    settings = store.settings_for_job()
+    plan = promo_from_dict(job.promo)
+    out_dir, work = job.out_dir(store.root), job.work_dir(store.root)
+    length = (pipeline.promo.total_seconds(plan.pieces)
+              + sum(pipeline.promo_render.holds_for(plan.pieces)))
+    whole = [Clip(0.0, length, "")]          # one file, so one clip to report on
+    report = render_reporter(store, job_id, whole)
+
+    before = {key: getattr(job, key)
+              for key in ("outputs", "output_sizes", "finish_used", "finish_note")}
+    store.update(job_id, state=JobState.rendering.value, outputs=[], output_sizes={},
+                 finish_used="", finish_note="", message="[5/5] rendering the promo",
+                 render_progress=render_reading(whole, 1, 0.0))
+    try:
+        if not spelling_checked:
+            check_spelling(store, job_id, settings)
+        words, _, _, _ = caption_words(store.transcript_for(job), opts, work, job_id)
+        src = probe_video(job.video)
+        resolution = opts.get("resolution", "1080p")
+        # Asked now: `render_promo` reads the last answer, which may be old or none.
+        pipeline.motion.prime_probe(settings.motion_url)
+        out = pipeline.promo_render.render_promo(
+            Path(job.video), plan, words, out_dir, work,
+            root=settings.motion_root or settings.data_dir, url=settings.motion_url or "",
+            opts=pipeline.promo_render.PromoOptions(
+                mode=opts["reframe"], codec=opts.get("codec", pipeline.encode.DEFAULT_CODEC),
+                preset=opts.get("preset", pipeline.encode.DEFAULT_PRESET),
+                crf=opts.get("crf", 20), resolution=resolution,
+                series=opts.get("series"), handle=opts.get("channel_handle"),
+                timing_source=transcript.timing_source,
+                src=(int(src["width"]), int(src["height"])),
+                track_tier=opts.get("track_tier", DEFAULT_TRACK_TIER)),
+            thumbnail=pipeline.thumbnail.path_for(job.source_dir(store.root)),
+            should_stop=lambda: store.cancel_requested(job_id),
+            on_progress=lambda done, _total: report(1, 1, min(done, length)))
+    except Exception:
+        # Refused, the earlier promo is still there and still what the record said.
+        # Later than that, there is none.
+        if (out_dir / PROMO_OUTPUT).is_file():
+            store.update(job_id, **before)
+        store.checkpoint(job_id)             # a stop, or a failure a stop caused
+        raise
+
+    note = promo_format_note(resolution, opts.get("ten_bit", False))
+    store.update(job_id, outputs=[out.name], output_sizes={out.name: out.stat().st_size},
+                 finish_used="promo", finish_note=note,
+                 render_progress=render_reading(whole, 1, length))
+    store.checkpoint(job_id)
+    store.update(job_id, state=JobState.done.value, message=f"done. {out.name}")
+
+
+def promo_format_note(resolution: str, ten_bit: bool) -> str:
+    """What was asked of the file and a promo cannot have, for the job record."""
+    notes = []
+    scale, changed = pipeline.finish.finish_scale(resolution)
+    if changed:
+        notes.append("a promo cannot have the output size asked for; rendered at "
+                     + ("1080p" if scale == 1 else "the largest size it can have"))
+    if ten_bit:
+        notes.append("10-bit is not supported for a promo; rendered 8-bit")
+    return ". ".join(notes)
 
 
 def render_plan(store: JobStore, job_id: str,

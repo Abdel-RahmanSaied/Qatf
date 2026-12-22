@@ -339,7 +339,7 @@ def render_job(job_id: str,
     """
     job = require_job(store, job_id)
     reject_if_running(job)
-    if not job.clips:
+    if not (job.clips or job.promo):
         raise EmptyPlan("job has no plan to render")
     if options is not None and (sent := options.model_dump(exclude_unset=True)):
         merged = {**job.options, **sent}

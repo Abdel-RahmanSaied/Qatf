@@ -155,6 +155,16 @@ def piece_text(piece: Piece, words: list[Word]) -> str:
     return " ".join(w.text.strip() for w in inside if emphasis.is_shown(w))
 
 
+def fit_text(text: str, limit: int) -> str:
+    """`text` on one line and within `limit` characters, cut at a word. A single word
+    longer than that is cut inside."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    # One character more, so a word that ends exactly at the limit stays.
+    return text[:limit + 1].rpartition(" ")[0] or text[:limit]
+
+
 def length_label(seconds: float) -> str:
     """`9:03`, or `1:02:05` from an hour: how YouTube writes a length."""
     minutes, s = divmod(int(seconds), 60)

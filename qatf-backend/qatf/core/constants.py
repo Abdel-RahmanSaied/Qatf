@@ -497,6 +497,16 @@ PROMO_LIMITER = "alimiter=limit=0.84:level=0:latency=1"
 #: The largest thumbnail accepted, and the box it is scaled down into.
 MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024
 THUMBNAIL_BOX = (1280, 720)
+#: The longest each text of a promo may be, in characters. The plan, the API and the
+#: CLI read these, and the motion service refuses more: `TEXT_LIMITS` in
+#: `qatf-motion/src/promo-manifest.mjs`. Change both or neither.
+PROMO_HOOK_MAX = 80
+PROMO_BADGE_MAX = 60
+PROMO_CTA_MAX = 80
+PROMO_TITLE_MAX = 200
+PROMO_SERIES_MAX = 80
+#: How much of a piece's quote is kept once the piece has been looked for.
+PROMO_QUOTE_MAX = 500
 #: The promo's own texts, by the reading direction of the transcript.
 PROMO_LABELS = {
     "rtl": {

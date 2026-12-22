@@ -5377,6 +5377,30 @@ check("each problem and the missed length are logged by number and reason",
 check("and no log line quotes the words",
       not any(t in line for line in _logged for t in ("c d e", "zzz")), str(_logged))
 check("a promo on target logs nothing", _plan_with(_good, seconds=3)[2] == [])
+check("a text is cut at a word, or inside one only when it is a single long word",
+      [promo.fit_text(t, 7) for t in
+       ("one two", "one two three", "one twos", "abcdefghij", " a\n b\u2028c ", "")]
+      == ["one two", "one two", "one", "abcdefg", "a b c", ""])
+
+
+def _texts(hook, accent, title="T", quote="a b"):
+    saved = select.pick_promo
+    select.pick_promo = lambda *a, **k: PromoDraft([DraftPiece(0.0, quote)], hook, accent)
+    try:
+        p = pipeline.plan_promo(ws, 20, title)
+    finally:
+        select.pick_promo = saved
+    return p
+
+
+_long = _texts("word " * 30 + "end", "end", "title " * 60, "a b " + "z" * 900)
+check("the hook, the title and a quote are held to what the API and the service accept",
+      len(_long.hook) == 79 and _long.hook.endswith("word")
+      and len(_long.episode_title) == 197 and len(_long.pieces[0].quote) <= 500,
+      f"{len(_long.hook)} {len(_long.episode_title)} {len(_long.pieces[0].quote)}")
+check("an accent the cut took away is dropped", _long.hook_accent == "")
+check("one still in the hook is kept",
+      _texts("word " * 30, "word word").hook_accent == "word word")
 
 _edited = PromoPlan(
     [Piece(1.05, 2.3, "c d e", "problem", True, problem="unmatched"),

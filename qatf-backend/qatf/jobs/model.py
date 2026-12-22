@@ -82,6 +82,9 @@ class Job:
     word_count: int = 0
     transcript_cached: bool = False
     clips: list[dict] = field(default_factory=list)
+    #: a promo job's plan, in `promo_to_dict` form. None on a clips job, and on a
+    #: promo job until stage 3 has answered.
+    promo: dict | None = None
     outputs: list[str] = field(default_factory=list)
     #: output name -> size in bytes, recorded once when the clip is written.
     #:
