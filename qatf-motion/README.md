@@ -1,6 +1,6 @@
 # qatf-motion
 
-The Remotion render service behind qatf's "Finished" clips. The Python backend
+The Remotion render service behind qatf's "Finished" clips and its promos. The Python backend
 sends it a render request (a source clip, its captions and a template choice) and
 it returns a rendered video, streaming progress as it goes. It is one Node
 process, `server.mjs`, with the template under `src/`.
@@ -44,7 +44,7 @@ docker compose exec qatf python -c "import urllib.request;print(urllib.request.u
 ```
 
 The image downloads Chrome headless shell and bundles the template at build
-time, and the font is a bundled file, so a render fetches nothing, with one exception: a company licence key makes
+time, and the fonts are bundled files, so a render fetches nothing, with one exception: a company licence key makes
 each render report usage to Remotion over the network (see Licence).
 
 ## Without Docker
@@ -54,6 +54,23 @@ cd qatf-motion
 npm ci && npm run build
 MOTION_ROOT=/path/to/qatf-data npm start
 ```
+
+## Working on a template
+
+Two compositions: `Finished` (a clip) and `Promo` (a trailer for an episode, copied from
+the hand-made one in `reference/promo/`). Each opens on its own sample in `sample/`:
+
+```bash
+npx remotion studio src/index.ts
+npx remotion still src/index.ts Promo out/promo.jpg --frame=300 --gl=angle
+```
+
+The samples hold words and texts only. Their video and pictures are the owner's, so they
+are not in the repository: `public/sample/` is git-ignored, and you fill it by hand.
+[`scripts/sample-media.md`](scripts/sample-media.md) says with what. To draw another
+manifest, pass `--props` a file holding `{"manifest": { ... }}`.
+
+## Tests
 
 `npm test` runs the vitest suite. Some tests plant symlinks and skip where the
 OS forbids that (Windows without developer mode); run them on Linux too:

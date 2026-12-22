@@ -37,3 +37,27 @@ npx remotion still src/index.ts Finished out/f0.png --frame=0 --gl=angle
 ```
 
 Frame 0 must show the saffron title card with the speaker in the rounded window.
+
+# The promo's sample media
+
+`sample/promo-manifest.json` is the hand-made promo in `reference/promo/`, as the backend
+would describe it. It names three files, also git-ignored:
+
+| File | What it is |
+| --- | --- |
+| `public/sample/promo/video.mp4` | the six pieces joined: 595 frames, 1512x2688 (1.4x of 1080x1920), 30000/1001 fps, no audio |
+| `public/sample/promo/first.jpg` | its first frame, for an end card with no thumbnail |
+| `public/sample/promo/thumb.jpg` | the episode's thumbnail, 1280x720 |
+
+Any vertical video of that length and rate will do to look at the layout. For the real one,
+cut the pieces from the episode's camera clip. The first frame and the length of each are
+`trimBefore` and `durationInFrames` in `reference/promo/Promo.tsx`. Per piece, with a full
+ffmpeg (Remotion's own has no `setpts`), then join them with `concat`:
+
+```text
+-ss <(trimBefore - 0.5) / fps> -i <camera clip>
+trim=end_frame=<durationInFrames>,setpts=N/(30000/1001)/TB,crop=1216:2160,scale=1512:2688
+```
+
+`setpts` matters. Without it the pieces join with small gaps, and a cut lands a frame after
+its zoom.

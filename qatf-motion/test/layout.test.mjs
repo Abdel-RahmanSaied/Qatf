@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { balanceLines, breakCaptionLines, coverOffset, endCardParts, titleLines, titleStack } from "../src/layout.mjs";
+import { balanceLines, bidiRuns, breakCaptionLines, coverOffset, endCardParts, fitCaption, fitText, titleLines, titleStack } from "../src/layout.mjs";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/manifest.json", import.meta.url), "utf8"));
 /** @type {(s: string) => number} */
@@ -94,5 +94,92 @@ describe("layout", () => {
     expect(balanceLines("aa bb cc", m, 3)).toEqual(["aa", "bb", "cc"]);
     expect(balanceLines("one", m, 3)).toEqual(["one"]);
     expect(balanceLines("  ", m, 2)).toEqual([]);
+  });
+});
+
+describe("bidiRuns", () => {
+  const ltr = (/** @type {string} */ s) => bidiRuns(s, "rtl").filter((r) => r.ltr).map((r) => r.parts.map((p) => p.text).join(""));
+  const whole = (/** @type {ReturnType<typeof bidiRuns>} */ runs) => runs.flatMap((r) => r.parts.map((p) => p.text)).join("");
+  it("keeps Latin and number runs left to right inside a right-to-left line", () => {
+    expect(ltr("</> السوفتوير فين؟ #1")).toEqual(["#1"]);
+    expect(ltr("تعلم Visual Studio Code مع C++ الآن")).toEqual(["Visual Studio Code", "C++"]);
+    expect(ltr("بـ2000 جنيه")).toEqual(["2000"]);
+    expect(ltr("بـ٢٠٠٠ جنيه؟")).toEqual([]);
+  });
+  it("leaves the sentence's own marks to the line", () => {
+    expect(ltr("اتعلم Python.")).toEqual(["Python"]);
+    expect(ltr("قطف - يوتيوب")).toEqual([]);
+    // The end card's own hint: isolated with the handle, the colon left the word it follows.
+    expect(ltr("ابحث على يوتيوب: @dev.talks")).toEqual(["@dev.talks"]);
+    expect(ltr("المبرمجين | Dev Talks | الحلقة")).toEqual(["Dev Talks"]);
+    expect(ltr("لغة (بايثون Python) و(C++ مثلا)")).toEqual(["Python", "C++"]);
+    expect(ltr("تعلم (Python) و f(x)")).toEqual(["(Python)", "f(x)"]);
+  });
+  it("loses no letter, and splits nothing in a left-to-right line", () => {
+    for (const s of ["</> السوفتوير فين؟ #1", "اتعلم Python.", "ابحث: @a (b", "#1", ""]) expect(whole(bidiRuns(s, "rtl"))).toBe(s);
+    expect(bidiRuns("Is C++ dead?", "ltr")).toEqual([{ ltr: false, parts: [{ text: "Is C++ dead?", accent: false }] }]);
+  });
+  it("colours part of a run without breaking the run in two", () => {
+    // Two runs would be set right to left: "Tips C++".
+    expect(bidiRuns("شرح C++ Tips", "rtl", [8, 12])).toEqual([
+      { ltr: false, parts: [{ text: "شرح ", accent: false }] },
+      { ltr: true, parts: [{ text: "C++ ", accent: false }, { text: "Tips", accent: true }] },
+    ]);
+  });
+});
+
+describe("fitText", () => {
+  /** Every letter half an em wide. @type {(s: string) => number} */
+  const half = (s) => s.length / 2;
+  const box = { measure: half, width: 920, height: 240, max: 128, leading: 1.2, maxLines: 4 };
+  const accented = (/** @type {ReturnType<typeof fitText>} */ f) => f.lines.map((l) => (l.accent ? l.text.slice(...l.accent) : ""));
+  it("draws a short text on one line at full size", () => {
+    expect(fitText("hello world", "world", box)).toEqual({ size: 128, lines: [{ text: "hello world", accent: [6, 11] }] });
+  });
+  it("fits any text inside the box, at the largest size", () => {
+    for (const text of ["w ".repeat(40), "x".repeat(80), "a".repeat(39) + " " + "b".repeat(40), "one two three four five six"]) {
+      const f = fitText(text, "", box);
+      expect(Math.max(...f.lines.map((l) => half(l.text) * f.size))).toBeLessThanOrEqual(920 + 1e-6);
+      expect(f.lines.length * f.size * 1.2).toBeLessThanOrEqual(240 + 1e-6);
+      expect(f.lines.map((l) => l.text).join(" ")).toBe(text.trim());
+    }
+    expect(fitText("w ".repeat(40), "", box).lines.length).toBeGreaterThan(1);
+  });
+  it("carries the accent over a line break", () => {
+    const f = fitText("aaaa bbbb cccc dddd", "bbbb cccc dddd", { ...box, width: 400 });
+    expect(f.lines.length).toBeGreaterThan(1);
+    expect(accented(f).filter(Boolean).join(" ")).toBe("bbbb cccc dddd");
+  });
+  it("colours whole words only, and nothing when the accent is not there", () => {
+    expect(accented(fitText("cats cat", "cat", box))).toEqual(["cat"]);
+    expect(fitText("cats cat", "cat", box).lines[0].accent).toEqual([5, 8]);
+    expect(fitText("cats", "cat", box).lines[0].accent).toBeUndefined();
+    expect(fitText("cats", "", box).lines[0].accent).toBeUndefined();
+  });
+  it("gives the accent its own line when asked, unless that costs too much size", () => {
+    const own = { ...box, accentLine: true };
+    expect(fitText("watch it on tube", "on tube", own).lines.map((l) => l.text)).toEqual(["watch it", "on tube"]);
+    const long = "w ".repeat(38).trim();
+    expect(fitText(`${long} now`, long, own).lines.length).toBeGreaterThan(2);
+  });
+  it("has no line for an empty text", () => {
+    expect(fitText("  ", "", box).lines).toEqual([]);
+  });
+});
+
+describe("fitCaption", () => {
+  const box = { width: 860, gap: 26, max: 104, maxRows: 2 };
+  it("keeps the full size for words that fit, and wraps in reading order", () => {
+    expect(fitCaption([2, 2, 2], box)).toEqual({ size: 104, rows: [[0, 1, 2]] });
+    expect(fitCaption([3, 3, 3], box)).toEqual({ size: 104, rows: [[0, 1], [2]] });
+  });
+  it("shrinks a word too wide for the line, and a page that would need a third row", () => {
+    for (const ems of [[20], [7, 7, 7], [1, 40, 1]]) {
+      const { size, rows } = fitCaption(ems, box);
+      expect(size).toBeLessThan(104);
+      expect(rows.length).toBeLessThanOrEqual(2);
+      expect(rows.flat()).toEqual(ems.map((_, i) => i));
+      for (const r of rows) expect(r.reduce((s, i) => s + ems[i] * size, 26 * (r.length - 1))).toBeLessThanOrEqual(860 + 1e-6);
+    }
   });
 });

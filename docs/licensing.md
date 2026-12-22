@@ -16,8 +16,8 @@ non-profits and companies of up to 3 employees, and **a larger company must buy 
 licence to use it**. Nothing else in qatf needs it. See [Remotion](#remotion).
 
 The other things that carry an obligation are not Python or JavaScript packages at
-all — they are the bundled YuNet weights, the two bundled fonts (Tajawal and
-Alexandria), the ffmpeg binaries inside the Docker images, and (only for
+all — they are the bundled YuNet weights, the four bundled fonts (Tajawal,
+Alexandria, Lalezar and IBM Plex Sans Arabic), the ffmpeg binaries inside the Docker images, and (only for
 `--reframe track`) an LGPL ffmpeg build that ships inside the OpenCV wheel. Each is
 covered below.
 
@@ -147,6 +147,20 @@ Copyright 2022 The Alexandria Project Authors
 (<https://github.com/Gue3bara/Alexandria>). Its licence sits beside it in
 `qatf-motion/public/fonts/OFL.txt`. It is shipped unmodified, and the three conditions
 listed for Tajawal apply to it too.
+
+---
+
+## Bundled fonts — Lalezar and IBM Plex Sans Arabic
+
+| File | What it is for here | Licence | Source |
+| --- | --- | --- | --- |
+| `qatf-motion/public/fonts/Lalezar-Regular.ttf` | a promo's hook, captions and call to action | SIL OFL 1.1 | `google/fonts`, `ofl/lalezar/`, fetched 2026-12-22 |
+| `qatf-motion/public/fonts/IBMPlexSansArabic-Bold.ttf` | a promo's smaller text | SIL OFL 1.1 | `google/fonts`, `ofl/ibmplexsansarabic/`, fetched 2026-12-22 |
+
+Copyright 2015 The Lalezar Project Authors (<https://github.com/BornaIz/Lalezar>), and
+2017 IBM Corp. with Reserved Font Name "Plex". Each licence sits beside its font, as
+`Lalezar-OFL.txt` and `IBMPlexSansArabic-OFL.txt`. Both are shipped unmodified, and the
+three conditions listed for Tajawal apply to them too.
 
 ---
 

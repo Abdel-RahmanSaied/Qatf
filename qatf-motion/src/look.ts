@@ -21,10 +21,10 @@ export const reads = (direction: "rtl" | "ltr") => ({ dir: direction, lang: dire
 
 let ctx: CanvasRenderingContext2D | null = null;
 /** Width of `text` in pixels, shaped by the same browser that draws it. */
-export const widthOf = (text: string, size: number, weight: number) => {
+export const widthOf = (text: string, size: number, weight: number, family = fontFamily) => {
   ctx ??= document.createElement("canvas").getContext("2d")!;
   ctx.direction = "rtl";
-  ctx.font = `${weight} ${size}px ${fontFamily}`;
+  ctx.font = `${weight} ${size}px "${family}"`;
   return ctx.measureText(text).width;
 };
 
@@ -44,21 +44,21 @@ export const inkOf = (text: string) => {
   };
 };
 
-/** Measuring before the font is in would measure some other font. */
-export const useFontReady = () => {
+/** Measuring before the font is in would measure some other font. `load` resolves once it is in. */
+export const useFontReady = (load: () => Promise<unknown> = waitUntilDone) => {
   const { delayRender, continueRender, cancelRender } = useDelayRender();
   const [ready, setReady] = useState(false);
   const [handle] = useState(() => delayRender("font"));
   useEffect(() => {
     // A face that fails to load fails the render: drawing in a fallback face is
     // the silent-and-wrong outcome, and every width measured would be wrong too.
-    waitUntilDone().then(
+    load().then(
       () => {
         setReady(true);
         continueRender(handle);
       },
       (err) => cancelRender(err),
     );
-  }, [handle, continueRender, cancelRender]);
+  }, [handle, load, continueRender, cancelRender]);
   return ready;
 };

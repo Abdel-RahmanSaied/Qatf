@@ -14,6 +14,8 @@ export const END_SECONDS = 5;
 export const ZOOMS = [1.15, 1.3, 1.12, 1.22, 1.38, 1.15];
 /** Words a caption page holds at the most. */
 export const PAGE_WORDS = 3;
+/** A word that ends a sentence, closing quotes and brackets included. */
+const SENTENCE_END = /[.!?؟…]["'”’»)\]]*$/u;
 /** Seconds a page stays after its last word, when nothing follows sooner. */
 export const PAGE_HOLD = 0.5;
 /** Seconds a caption word takes to pop in. */
@@ -40,6 +42,17 @@ export const endCardAt = (m) => onFrame(m.duration, m.fps);
 export const pieceAt = (m, t) => Math.max(0, m.cuts.filter((c) => onFrame(c.at, m.fps) <= onFrame(t, m.fps)).length - 1);
 
 /**
+ * Index in `cuts` of the piece `word` was said in. A word that is over by a cut is the
+ * earlier piece's, even when the frame nearest its start is already the next one's.
+ * @param {Pick<PromoManifest, "cuts" | "fps">} m
+ * @param {import("./manifest.mjs").ManifestWord} word
+ */
+const pieceOf = (m, word) => {
+  const i = pieceAt(m, word.start);
+  return i > 0 && word.end <= m.cuts[i].at ? i - 1 : i;
+};
+
+/**
  * @param {Pick<PromoManifest, "cuts" | "fps">} m
  * @param {number} t
  */
@@ -51,7 +64,8 @@ export const zoomAt = (m, t) => ZOOMS[pieceAt(m, t) % ZOOMS.length];
  */
 
 /**
- * The caption pages, in order. A page breaks at every cut and after PAGE_WORDS words.
+ * The caption pages, in order. A page breaks at every cut, at the end of a
+ * sentence and after PAGE_WORDS words.
  * It leaves when the next one starts or PAGE_HOLD after its last word, whichever comes
  * first, and never later than its own piece. Uncaptioned words are on none.
  * @param {PromoManifest} m
@@ -62,9 +76,10 @@ export const pages = (m) => {
   const groups = [];
   m.words.forEach((w, i) => {
     if (!w.caption) return;
-    const piece = pieceAt(m, w.start);
+    const piece = pieceOf(m, w);
     const last = groups.at(-1);
-    if (last && last.piece === piece && last.words.length < PAGE_WORDS) last.words.push(i);
+    const ended = last && SENTENCE_END.test(m.words[last.words[last.words.length - 1]].text.trim());
+    if (last && !ended && last.piece === piece && last.words.length < PAGE_WORDS) last.words.push(i);
     else groups.push({ piece, words: [i] });
   });
   return groups.map(({ piece, words }, k) => {
@@ -104,7 +119,7 @@ export const wordState = (m, page, k, t) => {
 export const sfxEvents = (m) => {
   const beat = m.cuts.findIndex((c) => c.beat);
   // A stutter is not captioned, and is not the word the beat lands on.
-  const word = beat < 0 ? undefined : m.words.filter((w) => w.caption && pieceAt(m, w.start) === beat).at(-1);
+  const word = beat < 0 ? undefined : m.words.filter((w) => w.caption && pieceOf(m, w) === beat).at(-1);
   return [
     ...(word ? [{ kind: /** @type {const} */ ("boom"), at: Math.max(0, word.start) }] : []),
     { kind: "whoosh", at: Math.max(0, m.duration - WHOOSH_LEAD) },

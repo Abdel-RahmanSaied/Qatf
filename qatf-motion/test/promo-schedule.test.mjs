@@ -45,7 +45,7 @@ describe("pages", () => {
   it("puts every captioned word on exactly one page, in order, three at most", () => {
     expect(all.flatMap((p) => p.words)).toEqual(m.words.flatMap((w, i) => (w.caption ? [i] : [])));
     expect(all.every((p) => p.words.length >= 1 && p.words.length <= 3)).toBe(true);
-    expect(all.map((p) => p.words.length)).toEqual([3, 3, 3, 3, 2, 2, 3, 1]);
+    expect(all.map((p) => p.words.length)).toEqual([3, 3, 3, 1, 3, 1, 2, 3, 1]);
   });
   it("never crosses a cut, not by a frame", () => {
     const starts = [...firstFrames(m), endCardAt(m)];
@@ -63,13 +63,29 @@ describe("pages", () => {
     });
     expect(all[0].end).toBe(all[1].start);
     // The beat: silence after it, so half a second and no more.
-    expect(all[5].end).toBeCloseTo(m.words[15].end + 0.5, 6);
+    expect(all[6].end).toBeCloseTo(m.words[15].end + 0.5, 6);
     // The last page would outlast the speech.
-    expect(all[7].end).toBeLessThanOrEqual(endCardAt(m));
+    expect(all[8].end).toBeLessThanOrEqual(endCardAt(m));
   });
   it("gives a word at the very start of a piece to that piece", () => {
     const x = { ...m, words: m.cuts.map((c) => ({ text: "a", start: c.at, end: c.at + 0.2, caption: true })) };
     expect(pages(x).map((p) => p.words)).toEqual([[0], [1], [2], [3]]);
+  });
+  it("breaks after a word that ends a sentence, in either script and inside quotes", () => {
+    const texts = ["No.", "a", "b!", "لا؟", "«c?»", "d…", "3.5", "طيب،", "e"];
+    const words = texts.map((text, i) => ({ text, start: i / 10, end: i / 10 + 0.1, caption: true }));
+    expect(pages({ ...m, words, cuts: [{ at: 0, beat: false }] }).map((p) => p.words)).toEqual([[0], [1, 2], [3], [4], [5], [6, 7, 8]]);
+  });
+  it("keeps a word that ended by the cut on the earlier piece's page", () => {
+    // 1.01s is frame 25.25 at 25 fps: this word starts on the frame the next piece opens on.
+    const words = [
+      { text: "a", start: 0.6, end: 1, caption: true },
+      { text: "b", start: 1, end: 1, caption: true },
+      { text: "c", start: 1.01, end: 1.4, caption: true },
+    ];
+    const x = { ...m, fps: 25, words, cuts: [{ at: 0, beat: true }, { at: 1.01, beat: false }] };
+    expect(pages(x).map((p) => p.words)).toEqual([[0, 1], [2]]);
+    expect(sfxEvents(x)[0]).toEqual({ kind: "boom", at: 1 });
   });
   it("has nothing to show for a promo with no captioned word", () => {
     expect(pages({ ...m, words: [] })).toEqual([]);

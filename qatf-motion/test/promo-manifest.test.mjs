@@ -23,6 +23,8 @@ describe("validatePromoManifest", () => {
     expect(validatePromoManifest(promoSample()).cuts.length).toBe(4);
     const { thumbnail: _, ...bare } = promoSample();
     expect(refused(bare)).toBeNull();
+    const sample = JSON.parse(readFileSync(new URL("../sample/promo-manifest.json", import.meta.url), "utf8"));
+    expect(refused(sample)).toBeNull();
   });
   it("lets every text but the words be empty", () => {
     for (const f of ["series", "hook", "hook_accent", "badge", "cta", "cta_accent", "episode_title", "length_label", "search"]) {
