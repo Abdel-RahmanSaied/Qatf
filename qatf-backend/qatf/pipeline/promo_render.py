@@ -1,9 +1,12 @@
 """Stages 5d and 5f for a promo — cut, hold, join, describe, deliver.
 
-Pure and command-shaped: every function returns numbers, a manifest or ffmpeg
-commands, and runs nothing. The pieces of the plan become one muted vertical video
-and one voice track on the promo's own timeline, and `build_manifest` describes
-them to the motion service, which draws the rest.
+Command-shaped: every function returns numbers, a manifest or ffmpeg commands, and
+runs none of them. Two also write to disk: `piece_cmds` creates the folder its
+commands write into, and `join_cmds` that and the two lists ffmpeg joins from.
+
+The pieces of the plan become one muted vertical video and one voice track on the
+promo's own timeline, and `build_manifest` describes them to the motion service,
+which draws the rest.
 
 `starts_for` is that timeline. Words, cuts, the video and the voice all follow it.
 The voice can, to the sample. A video piece is a whole number of frames, so
@@ -15,6 +18,7 @@ each piece by itself would let the errors add up instead.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 from ..core import constants as K
@@ -123,37 +127,36 @@ def piece_cmds(video: Path, piece: Piece, i: int, paths: PromoPaths, *, mode: st
     spoken = max(1, round((at + speech) * fps) - first)
     total = max(spoken, round((at + speech + hold) * fps) - first)
 
-    def keep(frames: int) -> str:
-        # Half a frame early, so that rounding cannot let one more through. A time
-        # and not a count, which would be wrong for a source of variable rate.
-        return f"trim=duration={(frames - 0.5) / fps:.6f}"
-
     # Seeking gives the first frame at or after a time. Half a frame before the one
     # wanted, that is the nearest one.
     seek = max(0.0, clip.start + (first - 0.5) / fps - at)
-    filters = [keep(spoken)]
-    if hold > 0:
-        filters += [f"tpad=stop_mode=clone:stop_duration={hold:g}", keep(total)]
+    # The seek leaves the first frame up to a frame late: move it to 0. Later than
+    # that, it is a gap in a variable-rate source, and the voice runs through it.
+    # `fps` at the source's own rate then changes nothing at a constant rate, and
+    # fills the gaps of a variable one, so that a count of frames is a length of time.
+    rate = Fraction(fps).limit_denominator(1001)
+    # The last spoken frame is repeated for as long as it takes, and the second trim
+    # ends it. A pad of `hold` seconds is rounded to frames by itself and can come out
+    # one short, which moves every later piece. Without a hold it still covers a source
+    # whose frames end before the piece does.
+    filters = [f"setpts='PTS-if(lt(STARTPTS*TB,{1.5 / fps:.6f}),STARTPTS,0)'",
+               f"fps=fps={rate}:start_time=0",
+               f"trim=end_frame={spoken}", "tpad=stop_mode=clone:stop=-1",
+               f"trim=end_frame={total}"]
     graph = filtergraph(mode, None, *out_size, cmd_path=cmd_path, x0=x0)
     video_cmd = [
         "ffmpeg", "-y", "-ss", f"{seek:.6f}", "-t", f"{speech + 2 / fps:.6f}",
         "-i", str(video),
         "-filter_complex", f"{graph};[v]{','.join(filters)}[piece]",
         "-map", "[piece]", "-an",
-        # No B-frames: with them the file's length is counted in decoding order, and a
-        # variable-rate piece came out a frame short, which moves every piece after it.
-        # The first frame can come out stamped as the second one; `setts` moves it to 0, or
-        # the promo's last frame loses its duration. The `setpts` filter is no good for
-        # it: it drops the frame rate.
-        *finish.prep_encode_args(gpu), "-bf", "0",
-        "-bsf:v", "setts=ts=PTS-STARTPTS", str(paths.pieces_video[i]),
+        *finish.prep_encode_args(gpu), str(paths.pieces_video[i]),
     ]
 
     fade = K.JOIN_FADE
     sound = [f"afade=t=in:d={fade:g}",
-             f"afade=t=out:st={max(0.0, speech - fade):.6f}:d={fade:g}"]
-    if hold > 0:
-        sound.append(f"apad=pad_dur={hold:g}")
+             f"afade=t=out:st={max(0.0, speech - fade):.6f}:d={fade:g}",
+             # to a length, like the video, so that both cover a source that ends early
+             f"apad=whole_dur={speech + hold:.6f}"]
     # `-t` limits what is read, not what is written: the hold comes after it.
     voice_cmd = [
         "ffmpeg", "-y", "-ss", f"{clip.start:.6f}", "-t", f"{speech:.6f}",
@@ -199,13 +202,15 @@ def search_text(handle: str | None, series: str | None, direction: str) -> str:
 
 def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
                      handle: str | None) -> None:
-    """Raise `PromoNotReady` when the plan cannot become a promo in full."""
+    """Raise `PromoNotReady` when the plan cannot become a promo in full. A piece is
+    named by its number in playing order, never by its words."""
     if not plan.pieces:
         raise PromoNotReady("the promo has no pieces")
-    if any(p.start is None or p.end is None for p in plan.pieces):
-        raise PromoNotReady("a piece is not placed")
-    if any(not p.end > p.start or not promo.piece_text(p, words) for p in plan.pieces):
-        raise PromoNotReady("a piece has no words left in it")
+    for number, p in enumerate(plan.pieces, 1):
+        if p.start is None or p.end is None:
+            raise PromoNotReady(f"piece {number} is not placed")
+        if not p.end > p.start or not promo.piece_text(p, words):
+            raise PromoNotReady(f"piece {number} has no words left in it")
     if not any((text or "").strip() for text in (plan.episode_title, series, handle)):
         raise PromoNotReady("the end card gives nothing to search for: add a title, "
                             "a show name or a channel handle")

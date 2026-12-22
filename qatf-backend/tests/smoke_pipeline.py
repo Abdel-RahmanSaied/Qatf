@@ -5448,21 +5448,23 @@ _pv, _pa = _piece_cmds(1)
 _pv0, _pa0 = _piece_cmds(0)
 check("a piece is cut before it is decoded, video and voice",
       all(c.index("-ss") < c.index("-t") < c.index("-i") for c in (_pv, _pa)))
-check("only a piece with a hold is frozen, on its last frame",
-      "tpad=stop_mode=clone:stop_duration=0.9" in _arg(_pv, "-filter_complex")
-      and "tpad" not in " ".join(_pv0))
+_trims = [re.search(r"trim=end_frame=(\d+),tpad=stop_mode=clone:stop=-1,trim=end_frame=(\d+)",
+                    _arg(c, "-filter_complex")).groups() for c in (_pv, _pv0)]
+check("a piece is frozen on its last spoken frame until the timeline ends it",
+      _trims == [("90", "117"), ("60", "60")], str(_trims))
+check("frames are counted from the piece's start, at the source's own rate",
+      "fps=fps=30000/1001:start_time=0,trim" in _arg(_pv, "-filter_complex"))
 check("the piece is drawn at the size asked for",
       "scale=1512:2688" in _arg(_pv, "-filter_complex"))
 check("the piece is H.264 at the prepared quality, muted, at its own rate",
       "libx264" in _pv and _arg(_pv, "-crf") == "14" and _arg(_pv, "-g") == "15"
       and "-an" in _pv and "-r" not in _pv and _pv.count("bt709") == 3)
-check("the piece has no B-frames and starts at zero, which its length in the join needs",
-      _arg(_pv, "-bf") == "0" and _arg(_pv, "-bsf:v") == "setts=ts=PTS-STARTPTS")
 check("the voice fades at both ends and is silent through the hold",
-      _arg(_pa, "-af") == "afade=t=in:d=0.008,afade=t=out:st=2.992000:d=0.008,apad=pad_dur=0.9",
+      _arg(_pa, "-af") == ("afade=t=in:d=0.008,afade=t=out:st=2.992000:d=0.008,"
+                              "apad=whole_dur=3.900000"),
       _arg(_pa, "-af"))
-check("a voice with no hold is not padded: a zero there can mean for ever",
-      "apad" not in " ".join(_pa0))
+check("a voice with no hold is as long as its piece",
+      _arg(_pa0, "-af").endswith("apad=whole_dur=2.000000"))
 check("the voice is 48 kHz PCM, and not normalised piece by piece",
       _arg(_pa, "-ar") == "48000" and "pcm_s16le" in _pa and "loudnorm" not in " ".join(_pa))
 check("each command ends with its own piece's file",
@@ -5476,9 +5478,16 @@ check("track mode passes its crop path and start through",
 
 
 def _frames(cmd, rate):
-    """How many frames a piece keeps: its last `trim` stops half a frame early."""
-    ends = re.findall(r"trim=duration=([\d.]+)", _arg(cmd, "-filter_complex"))
-    return round(float(ends[-1]) * rate + 0.5)
+    """How many frames a piece ends up with: its speech, plus what `tpad` adds, cut at
+    the last `trim`, which cannot add one."""
+    graph = _arg(cmd, "-filter_complex")
+    spoken, total = (int(n) for n in re.findall(r"trim=end_frame=(\d+)", graph))
+    pad = re.search(r"tpad=stop_mode=clone:(stop|stop_duration)=([-\d.]+)", graph)
+    if pad is None:
+        return min(total, spoken)
+    if pad[1] == "stop":
+        return total if pad[2] == "-1" else min(total, spoken + int(pad[2]))
+    return min(total, spoken + int(float(pad[2]) * rate + 0.5))
 
 
 # The joined video must never be more than half a frame from the voice. Rounded
@@ -5486,7 +5495,7 @@ def _frames(cmd, rate):
 _worst = 0.0
 for _seed in range(200):
     _rr = _random.Random(_seed)
-    _rate = _rr.choice([24000 / 1001, 25.0, _fps, 30.0, 50.0, 60000 / 1001])
+    _rate = _rr.choice([24000 / 1001, 25.0, _fps, 30.0, 48.0, 50.0, 60000 / 1001])
     _seven = [Piece(_a := _rr.uniform(0, 500), _a + _rr.uniform(0.5, 6), beat=k == 4)
               for k in range(7)]
     _h = promo_render.holds_for(_seven)
@@ -5499,6 +5508,14 @@ for _seed in range(200):
         _worst = max(_worst, abs(_sum / _rate - (_at[_k] + _p.end - _p.start + _h[_k])) * _rate)
 check("over seven pieces the video is never half a frame from the voice",
       0.25 < _worst <= 0.501, f"{_worst:.3f} frames")
+_h48 = [Piece(1.0, 1.0 + 2.0083, beat=k == 0) for k in range(3)]
+_n48 = [_frames(promo_render.piece_cmds(
+    _vid, p, 0, _PP, mode="crop", out_size=(108, 192), hold=h, x0=None, cmd_path=None,
+    gpu=False, at=at, fps=48.0)[0], 48.0) for p, h, at in zip(
+        _h48, promo_render.holds_for(_h48),
+        promo_render.starts_for(_h48, promo_render.holds_for(_h48)), strict=True)]
+check("a hold that is not a whole number of frames is not cut short", _n48 == [140, 96, 116],
+      str(_n48))
 
 _join = promo_render.join_cmds(_PP)
 check("the join is the video, the voice and the first frame",
@@ -5558,12 +5575,13 @@ check("so is one with only a title, or only a handle",
 check("no pieces is refused", _refusal([]) == "the promo has no pieces")
 check("an unplaced piece is refused",
       _refusal([*_four, Piece(None, None, "q", problem="unmatched")])
-      == "a piece is not placed")
+      == "piece 5 is not placed")
 _blank = [Word("", w.start, w.end) if w.text == "p3" else w for w in _pw]
 check("a piece whose only word was edited away is refused",
-      _refusal(_four, _blank) == "a piece has no words left in it")
+      _refusal(_four, _blank)
+      == "piece 3 has no words left in it")
 check("so is a piece with no length",
-      _refusal([Piece(5.0, 5.0)], [Word("x", 5.0, 5.0)]) == "a piece has no words left in it")
+      _refusal([Piece(5.0, 5.0)], [Word("x", 5.0, 5.0)]) == "piece 1 has no words left in it")
 check("nothing to search for is refused, and blanks are nothing",
       _refusal(_four, series=" ", handle="", title=" ") == _NOTHING)
 
