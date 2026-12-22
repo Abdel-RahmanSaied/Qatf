@@ -41,6 +41,7 @@ export default function NewJobPage() {
   const [source, setSource] = useState<Source>("upload");
   const [options, setOptions] = useState<JobOptions>({ ...DEFAULT_OPTIONS });
   const [file, setFile] = useState<File | null>(null);
+  const [srt, setSrt] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [url, setUrl] = useState("");
   const [path, setPath] = useState("");
@@ -54,6 +55,7 @@ export default function NewJobPage() {
   const [thumbSent, setThumbSent] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const srtPicker = useRef<HTMLInputElement>(null);
   const sourceButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const navigate = useNavigate();
   const { push } = useToast();
@@ -105,7 +107,7 @@ export default function NewJobPage() {
           return;
         }
         setProgress(0);
-        job = await uploadJob(file, sent, setProgress);
+        job = await uploadJob(file, sent, setProgress, srt);
       } else if (source === "url") {
         job = await createJobFromUrl(url.trim(), sent);
       } else {
@@ -139,6 +141,27 @@ export default function NewJobPage() {
     sourceButtons.current[next]?.focus();
   }
 
+  function chooseFiles(files: FileList | null, subtitlesOnly = false) {
+    if (busy || !files?.length) return;
+    const all = Array.from(files);
+    const tracks = all.filter((f) => /\.srt$/i.test(f.name));
+    const videos = all.filter((f) => !tracks.includes(f));
+    const track = tracks[0];
+    if (tracks.length > 1 || videos.length > 1) {
+      push(tn.srtCount);
+      return;
+    }
+    if ((subtitlesOnly && !track) || (track && (!track.size || track.size > 2 * 1024 * 1024))) {
+      push(tn.srtInvalid);
+      return;
+    }
+    if (videos[0]) {
+      if (file) setSrt(null);
+      setFile(videos[0]);
+    }
+    if (track) setSrt(track);
+  }
+
   // Drag state is set on dragover and cleared only when the pointer actually
   // leaves the zone — a child element's dragleave would otherwise flicker it.
   function onDragOver(e: DragEvent<HTMLDivElement>) {
@@ -153,8 +176,7 @@ export default function NewJobPage() {
   function onDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragging(false);
-    const dropped = e.dataTransfer.files?.[0];
-    if (dropped) setFile(dropped);
+    chooseFiles(e.dataTransfer.files);
   }
   function onZoneKey(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Enter" || e.key === " ") {
@@ -261,20 +283,41 @@ export default function NewJobPage() {
                     <div className="dropzone-title">{dragging ? tn.dropRelease : tn.dropTitle}</div>
                     <div className="dropzone-hint">{tn.dropHint}</div>
                   </div>
-                  <input ref={picker} id="src-file" type="file" hidden
-                    accept="video/*,.mkv,.mov,.m4v"
-                    onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+                  <input ref={picker} id="src-file" type="file" hidden multiple disabled={busy}
+                    accept="video/*,.mkv,.mov,.m4v,.srt"
+                    onChange={(e) => { chooseFiles(e.target.files); e.target.value = ""; }} />
                   {file && (
                     <div className="file-pill">
                       <Icon name="film" size={16} />
                       <span className="truncate" dir="auto">{file.name}</span>
                       <span className="mono muted">{formatBytes(file.size)}</span>
                       <button type="button" className="btn btn-ghost btn-sm btn-icon"
-                        aria-label={tn.remove(file.name)}
-                        onClick={() => {
-                          setFile(null);
-                          if (picker.current) picker.current.value = "";
-                        }}>
+                        disabled={busy} aria-label={tn.remove(file.name)}
+                        onClick={() => { setFile(null); setSrt(null); }}>
+                        <Icon name="x" size={14} />
+                      </button>
+                    </div>
+                  )}
+                  <div className="srt-row">
+                    <div>
+                      <strong>{tn.srtLabel}</strong>
+                      <p className="dropzone-hint" id="srt-hint">{tn.srtHint}</p>
+                    </div>
+                    <input ref={srtPicker} id="src-srt" type="file" hidden accept=".srt"
+                      onChange={(e) => { chooseFiles(e.target.files, true); e.target.value = ""; }} />
+                    <button type="button" className="btn btn-sm" aria-describedby="srt-hint"
+                      disabled={busy} onClick={() => srtPicker.current?.click()}>
+                      <Icon name="text" size={16} />
+                      {srt ? tn.srtChange : tn.srtAdd}
+                    </button>
+                  </div>
+                  {srt && (
+                    <div className="file-pill" role="status">
+                      <Icon name="text" size={16} />
+                      <span className="truncate" dir="auto">{srt.name}</span>
+                      <span className="mono muted">{formatBytes(srt.size)}</span>
+                      <button type="button" className="btn btn-ghost btn-sm btn-icon"
+                        disabled={busy} aria-label={tn.remove(srt.name)} onClick={() => setSrt(null)}>
                         <Icon name="x" size={14} />
                       </button>
                     </div>
@@ -347,6 +390,7 @@ export default function NewJobPage() {
               <li>
                 <span className="summary-k">{tn.sumText}</span>
                 <span className="summary-v">
+                  {source === "upload" && srt && <span dir="ltr">SRT · </span>}
                   {languageName(options.language) ?? o.autoLanguage} ·{" "}
                   <span className="mono">{options.whisper}</span>
                 </span>

@@ -382,7 +382,7 @@ python -m qatf.api                 # same
 | `QATF_DATA_DIR` | `qatf-data` | job directories |
 | `QATF_MEDIA_ROOT` | `.` | the `POST /jobs` sandbox — a **security boundary** |
 | `QATF_WORKERS` | `1` | concurrent jobs |
-| `QATF_MAX_UPLOAD_MB` | `2048` | |
+| `QATF_MAX_UPLOAD_MB` | `3072` | |
 | `QATF_HOST` / `QATF_PORT` | `127.0.0.1` / `8000` | |
 | `QATF_ENCODER` | `auto` | `auto`, `gpu` or `cpu`: [where clips are encoded](#encoding-and-drawing) |
 | `QATF_MOTION_URL` / `QATF_MOTION_ROOT` | unset / the data directory | [the motion service](#the-motion-service) |

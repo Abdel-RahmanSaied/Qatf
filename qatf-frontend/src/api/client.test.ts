@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError, clearSetting, detailFrom, downloadClip, getJob, getPromo, getSettings, listJobs,
-  putPromo, renderJob, thumbnailUrl, updateSettings, uploadThumbnail,
+  putPromo, renderJob, thumbnailUrl, updateSettings, uploadJob, uploadThumbnail,
 } from "./client";
+import { DEFAULT_OPTIONS } from "./types";
 import type { ClipOutput } from "./types";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -258,6 +259,18 @@ describe("the promo calls", () => {
     vi.stubGlobal("XMLHttpRequest", Fake);
     return seen;
   }
+
+  it("sends the optional SRT with the video in one upload", async () => {
+    const seen = fakeXhr(202, { id: "abc" });
+    const file = new File(["x"], "talk.mp4");
+    const srt = new File(["timed text"], "نص.srt");
+    await uploadJob(file, DEFAULT_OPTIONS, vi.fn(), srt);
+    await uploadJob(file, DEFAULT_OPTIONS, vi.fn());
+    expect([seen[0].method, seen[0].url]).toEqual(["POST", "/api/jobs/upload"]);
+    expect(seen[0].form.get("file")).toBe(file);
+    expect(seen[0].form.get("srt")).toBe(srt);
+    expect(seen[1].form.has("srt")).toBe(false);
+  });
 
   it("uploads a thumbnail in the field the server reads, and reports progress", async () => {
     const seen = fakeXhr(200, { width: 1280, height: 720, size_bytes: 9 });

@@ -49,6 +49,8 @@ class Transcript:
     #: the hand-edit round trip. A transcript that forgot where its timings came
     #: from would be re-snapped with the wrong tail on the first `PUT /plan`.
     timing_source: str = "asr"
+    #: The words were supplied by the editor. Whisper still measured their times.
+    from_srt: bool = False
 
     def __len__(self) -> int:
         return len(self.words)

@@ -31,6 +31,12 @@ class CommandFailed(QatfError):
 
 # -- stage 2 ---------------------------------------------------------------
 
+class InvalidSrt(QatfError):
+    """An uploaded subtitle track cannot be parsed or aligned to the audio."""
+
+    status_code = 422
+
+
 class NoSpeechFound(QatfError):
     """Whisper returned no words. Nothing to clip."""
 

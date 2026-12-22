@@ -363,6 +363,7 @@ export interface JobResponse {
   spelling: SpellingReport | null;
   /** The title YouTube gave the video. Untrusted text, for display only. */
   source_title: string;
+  has_srt: boolean;
   /** A promo job's plan. Null on a clips job, and until the pieces are picked. */
   promo: PromoPlanModel | null;
   /** Whether `GET /jobs/{id}/thumbnail` has a picture. */

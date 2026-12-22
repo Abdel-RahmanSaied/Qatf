@@ -243,6 +243,17 @@
 .file-pill > .icon { color: var(--saffron); }
 .file-pill .truncate { flex: 1 1 auto; }
 
+.srt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  margin-top: 1rem;
+  font-size: .9rem;
+}
+.srt-row > div { flex: 1 1 16rem; }
+.srt-row p { margin: .2rem 0 0; }
+
 /* What a promo made from a link has to watch out for. */
 .link-note {
   display: flex;

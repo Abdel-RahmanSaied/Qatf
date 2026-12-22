@@ -420,6 +420,7 @@ export default function JobPage() {
             <dt>{tj.dSource}</dt>
             <dd>
               {t.source[job.source]}
+              {job.has_srt && <span dir="ltr"> · SRT</span>}
               {job.source === "youtube" && job.url && (
                 <>
                   {" · "}

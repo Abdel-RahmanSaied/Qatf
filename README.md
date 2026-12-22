@@ -157,10 +157,14 @@ and the measurement behind the default.
 
 **Bring a video**
 
-- Upload a file (up to **2 GB** by default, `QATF_MAX_UPLOAD_MB`), name a file
+- Upload a file (up to **3 GiB** by default, `QATF_MAX_UPLOAD_MB`), name a file
   already on the server, or paste a **YouTube link** — `youtube.com`,
   `m.youtube.com`, `music.youtube.com` or `youtu.be`, nothing else.
   [api.md](docs/api.md#start-a-job)
+- **Already have a transcript?** On Add video, choose **Add SRT** or drop the
+  video and its subtitles together. Use the spoken language. Whisper matches
+  the supplied words to the audio for cutting and caption highlights.
+  [Supported SRT files](docs/api.md#from-an-upload)
 
 **Turn speech into words**
 

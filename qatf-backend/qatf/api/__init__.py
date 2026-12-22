@@ -153,8 +153,8 @@ of the pipeline entirely.
 | `404` | no such job, no plan yet, no such clip or thumbnail |
 | `409` | the job is running, has no transcript yet, or makes the other kind of video |
 | `413` | an upload or a thumbnail is too large, or the transcript exceeds the context |
-| `415` | unsupported video extension, or a thumbnail that is not a picture |
-| `422` | validation failed, no speech was found, or the vocabulary seed is too long |
+| `415` | unsupported video or subtitle extension, or an invalid thumbnail |
+| `422` | invalid request or SRT, no speech was found, or the vocabulary seed is too long |
 | `502` | stage 3 returned something that was not the requested JSON, or refused |
 | `503` | ffmpeg is missing, or the stage-3 provider has no credential |
 

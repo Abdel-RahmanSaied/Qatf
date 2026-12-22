@@ -69,6 +69,9 @@ def baseline_words(transcript, opts: dict) -> tuple[list[Word], int]:
     downstream and the burned-in captions would disagree with what
     `GET /jobs/{id}/transcript` returns."""
     words = transcript.words
+    if transcript.from_srt:
+        # The editor supplied the text. Only explicit per-word edits apply.
+        return words, 0
     mapping = opts.get("fixups") or {}
     if mapping:
         words, _ = pipeline.fixups.apply(words, mapping)
@@ -222,7 +225,8 @@ def fetch_source(store: JobStore, job_id: str, job) -> object | None:
 
 
 def obtain_transcript(store: JobStore, job_id: str, opts: dict, work: Path,
-                      wav: Path, fetched) -> tuple[object, bool, str]:
+                      wav: Path, fetched, srt_path: Path | None = None
+                      ) -> tuple[object, bool, str]:
     """Stage 2, from a caption track when one is usable and Whisper otherwise.
 
     Returns (transcript, was_cached, cache key).
@@ -236,6 +240,12 @@ def obtain_transcript(store: JobStore, job_id: str, opts: dict, work: Path,
     two have no better alternative to fall back TO."""
     preference = opts.get("transcript_source", "auto")
     language = opts.get("language")
+
+    if srt_path is not None:
+        store.update(job_id, state=JobState.transcribing.value,
+                     message="[2/5] aligning SRT words with the audio")
+        return pipeline.srt.align_cached(wav, work, srt_path.read_bytes(), opts["whisper"],
+                                         opts.get("device", "auto"), language)
 
     if preference != "whisper" and fetched is not None and fetched.captions:
         raw = Path(fetched.captions).read_text(encoding="utf-8")
@@ -318,11 +328,15 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
                                  denoise=denoise)
 
     store.checkpoint(job_id)
+    srt_path = job.source_dir(store.root) / pipeline.srt.FILENAME if job.has_srt else None
     transcript, cached, transcript_key = obtain_transcript(
-        store, job_id, opts, work, wav, fetched)
+        store, job_id, opts, work, wav, fetched, srt_path)
     store.update(job_id, transcript_key=transcript_key)
     if not transcript:
         raise NoSpeechFound("no speech found — nothing to clip")
+    if job.has_srt:
+        # Preserve the submitted spelling across Finished renders and retries.
+        pipeline.edits.mark_spelling_done(work, job_id)
     words, blanked, _, _ = caption_words(transcript, opts, work, job_id)
     # `cli/runner.py` logs both of these after the same call; `warnings()` had
     # no other caller, so a job run over `POST /jobs` logged neither and a
@@ -384,8 +398,8 @@ def run_pipeline(store: JobStore, job_id: str) -> None:
     if opts.get("finish") == "template":
         # Here rather than at render start, so a plan held for review already
         # shows the big lines and the corrected words.
-        store.update(job_id, message="[4/5] checking the spelling and choosing "
-                                     "the big lines")
+        store.update(job_id, message=("[4/5] choosing the big lines" if job.has_srt else
+                                      "[4/5] checking the spelling and choosing the big lines"))
         texts = prepare_texts(store, job_id, clips, settings)
         words, clips = texts.words, texts.clips
         store.checkpoint(job_id)
@@ -435,8 +449,9 @@ def run_promo(store: JobStore, job_id: str, words: list[Word], timing_source: st
         return
 
     store.checkpoint(job_id)
-    store.update(job_id, message="[4/5] checking the spelling")
-    check_spelling(store, job_id, settings)
+    if not job.has_srt:
+        store.update(job_id, message="[4/5] checking the spelling")
+        check_spelling(store, job_id, settings)
     store.checkpoint(job_id)
 
     if not opts.get("auto_render", False):

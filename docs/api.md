@@ -115,12 +115,27 @@ a nested JSON object.
 ```bash
 curl -X POST localhost:8000/jobs/upload \
   -F 'file=@keynote.mov' \
+  -F 'srt=@keynote.srt' \
   -F 'options={"clips": 8, "language": "ar", "denoise": true, "max_len": 52}'
 ```
 
-Streamed to disk in 1 MB chunks and checked against `QATF_MAX_UPLOAD_MB` as it
-arrives, so an oversized upload is refused mid-stream rather than after the whole
-file has landed. A failed upload takes its job record with it.
+The `srt` field is optional. Attach a SubRip transcript in the spoken language
+for either clips or a promo. The response sets `has_srt` to true. The supplied
+words drive selection and captions. Whisper uses the audio in the cue windows
+to find word boundaries, so `timing_source` remains `asr`. Caption formatting
+comes from the job. Automatic substitutions, repetition repair and the spelling
+pass are skipped. You can still edit individual words in the transcript.
+
+Use UTF-8 or UTF-16 with a byte order mark. Separate cues with blank lines.
+Keep the cues in order, without overlaps, and at most 30 seconds each.
+The subtitle limit is 2 MiB, separate from the video limit. A wrong file
+extension returns `415`, malformed subtitles return `422`, and an oversized
+file returns `413`. Audio alignment happens after acceptance. If it fails,
+check the job error and confirm the SRT matches the recording.
+
+The multipart parser spools the upload before the video is copied to the job
+directory in 1 MiB chunks. The copy checks `QATF_MAX_UPLOAD_MB` and removes
+the job and both files if the upload fails.
 
 ---
 
@@ -719,7 +734,7 @@ a second under load — see
 | `QATF_DATA_DIR` | `qatf-data` | job directories |
 | `QATF_MEDIA_ROOT` | `.` | the `POST /jobs` sandbox |
 | `QATF_WORKERS` | `1` | concurrent jobs |
-| `QATF_MAX_UPLOAD_MB` | `2048` | |
+| `QATF_MAX_UPLOAD_MB` | `3072` | |
 | `QATF_HOST` / `QATF_PORT` | `127.0.0.1` / `8000` | |
 | `QATF_LLM_PROVIDER` | `anthropic` | see [providers.md](providers.md) |
 | `QATF_LLM_MODEL` | preset default | `QATF_MODEL` is the pre-0.5 name, still honoured |

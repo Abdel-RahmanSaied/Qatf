@@ -118,7 +118,7 @@ export function stateName(
 
 /** Why a job failed, as one of the reasons the page can explain. */
 export type FailureKind =
-  | "restart" | "download" | "noSpeech"
+  | "restart" | "download" | "noSpeech" | "srt"
   | "aiSetup" | "aiRequest" | "aiBusy" | "aiAnswer" | "thinking" | "tooLong"
   | "words" | "setup" | "tool" | "disk" | "memory"
   | "promoPlan" | "thumbnail" | "motionDown" | "motion" | "unknown";
@@ -131,6 +131,7 @@ const FAILURES = new Map<string, FailureKind>([
   ["SourceNotFetchable", "download"],
   ["UnsupportedSourceUrl", "download"],
   ["NoSpeechFound", "noSpeech"],
+  ["InvalidSrt", "srt"],
   ["ProviderNotConfigured", "aiSetup"],
   ["AuthenticationError", "aiSetup"],
   ["PermissionDeniedError", "aiSetup"],

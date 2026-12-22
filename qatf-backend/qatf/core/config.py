@@ -59,7 +59,7 @@ class Settings:
     media_root: Path = Path(".")
     #: concurrent jobs. 1 by default: two large-v3 loads fight over one GPU
     workers: int = 1
-    max_upload_bytes: int = 2048 * 1024 * 1024
+    max_upload_bytes: int = 3072 * 1024 * 1024
     host: str = "127.0.0.1"
     port: int = 8000
     reload: bool = False
@@ -105,7 +105,7 @@ class Settings:
             data_dir=Path(env.get("QATF_DATA_DIR", "qatf-data")).resolve(),
             media_root=Path(env.get("QATF_MEDIA_ROOT", ".")).resolve(),
             workers=max(1, _int(env, "QATF_WORKERS", 1)),
-            max_upload_bytes=_int(env, "QATF_MAX_UPLOAD_MB", 2048) * 1024 * 1024,
+            max_upload_bytes=_int(env, "QATF_MAX_UPLOAD_MB", 3072) * 1024 * 1024,
             llm_provider=env.get("QATF_LLM_PROVIDER", "anthropic"),
             # QATF_MODEL is the pre-0.5 name for QATF_LLM_MODEL; still honoured
             llm_model=env.get("QATF_LLM_MODEL") or env.get("QATF_MODEL") or None,

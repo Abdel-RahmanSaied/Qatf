@@ -119,10 +119,11 @@ describe("statusKind", () => {
 describe("awaitsReview", () => {
   const job = (state: Parameters<typeof awaitsReview>[0]["state"], clips: number, outputs: number) =>
     ({ state, clips: Array(clips).fill(0), outputs: Array(outputs).fill(0) });
+  const plannedPromo = (pieces: number[]) => ({ ...job("planned", 0, 0), promo: { pieces } });
 
   it("holds while a plan is waiting and nothing was made from it", () => {
     expect(awaitsReview(job("planned", 3, 0))).toBe(true);
-    expect(awaitsReview({ ...job("planned", 0, 0), promo: { pieces: [0] } })).toBe(true);
+    expect(awaitsReview(plannedPromo([0]))).toBe(true);
     expect(awaitsReview(job("planned", 3, 3))).toBe(false);
     expect(awaitsReview(job("selecting", 0, 0))).toBe(false);
     expect(awaitsReview(job("done", 3, 0))).toBe(false);
@@ -130,7 +131,7 @@ describe("awaitsReview", () => {
 
   it("holds when the model picked nothing, for clips as for a promo", () => {
     expect(awaitsReview(job("planned", 0, 0))).toBe(true);
-    expect(awaitsReview({ ...job("planned", 0, 0), promo: { pieces: [] } })).toBe(true);
+    expect(awaitsReview(plannedPromo([]))).toBe(true);
   });
 });
 

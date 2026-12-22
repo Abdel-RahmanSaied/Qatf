@@ -35,6 +35,7 @@ from ..openapi import (
     ALREADY_FINISHED,
     BAD_MEDIA,
     BAD_OPTIONS,
+    BAD_SRT,
     BAD_URL,
     NO_FETCHER,
     NOT_FETCHABLE,
@@ -90,10 +91,12 @@ def create_from_path(body: JobCreate,
     operation_id="createJobFromUpload",
     summary="Start a job from an uploaded file",
     response_description="The job, in state `queued`. Poll `GET /jobs/{job_id}`.",
-    responses=merge(BAD_MEDIA, TOO_LARGE, BAD_OPTIONS),
+    responses=merge(BAD_MEDIA, TOO_LARGE, BAD_OPTIONS, BAD_SRT),
 )
 async def create_from_upload(
     file: UploadFile = File(..., description="source video"),
+    srt: UploadFile | None = File(
+        None, description="Optional .srt in the spoken language, up to 2 MiB."),
     options: str = Form(
         "{}",
         description="JobOptions as a **JSON string**, e.g. "
@@ -106,6 +109,12 @@ async def create_from_upload(
     settings: Settings = Depends(get_settings),
 ) -> JobResponse:
     """Start a job from an uploaded video.
+
+    Optionally send `srt` in the same form. Use UTF-8 or UTF-16 with a BOM.
+    Its text is used for selection and captions. Whisper aligns the words to
+    the audio within the cue windows. Keep cues in order, non-overlapping and
+    at most 30 seconds each. Invalid tracks are refused before creating a job.
+    A mismatch with the audio can fail the job during alignment.
 
     Copied into the job directory in 1 MB chunks and checked against
     `QATF_MAX_UPLOAD_MB` as it goes, so an oversized upload never becomes a
@@ -130,15 +139,25 @@ async def create_from_upload(
 
     name = Path(file.filename or "upload.mp4").name
     if Path(name).suffix.lower() not in VIDEO_SUFFIXES:
-        raise UnsupportedSource(f"unsupported extension: {Path(name).suffix}")
+        raise UnsupportedSource("unsupported video extension")
+
+    track = None
+    if srt is not None:
+        if Path(srt.filename or "").suffix.lower() != ".srt":
+            raise UnsupportedSource("subtitles must use the .srt extension")
+        track = await srt.read(pipeline.srt.MAX_BYTES + 1)
+        await run_in_threadpool(pipeline.srt.parse, track)
 
     job = store.create(Path("<pending upload>"), source="upload",
                        options=parsed.model_dump())
     target = job.source_dir(store.root) / name
-    target.parent.mkdir(parents=True, exist_ok=True)
 
     written = 0
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if track is not None:
+            subtitle = target.parent / pipeline.srt.FILENAME
+            await run_in_threadpool(subtitle.write_bytes, track)
         # `fh.write` is blocking, and this is an async endpoint — writing
         # directly would stall the event loop for the whole upload, so every
         # concurrent poll waits behind a 2 GB file. The threadpool hop costs
@@ -156,7 +175,7 @@ async def create_from_upload(
     finally:
         await file.close()
 
-    job = store.update(job.id, video=str(target))
+    job = store.update(job.id, video=str(target), has_srt=track is not None)
     store.submit_pipeline(job.id)
     return to_response(store, job)
 

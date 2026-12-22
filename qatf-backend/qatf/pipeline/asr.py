@@ -28,10 +28,11 @@ import functools
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from ..core import db
-from ..core.errors import SeedTooLong, TranscriberNotAvailable
+from ..core.errors import QatfError, SeedTooLong, TranscriberNotAvailable
 from ..core.types import Transcript, Word, words_from_dicts, words_to_dicts
 from ..core.utils import log, slugify
 
@@ -199,6 +200,13 @@ def merge_decode(overrides: dict | None) -> dict:
     return merged
 
 
+def load_whisper(model_size: str, device: str):
+    if device == "cuda":
+        register_cuda_dlls()
+    return whisper_model_class()(model_size, device=device,
+                                 compute_type=compute_type_for(device))
+
+
 def _transcribe_on(wav: Path, model_size: str, device: str,
                    language: str | None,
                    initial_prompt: str | None = None,
@@ -211,12 +219,7 @@ def _transcribe_on(wav: Path, model_size: str, device: str,
     initialises lazily, so the real failure (`cublas64_12.dll is not found`)
     surfaces on the first encode, which happens while iterating `segments`. A
     guard around construction alone never sees it."""
-    if device == "cuda":
-        register_cuda_dlls()
-    WhisperModel = whisper_model_class()
-
-    model = WhisperModel(model_size, device=device,
-                         compute_type=compute_type_for(device))
+    model = load_whisper(model_size, device)
     segments, info = model.transcribe(
         str(wav),
         language=language,          # None => autodetect; "ar" / "en" to force
@@ -289,22 +292,28 @@ def transcribe(wav: Path, model_size: str, device: str,
     question. The fallback wraps the whole transcription, not just the model
     load — see `_transcribe_on`."""
     check_seed_budget(initial_prompt, hotwords)
+    return on_device(model_size, device, lambda selected: _transcribe_on(
+        wav, model_size, selected, language, initial_prompt, hotwords, decode))
+
+
+def on_device(model_size: str, device: str, run: Callable[[str], Transcript]) -> Transcript:
+    """Apply the same device policy to transcription and SRT alignment."""
     resolved = resolve_device(device)
     if resolved == "cpu" and model_size.startswith(_HEAVY):
         log(f"      running {model_size} on CPU — this is slow; "
             f"--whisper small (or base) is far quicker if quality allows")
 
     try:
-        return _transcribe_on(wav, model_size, resolved, language,
-                              initial_prompt, hotwords, decode)
+        return run(resolved)
+    except QatfError:
+        raise
     except Exception as exc:                # noqa: BLE001 — CUDA failures are not one type
         if resolved != "cuda" or device == "cuda":
             raise
         log(f"      GPU transcription failed ({type(exc).__name__}: {exc})")
         log("      falling back to CPU. For GPU speed install the CUDA runtime: "
             "pip install nvidia-cublas-cu12 nvidia-cudnn-cu12")
-        return _transcribe_on(wav, model_size, "cpu", language,
-                              initial_prompt, hotwords, decode)
+    return run("cpu")
 
 
 def cache_key(model_size: str, language: str | None,
@@ -425,6 +434,7 @@ def read_cache(work: Path, key: str) -> Transcript | None:
             return None
         return Transcript(
             words=words_from_dicts(json.loads(row["words"])),
+            from_srt=key.startswith("srt-"),
             language=row["language"],
             language_probability=row["language_probability"],
             device=row["device"],

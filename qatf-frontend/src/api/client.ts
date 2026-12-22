@@ -129,9 +129,11 @@ export function uploadJob(
   file: File,
   options: JobOptions,
   onProgress: (frac: number) => void,
+  srt?: File | null,
 ): Promise<JobResponse> {
   const form = new FormData();
   form.append("file", file);
+  if (srt) form.append("srt", srt);
   form.append("options", JSON.stringify(options));
   return sendForm<JobResponse>("POST", "/jobs/upload", form, onProgress);
 }

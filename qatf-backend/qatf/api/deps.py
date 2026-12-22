@@ -236,6 +236,7 @@ def to_response(store: JobStore, job: Job, *, texts: bool = True) -> JobResponse
         finish_note=job.finish_note,
         spelling=spelling_report(job.spelling),
         source_title=job.source_title,
+        has_srt=job.has_srt,
         promo=promo_model(store, job, texts=texts),
         # Only a promo can have one, so no other job costs a stat here.
         has_thumbnail=(job.is_promo

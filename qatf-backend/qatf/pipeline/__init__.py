@@ -3,6 +3,7 @@
     fetch.py     0. url -> local file       yt-dlp
     audio.py     1. demux, find pauses      ffmpeg
     asr.py       2. transcribe + word times faster-whisper
+    srt.py       2. align supplied text to the audio with Whisper
     subs.py      2'. caption track -> words instead of asr.py
     fixups.py    2b. substitutions by value text only, never timestamps
     edits.py     2c. corrections by position text only, never timestamps
@@ -62,6 +63,7 @@ from . import (
     promo,
     promo_render,
     select,
+    srt,
     subs,
     thumbnail,
 )
@@ -105,7 +107,7 @@ __all__ = [
     "pick_clips", "build_transcript_blocks", "parse_response",
     "snap", "words_in", "classify_duration", "report_durations", "plan_clips",
     "plan_promo", "replan_promo", "tail_for",
-    "fetch", "subs", "Fetched", "validate_url", "is_url",
+    "fetch", "subs", "srt", "Fetched", "validate_url", "is_url",
     "has_word_timings", "to_transcript",
     "build_ass", "group_words", "font_available", "font_for", "font_warning",
     "resolve_style",

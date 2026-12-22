@@ -60,6 +60,7 @@ from qatf.pipeline import (
     fixups,
     motion,
     select,
+    srt,
     subs,
     thumbnail,
 )
@@ -344,7 +345,7 @@ check("falls back to typo when win is zero",
 check("then to hhea",
       tl._libass_height(_FakeFace(1000, hhea=(1200, -500))) == 1700.0)
 check("and only then to the em",
-      tl._libass_height(_FakeFace(2048)) == 2048.0)
+      tl._libass_height(_FakeFace(3072)) == 3072.0)
 
 # THE load-bearing case: fc-match always returns SOMETHING, so a caller asking
 # for "Test Sans" and getting "Other Family" back must be refused rather than
@@ -674,6 +675,36 @@ check("a non-finite event start is skipped, not propagated",
           {"tStartMs": 500, "segs": [{"utf8": "y"}]}]}) ==
       [Word("y", 0.5, 0.5 + subs.LAST_TOKEN_SPAN)])
 
+section("SRT text and audio alignment")
+_srt = ("1\r\n00:00:01,200 --> 00:00:03,800\r\n<i>أهلًا</i>\r\nبكم\r\n\r\n"
+        "2\r\n00:00:04.000 --> 00:00:05.250\r\nOne &amp; two.")
+_cues = [srt.Cue(1.2, 3.8, "أهلًا بكم"), srt.Cue(4, 5.25, "One & two.")]
+for _encoding in ("utf-8", "utf-8-sig", "utf-16"):
+    check(f"SRT multiline text and formatting ({_encoding})",
+          srt.parse(_srt.encode(_encoding)) == _cues)
+for _why, _bad_srt in [
+    ("empty", b""),
+    ("encoding", b"\x80"),
+    ("bad clock", b"1\n00:61:00,000 --> 00:62:00,000\nhey"),
+    ("backwards", b"00:00:05,000 --> 00:00:02,000\nhey"),
+    ("overlap", _srt.replace("00:00:04.", "00:00:03.").encode()),
+    ("no text", b"00:00:05,000 --> 00:00:06,000\n<i></i>"),
+    ("past the audio window", b"00:00:00,000 --> 00:00:31,000\nhey"),
+    ("missing separator", _srt.replace("\r\n\r\n", "\r\n").encode()),
+]:
+    raises(f"SRT rejects {_why}", errors.InvalidSrt, srt.parse, _bad_srt)
+raises("SRT has a separate byte limit", errors.UploadTooLarge, srt.parse,
+       b"x" * (srt.MAX_BYTES + 1))
+_aligned = [{"text": "أهلًا بكم", "words": [
+    {"word": " أهلًا", "start": 1.48, "end": 1.98},
+    {"word": " بكم", "start": 2.16, "end": 2.38},
+]}]
+check("SRT retains the measured acoustic gaps and unequal word spans",
+      srt._words(_aligned, 1.2, 3.8) == [Word("أهلًا", 1.48, 1.98), Word("بكم", 2.16, 2.38)])
+_aligned[0]["words"].pop()
+raises("no silent loss of supplied words", errors.InvalidSrt, srt._words,
+       _aligned, 1.2, 3.8)
+
 section("the snap tail depends on where the timings came from")
 # The single rule that keeps option C honest.
 check("measured ends keep the full tail", cuts.tail_for("asr") == 0.35)
@@ -850,7 +881,7 @@ check("finishing a file does not advance the index past it",
       _seen[-1].file_index == 1, repr(_seen[-1]))
 
 _hook({"status": "downloading", "filename": "source.f140.m4a",
-       "downloaded_bytes": 512, "total_bytes": 2048})
+       "downloaded_bytes": 512, "total_bytes": 3072})
 check("the DASH audio file is index 2, so the byte reset is explained",
       (_seen[-1].file_index, _seen[-1].downloaded_bytes) == (2, 512),
       repr(_seen[-1]))

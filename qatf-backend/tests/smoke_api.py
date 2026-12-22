@@ -551,12 +551,17 @@ with TestClient(app) as client:
     from qatf.core.types import Word as _W
     from qatf.jobs import worker as _worker
 
-    class _T:
+    def _repeated(from_srt=False):
         words = [_W("a", 0.0, 0.1)] + [_W("dup", 0.1 + i / 10, 0.2 + i / 10)
                                        for i in range(5)]
+        return Transcript(words, from_srt=from_srt)
+
+    _supplied, _blanked = _worker.baseline_words(_repeated(True), {})
+    check("repeated words typed in SRT are kept",
+          not _blanked and [w.text for w in _supplied] == ["a"] + ["dup"] * 5)
     # baseline_words now returns (words, blanked) instead of discarding the
     # repair count — see qatf/jobs/worker.py — so every caller unpacks a pair.
-    _base, _base_blanked = _worker.baseline_words(_T(), {})
+    _base, _base_blanked = _worker.baseline_words(_repeated(), {})
     check("repair reaches the read path, so captions and GET /transcript agree",
           [w.text for w in _base] == ["a", "dup", "", "", "", ""],
           str([w.text for w in _base]))
@@ -852,6 +857,50 @@ with TestClient(app) as client:
     check("no clips rendered yet", job["outputs"] == [])
     check("upload stored in job dir", "source" in job["video"])
     check("per_line carried through", job["options"]["per_line"] == 2)
+    check("an ordinary upload uses the original path", not job["has_srt"])
+
+    section("uploading an SRT with a video")
+    _srt_bytes = "1\n00:00:01,000 --> 00:00:03,000\nمرحبا بكم".encode()
+    _before_srt = len(client.get("/jobs").json()["jobs"])
+    for _name, _body, _status in [
+        ("private.txt", _srt_bytes, 415),
+        ("private.srt", b"private invalid text", 422),
+        ("private.srt", b"a" * (pipeline.srt.MAX_BYTES + 1), 413),
+    ]:
+        r = client.post("/jobs/upload", files={
+            "file": ("video.mp4", b"video"), "srt": (_name, _body)})
+        check(f"SRT rejected with {_status} without reflecting caller text",
+              r.status_code == _status and "private" not in r.text)
+    check("invalid SRTs leave no job",
+          len(client.get("/jobs").json()["jobs"]) == _before_srt)
+
+    def _fake_alignment(wav, cues, size, device, language):
+        assert cues == [pipeline.srt.Cue(1, 3, "مرحبا بكم")]
+        return Transcript([Word("مرحبا", 1.32, 1.74), Word("بكم", 2, 2.67)],
+                          "ar", device=device, from_srt=True)
+
+    _original_alignment = pipeline.srt._align
+    pipeline.srt._align = _fake_alignment
+    try:
+        r = client.post("/jobs/upload", files={
+            "file": ("a.mp4", b"video"), "srt": ("../private.SRT", _srt_bytes)},
+            data={"options": json.dumps({"auto_render": False, "device": "cpu"})})
+        check("SRT and video accepted together", r.status_code == 202 and r.json()["has_srt"])
+        _sid = r.json()["id"]
+        _job = wait(client, _sid, {"planned", "failed"})
+        check("SRT reaches the selection stage", _job["state"] == "planned", _job["error"])
+        _source = SETTINGS.data_dir / _sid / "source"
+        check("a subtitle name never chooses a path",
+              sorted(p.name for p in _source.iterdir()) == ["a.mp4", "subtitles.srt"])
+        _readback = client.get(f"/jobs/{_sid}/transcript").json()
+        check("aligned words survive the cache and transcript endpoint",
+              _readback["timing_source"] == "asr" and _readback["words"] == [
+                  {"text": "مرحبا", "start": 1.32, "end": 1.74},
+                  {"text": "بكم", "start": 2, "end": 2.67}])
+        check("deleting the test job also removes its SRT",
+              client.delete(f"/jobs/{_sid}").status_code == 204 and not _source.exists())
+    finally:
+        pipeline.srt._align = _original_alignment
 
     section("validation and errors")
     check("bad extension rejected",

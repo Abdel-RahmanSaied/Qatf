@@ -81,11 +81,14 @@ NO_FETCHER = {503: _error("this server cannot fetch urls",
                           "`pip install -e \".[youtube]\"`, or download the video "
                           "yourself and submit it by path or upload")}
 
-TOO_LARGE = {413: _error("upload exceeds QATF_MAX_UPLOAD_MB",
-                         "upload exceeds QATF_MAX_UPLOAD_MB (2048 MB)")}
+TOO_LARGE = {413: _error("video exceeds QATF_MAX_UPLOAD_MB or SRT exceeds 2 MiB",
+                         "upload exceeds QATF_MAX_UPLOAD_MB (3072 MB)")}
 
-BAD_MEDIA = {415: _error("unsupported video extension",
-                         "unsupported extension: .txt")}
+BAD_MEDIA = {415: _error("unsupported video or subtitle extension",
+                         "subtitles must use the .srt extension")}
+
+BAD_SRT = {422: _error("invalid SRT encoding, timestamps or text",
+                       "invalid SRT timestamps in cue 1")}
 
 #: A promo route on a job that makes clips.
 NOT_A_PROMO = {409: _error("the job makes clips, not a promo",

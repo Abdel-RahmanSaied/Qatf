@@ -451,7 +451,7 @@ class JobFromUrl(OptionsIn):
                     "primitive. Anything else is a 403, the same refusal a path "
                     "outside QATF_MEDIA_ROOT gets.",
         examples=["https://youtu.be/j5HVqFaa2Ts"],
-        max_length=2048,
+        max_length=3072,
     )
 
 
@@ -1079,6 +1079,8 @@ class JobResponse(BaseModel):
     promo: PromoPlanModel | None = Field(
         None, description="a promo job's plan, as `GET /jobs/{id}/promo` returns it. "
                           "Null on a clips job, and until stage 3 has answered.")
+    has_srt: bool = Field(
+        False, description="An SRT supplies the text. Whisper aligns it to the audio.")
     has_thumbnail: bool = Field(
         False, description="whether `GET /jobs/{id}/thumbnail` has a picture. Always "
                            "false on a clips job.")

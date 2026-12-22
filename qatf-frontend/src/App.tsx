@@ -5,15 +5,28 @@ import { LanguageSwitch } from "./components/LanguageSwitch";
 import { ServerStatus } from "./components/ServerStatus";
 import { ToastProvider } from "./components/Toasts";
 import { useI18n } from "./i18n/I18nProvider";
+import { pageLoader } from "./lib/pageLoader";
 
 // One chunk per page — its component AND its stylesheet — fetched the first
 // time the page is opened. The shell and base.css are the only things every
 // visit pays for.
-const JobsPage = lazy(() => import("./pages/jobs/JobsPage"));
-const NewJobPage = lazy(() => import("./pages/new-job/NewJobPage"));
-const JobPage = lazy(() => import("./pages/job/JobPage"));
-const TranscriptPage = lazy(() => import("./pages/transcript/TranscriptPage"));
-const SettingsPage = lazy(() => import("./pages/settings/SettingsPage"));
+const JobsPage = lazy(pageLoader(() => import("./pages/jobs/JobsPage"), PageUnavailable));
+const NewJobPage = lazy(pageLoader(() => import("./pages/new-job/NewJobPage"), PageUnavailable));
+const JobPage = lazy(pageLoader(() => import("./pages/job/JobPage"), PageUnavailable));
+const TranscriptPage = lazy(pageLoader(() => import("./pages/transcript/TranscriptPage"), PageUnavailable));
+const SettingsPage = lazy(pageLoader(() => import("./pages/settings/SettingsPage"), PageUnavailable));
+
+function PageUnavailable() {
+  const { t } = useI18n();
+  return (
+    <div className="page">
+      <div className="empty" role="alert">
+        <p className="empty-title">{t.app.loadFailed}</p>
+        <button className="btn" onClick={() => window.location.reload()}>{t.app.reload}</button>
+      </div>
+    </div>
+  );
+}
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
   isActive ? "nav-link active" : "nav-link";

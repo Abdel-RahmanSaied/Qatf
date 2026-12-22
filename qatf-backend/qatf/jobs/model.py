@@ -70,6 +70,7 @@ class Job:
     #: Empty on records written before this field existed; `transcript_for`
     #: falls back to deriving the Whisper key, which is what those jobs used.
     transcript_key: str = ""
+    has_srt: bool = False
     state: str = JobState.queued.value
     message: str = ""
     error: str | None = None
