@@ -89,6 +89,8 @@ class Job:
     #: promo job until stage 3 has answered.
     promo: dict | None = None
     outputs: list[str] = field(default_factory=list)
+    # An empty id names the original files on jobs made before publishing.
+    render_id: str = ""
     #: output name -> size in bytes, recorded once when the clip is written.
     #:
     #: Deriving this on read instead cost one stat() per clip per job per

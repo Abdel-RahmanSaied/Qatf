@@ -317,3 +317,29 @@ class ThumbnailInvalid(QatfError):
     """An uploaded thumbnail is not a picture this server can read."""
 
     status_code = 415
+
+
+class PublishingConflict(QatfError):
+    """Stale render, changed channel or duplicate upload."""
+
+    status_code = 409
+
+
+class PublishingForbidden(QatfError):
+    """The browser or OAuth request could not be verified."""
+
+    status_code = 403
+
+
+class PublishingUnavailable(QatfError):
+    status_code = 503
+
+
+class PublishingFailed(QatfError):
+    """Only fixed, safe messages. Upstream bodies and URLs may contain secrets."""
+
+    status_code = 502
+
+
+class UploadUnconfirmed(PublishingFailed):
+    """The final status is unknown. Never retry by creating a second video."""

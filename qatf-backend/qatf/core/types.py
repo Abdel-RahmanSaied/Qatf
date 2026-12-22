@@ -9,8 +9,34 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 
 from .constants import EMPHASIS_MAX_PHRASES, EMPHASIS_PHRASE_MAX, TITLE_ACCENT_MAX
+
+
+@dataclass(frozen=True)
+class ChannelGrant:
+    platform: str
+    channel_id: str
+    title: str
+    refresh_token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Publication:
+    title: str
+    description: str
+    privacy: str
+    publish_at: datetime | None
+    made_for_kids: bool
+    contains_synthetic_media: bool
+
+
+@dataclass(frozen=True)
+class UploadResult:
+    remote_id: str
+    privacy: str
+    publish_at: datetime | None
 
 
 @dataclass

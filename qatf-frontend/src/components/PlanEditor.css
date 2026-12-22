@@ -15,11 +15,7 @@
    the list as it is typed, so a moved start shows up here before it is saved. */
 .clip-map {
   margin: 0 0 1rem;
-  padding: .95rem 1.2rem .8rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--ink-raised);
-  box-shadow: var(--edge);
+  padding-block: .6rem;
 }
 .clip-map .strip { margin-top: 0; }
 .clip-map figcaption { margin-top: .4rem; }

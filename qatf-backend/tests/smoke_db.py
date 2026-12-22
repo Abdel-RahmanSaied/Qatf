@@ -75,7 +75,7 @@ finally:
 migrated = db.connect(v1_path)
 check("an existing v1 database migrates forward to the current version",
       migrated.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-      and db.SCHEMA_VERSION == 6, str(db.SCHEMA_VERSION))
+      and db.SCHEMA_VERSION == 7, str(db.SCHEMA_VERSION))
 check("the v2 table exists after migrating an old file",
       migrated.execute(
           "SELECT name FROM sqlite_master WHERE type='table' AND name='imported'"
@@ -115,7 +115,7 @@ finally:
 migrated2 = db.connect(v2_path)
 check("an existing v2 database migrates forward to the current version",
       migrated2.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-      and db.SCHEMA_VERSION == 6, str(db.SCHEMA_VERSION))
+      and db.SCHEMA_VERSION == 7, str(db.SCHEMA_VERSION))
 check("the v3 column exists on the v2 table after migrating",
       any(r[1] == "mtime" for r in
           migrated2.execute("PRAGMA table_info(imported)")))
@@ -157,7 +157,7 @@ finally:
 migrated3 = db.connect(v3_path)
 check("an existing v3 database migrates forward to the current version",
       migrated3.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-      and db.SCHEMA_VERSION == 6, str(db.SCHEMA_VERSION))
+      and db.SCHEMA_VERSION == 7, str(db.SCHEMA_VERSION))
 check("the v4 column exists on the v3 transcripts table after migrating",
       any(r[1] == "timing_source" for r in
           migrated3.execute("PRAGMA table_info(transcripts)")))
@@ -269,7 +269,10 @@ raw.execute("INSERT INTO word_edits (scope, idx, was, text) VALUES ('s', 3, 'a',
 raw.commit()
 raw.close()
 con6 = db.connect(p6)
-check("the schema is now 6", con6.execute("PRAGMA user_version").fetchone()[0] == 6)
+check("v5 reaches the latest schema, including publication records",
+      con6.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+      and con6.execute("SELECT count(*) FROM publications").fetchone()[0] == 0
+      and con6.execute("SELECT count(*) FROM publishing_grants").fetchone()[0] == 0)
 check("the old row reads back as a hand edit",
       con6.execute("SELECT made_by FROM word_edits").fetchone()[0] == "hand")
 check("the old row's text survives",

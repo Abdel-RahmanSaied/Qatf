@@ -279,8 +279,14 @@ only rebuild when a dependency changes. Details in
 
 ## The web UI
 
-Every screen sits on the public HTTP API, so anything the UI does a script can
-do too. In English and Arabic, with the whole layout mirrored for right-to-left.
+The web UI is available in English and Arabic, with the whole layout mirrored
+for right-to-left. Search the library by video name, clip title or promo hook.
+The transcript editor groups words into timed paragraphs for easier review.
+
+**[Publish to YouTube](docs/youtube.md)** from a finished job. Link a channel
+in Settings, then choose a rendered clip or promo, review its details and upload
+or schedule it. Publishing requires a separate Google OAuth client. Importing
+videos from YouTube and rendering clips work without it.
 
 | | |
 | --- | --- |

@@ -35,6 +35,7 @@ export default function JobsPage() {
   // server per state would cost one request per chip per tick to say it.
   const [jobs, setJobs] = useState<JobResponse[] | null>(null);
   const [filter, setFilter] = useState<JobState | "">("");
+  const [search, setSearch] = useState("");
   const [unreachable, setUnreachable] = useState(false);
   const { push } = useToast();
 
@@ -61,10 +62,14 @@ export default function JobsPage() {
     [counts, filter],
   );
 
-  const visible = useMemo(
-    () => (jobs ?? []).filter((job) => filter === "" || job.state === filter),
-    [jobs, filter],
-  );
+  const query = search.trim().toLowerCase();
+  const visible = useMemo(() => (jobs ?? []).filter((job) => {
+    if (filter && job.state !== filter) return false;
+    if (!query) return true;
+    return videoName(job).toLowerCase().includes(query)
+      || job.promo?.hook.toLowerCase().includes(query)
+      || job.clips.some((clip) => clip.title.toLowerCase().includes(query));
+  }), [jobs, filter, query]);
 
   // The overview row. "In progress" is RUNNING_STATES, the shared definition,
   // not a hand-rolled list — see the note on RUNNING_STATES in api/types.ts.
@@ -107,7 +112,15 @@ export default function JobsPage() {
           identical primary buttons a few pixels apart read as two different
           actions. The empty state below still offers one, where it is the
           only thing to do. */}
-      <PageHeader eyebrow={tj.eyebrow} title={tj.title} lede={tj.lede} />
+      <PageHeader title={tj.title} lede={tj.lede} actions={
+        jobs && jobs.length > 0 && (
+          <label className="library-search">
+            <Icon name="search" size={17} />
+            <input type="search" value={search} aria-label={tj.search} placeholder={tj.search}
+              onChange={(e) => setSearch(e.target.value)} />
+          </label>
+        )
+      } />
 
       <HealthBanner />
       {unreachable && (
@@ -139,27 +152,38 @@ export default function JobsPage() {
       )}
 
       {jobs !== null && jobs.length > 0 && (
-        <div className="chips" role="group" aria-label={tj.filterLabel}>
-          <button
-            type="button"
-            className={filter === "" ? "chip active" : "chip"}
-            aria-pressed={filter === ""}
-            onClick={() => setFilter("")}
-          >
-            {tj.all} <span className="chip-count">{jobs.length}</span>
-          </button>
-          {chipStates.map((s) => (
+        <>
+          <label className="library-filter">
+            {tj.filterLabel}
+            <select value={filter} onChange={(e) => setFilter(e.target.value as JobState | "")}>
+              <option value="">{tj.all} ({jobs.length})</option>
+              {chipStates.map((s) => (
+                <option value={s} key={s}>{t.state[s]} ({counts.get(s) ?? 0})</option>
+              ))}
+            </select>
+          </label>
+          <div className="chips" role="group" aria-label={tj.filterLabel}>
             <button
-              key={s}
               type="button"
-              className={filter === s ? "chip active" : "chip"}
-              aria-pressed={filter === s}
-              onClick={() => setFilter(s)}
+              className={filter === "" ? "chip active" : "chip"}
+              aria-pressed={filter === ""}
+              onClick={() => setFilter("")}
             >
-              {t.state[s]} <span className="chip-count">{counts.get(s) ?? 0}</span>
+              {tj.all} <span className="chip-count">{jobs.length}</span>
             </button>
-          ))}
-        </div>
+            {chipStates.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={filter === s ? "chip active" : "chip"}
+                aria-pressed={filter === s}
+                onClick={() => setFilter(s)}
+              >
+                {t.state[s]} <span className="chip-count">{counts.get(s) ?? 0}</span>
+              </button>
+            ))}
+          </div>
+        </>
       )}
 
       {jobs === null && (
@@ -184,7 +208,16 @@ export default function JobsPage() {
         </div>
       )}
 
-      {jobs !== null && jobs.length > 0 && visible.length === 0 && filter !== "" && (
+      {jobs && jobs.length > 0 && !visible.length && query && (
+        <div className="empty" role="status">
+          <p className="empty-title">{tj.noMatch}</p>
+          <button type="button" className="btn" onClick={() => setSearch("")}>
+            {tj.resetSearch}
+          </button>
+        </div>
+      )}
+
+      {jobs !== null && jobs.length > 0 && visible.length === 0 && !query && filter !== "" && (
         <div className="empty">
           <p className="empty-title">{tj.noneTitle(t.state[filter])}</p>
           <p className="empty-body">{tj.noneBody(jobs.length)}</p>
@@ -224,7 +257,6 @@ export default function JobsPage() {
                       aria-label={tj.open(name)}>
                       {name}
                     </Link>
-                    <StateBadge state={job.state} kind={job.options.kind} />
                   </div>
 
                   <div className="job-meta">
@@ -244,7 +276,7 @@ export default function JobsPage() {
 
                   {/* Several jobs can come from one file and share its name; what
                       was picked from each is what tells them apart. */}
-                  {hint && <div className="job-hint" dir="auto">{hint}</div>}
+                  {hint && <div className="job-hint"><bdi>{hint}</bdi></div>}
 
                   {note && (
                     <div className={job.state === "failed" ? "job-msg is-error" : "job-msg"}>
@@ -252,6 +284,10 @@ export default function JobsPage() {
                     </div>
                   )}
 
+                </div>
+
+                <div className="job-progress">
+                  <StateBadge state={job.state} kind={job.options.kind} />
                   <HarvestStrip clips={job.clips} mini />
                 </div>
 

@@ -1038,6 +1038,7 @@ class JobResponse(BaseModel):
         False, description="true when stage 2 was skipped because a matching "
                            "transcript was already on disk")
     clips: list[ClipModel] = Field([], description="the plan; populated from state=planned")
+    render_id: str = Field(description="Output generation to send back when publishing.")
     outputs: list[ClipOutput] = Field(
         [], description="rendered files; grows during state=rendering. On a promo job, "
                         "`promo.mp4` exactly while that file exists: the earlier one "

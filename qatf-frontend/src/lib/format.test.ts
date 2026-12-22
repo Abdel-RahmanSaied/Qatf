@@ -1,8 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
   describeBatch, describeFetch, describeRender, formatBytes, formatSeconds,
-  parseSeconds, STAGES, stageIndex,
+  parseSeconds, STAGES, stageIndex, transcriptParagraphs,
 } from "./format";
+
+describe("transcriptParagraphs", () => {
+  const words = Array.from({ length: 95 }, (_, i) => ({
+    start: i, end: i + 0.5, text: i === 23 ? "لماذا؟" : "word",
+  }));
+  it("breaks at sentence boundaries and limits uninterrupted runs without losing positions", () => {
+    const paragraphs = transcriptParagraphs(words);
+    expect(paragraphs.map((line) => line.length)).toEqual([24, 65, 6]);
+    expect(paragraphs.flat()).toEqual(words.map((_, i) => i));
+  });
+  it("handles pauses and an empty transcript", () => {
+    expect(transcriptParagraphs([words[0], words[1], words[4]])).toEqual([[0, 1], [2]]);
+    expect(transcriptParagraphs([])).toEqual([]);
+  });
+});
 
 describe("formatBytes", () => {
   it("scales units", () => {

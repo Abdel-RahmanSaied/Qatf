@@ -19,11 +19,10 @@
   display: grid;
   gap: .8rem;
   min-width: 0;
-  padding: .9rem 1.2rem 1.1rem;
+  padding: var(--panel-pad);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--ink-raised);
-  box-shadow: var(--edge);
 }
 
 .piece-head { display: flex; align-items: center; gap: .75rem; }
@@ -37,7 +36,9 @@
 .piece-words {
   margin: 0;
   max-width: 72ch;
-  font-size: 1.02rem;
+  font-size: 1.07rem;
+  padding-inline-start: .85rem;
+  border-inline-start: 2px solid var(--saffron-dim);
   line-height: 1.6;
   color: var(--parchment);
   overflow-wrap: anywhere;
@@ -79,7 +80,7 @@
 }
 .field .piece-issue { margin-top: .35rem; font-size: .78rem; }
 .piece-issue .icon { flex: none; margin-top: .15rem; color: var(--saffron); }
-.piece-issue.is-error { color: #EFA592; }
+.piece-issue.is-error { color: var(--clay); }
 .piece-issue.is-error .icon { color: var(--clay); }
 
 .piece-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: .9rem; }

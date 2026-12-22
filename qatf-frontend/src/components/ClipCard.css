@@ -4,11 +4,10 @@
 
 .clip-card {
   min-width: 0;
-  padding: 1.1rem 1.25rem 1.25rem;
+  padding: var(--panel-pad);
   background: var(--ink-raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--edge);
 }
 
 /* ------------------------------------------------- number, title, actions --- */
@@ -50,9 +49,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem 1.4rem;
-  margin-top: 1rem;
+  margin-top: 1.25rem;
 }
-.clip-card.has-media .clip-card-body { grid-template-columns: 10.5rem minmax(0, 1fr); }
+.clip-card.has-media .clip-card-body { grid-template-columns: clamp(11.5rem, 17vw, 13rem) minmax(0, 1fr); }
 
 .clip-card-media {
   display: flex;
@@ -115,7 +114,7 @@
   text-align: -webkit-match-parent;
   text-align: match-parent;
 }
-.clip-hook { font-size: .96rem; color: var(--parchment); }
+.clip-hook { font-size: 1.04rem; color: var(--parchment); }
 .clip-why { font-size: .86rem; color: var(--muted); }
 
 /* ------------------------------------------------------------------ times --- */
@@ -161,7 +160,7 @@
   font-size: .85rem;
 }
 .clip-issue .icon { flex: none; margin-top: .15rem; color: var(--saffron); }
-.clip-issue.is-order { color: #EFA592; }
+.clip-issue.is-order { color: var(--clay); }
 .clip-issue.is-order .icon { color: var(--clay); }
 
 /* -------------------------------------------------------------- big lines --- */
@@ -171,7 +170,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: .75rem 1rem;
   padding-top: .95rem;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
 }
 .clip-lines .field { margin: 0; }
 .clip-lines-state {
@@ -200,10 +199,10 @@
   /* The video beside its file name, not above everything at full width: a
      9:16 frame as wide as a phone is taller than the screen. */
   .clip-card.has-media .clip-card-body { grid-template-columns: minmax(0, 1fr); }
-  .clip-card-media { flex-direction: row; align-items: flex-end; gap: .8rem; }
+  .clip-card-media { flex-direction: row; align-items: center; gap: .8rem; }
   .clip-card-video,
-  .clip-tile { flex: none; width: 9rem; }
-  .clip-card-file { flex: 1 1 0; }
+  .clip-tile { flex: none; width: min(40%, 10rem); }
+  .clip-card-file { flex: 1 1 0; grid-template-columns: minmax(0, 1fr); }
 
   .clip-time { flex: 1 1 6.5rem; }
   .clip-rating { margin-inline-start: 0; }

@@ -39,6 +39,16 @@ The pipeline takes minutes, so **nothing is synchronous**. Every start returns
 | `POST` | `/jobs/{id}/render` | `renderPlan` | replaces previous outputs |
 | `GET` | `/jobs/{id}/clips` | `listClips` | |
 | `GET` | `/jobs/{id}/clips/{name}` | `downloadClip` | |
+| `GET` | `/publishing/youtube` | `youtubeConnection` | setup status, redirect URI and linked channel |
+| `POST` | `/publishing/youtube/connect` | `connectYoutube` | start consent in this browser |
+| `POST` | `/publishing/youtube/callback` | `finishYoutube` | exchange a code and state from the UI |
+| `DELETE` | `/publishing/youtube` | `disconnectYoutube` | forget local grant and request revocation |
+| `POST` | `/publishing/jobs/{id}` | `publishClip` | submit one rendered MP4, returns 202 |
+| `GET` | `/publishing/jobs/{id}` | `listPublications` | poll this channel's receipts for the current render |
+
+Publishing uses the UI proxy at `/api/publishing`. Keep the browser cookies and
+send the configured Origin on writes. The Google redirect lands on the UI at
+`/youtube/callback`. See [YouTube setup and scheduling](youtube.md).
 
 Operation ids are hand-named so a generated client gets `client.createJob(...)`
 rather than `client.create_from_path_jobs_post(...)`. The smoke suite asserts

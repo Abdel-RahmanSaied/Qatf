@@ -40,6 +40,7 @@ from ..openapi import (
     NO_FETCHER,
     NOT_FETCHABLE,
     NOT_FOUND,
+    OUTPUT_BUSY,
     OUTSIDE_ROOT,
     RUNNING,
     SOURCE_MISSING,
@@ -282,14 +283,15 @@ def get_job(job_id: str, store: JobStore = Depends(get_store)) -> JobResponse:
     operation_id="deleteJob",
     summary="Delete a job and its files",
     response_description="Deleted. No body.",
-    responses=merge(NOT_FOUND, RUNNING),
+    responses=merge(NOT_FOUND, RUNNING, OUTPUT_BUSY),
 )
 def delete_job(job_id: str, store: JobStore = Depends(get_store)) -> None:
     """Remove the job record, its work directory and its rendered clips.
 
     Refused with `409` while the job is running — cancel it first. Deleting the
     work directory takes the cached transcript with it, so a re-run transcribes
-    from scratch.
+    from scratch. A publication upload also blocks deletion. Deleting this job
+    removes local receipts and leaves remote videos and schedules intact.
     """
     job = require_job(store, job_id)
     reject_if_running(job)

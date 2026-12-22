@@ -31,6 +31,7 @@ from ..openapi import (
     NO_TRANSCRIPT,
     NOT_CLIPS,
     NOT_FOUND,
+    OUTPUT_BUSY,
     RUNNING,
     TIMING_LOCKED,
     merge,
@@ -316,7 +317,7 @@ def put_plan(job_id: str, body: PlanUpdate,
     operation_id="renderPlan",
     summary="Encode the current plan",
     response_description="The job, in state `queued`. Poll `GET /jobs/{job_id}`.",
-    responses=merge(NOT_FOUND, RUNNING, NO_PLAN, KIND_LOCKED),
+    responses=merge(NOT_FOUND, RUNNING, NO_PLAN, KIND_LOCKED, OUTPUT_BUSY),
 )
 def render_job(job_id: str,
                options: RenderOptions | None = Body(
@@ -338,7 +339,7 @@ def render_job(job_id: str,
     at a different `crf` or a faster `preset`.
 
     **Re-rendering deletes the previous clips first.** Download anything you want
-    to keep before calling this again.
+    to keep before calling this again. Returns 409 during a publication upload.
 
     **Send only what you want to change.** Each field in the body replaces the job's
     own, and one you leave out stays as it is, so no body (or `{}`) renders the job
@@ -360,6 +361,7 @@ def render_job(job_id: str,
     reject_if_running(job)
     if not (job.clips or job.promo):
         raise EmptyPlan("job has no plan to render")
+    merged = None
     if options is not None and (sent := options.model_dump(exclude_unset=True)):
         if "kind" in sent and sent["kind"] != job.options.get("kind", "clips"):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -370,6 +372,5 @@ def render_job(job_id: str,
         except ValidationError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 describe_errors(exc.errors())) from exc
-        store.update(job_id, options=merged)
-    store.submit_render(job_id)
+    store.submit_render(job_id, merged)
     return to_response(store, require_job(store, job_id))

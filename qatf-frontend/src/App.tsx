@@ -15,6 +15,7 @@ const NewJobPage = lazy(pageLoader(() => import("./pages/new-job/NewJobPage"), P
 const JobPage = lazy(pageLoader(() => import("./pages/job/JobPage"), PageUnavailable));
 const TranscriptPage = lazy(pageLoader(() => import("./pages/transcript/TranscriptPage"), PageUnavailable));
 const SettingsPage = lazy(pageLoader(() => import("./pages/settings/SettingsPage"), PageUnavailable));
+const YouTubeCallback = lazy(pageLoader(() => import("./pages/settings/YouTubeCallback"), PageUnavailable));
 
 function PageUnavailable() {
   const { t } = useI18n();
@@ -69,7 +70,6 @@ export default function App() {
             <span className="brand-ar" lang="ar">قطف</span>
             <span className="brand-latin">qatf</span>
           </Link>
-          <p className="brand-tag">{t.app.tagline}</p>
 
           <Link to="/new" className="btn btn-primary sidebar-cta">
             <Icon name="plus" />
@@ -77,7 +77,7 @@ export default function App() {
           </Link>
 
           <nav className="nav" aria-label={t.app.navMain}>
-            <NavLink to="/" end className={navClass}>
+            <NavLink to="/" end className={pathname.startsWith("/jobs/") ? "nav-link active" : navClass}>
               <Icon name="video" />
               <span>{t.app.navVideos}</span>
             </NavLink>
@@ -101,6 +101,7 @@ export default function App() {
               <Route path="/jobs/:id" element={<JobPage />} />
               <Route path="/jobs/:id/transcript" element={<TranscriptPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/youtube/callback" element={<YouTubeCallback />} />
             </Routes>
           </Suspense>
         </main>

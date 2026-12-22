@@ -30,12 +30,14 @@ import traceback
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, fields
 from pathlib import Path
 
 from .. import pipeline
 from ..core import db
 from ..core.config import EDITABLE, Settings, effective_settings, get_settings
+from ..core.errors import PublishingConflict
 from ..core.types import Transcript
 from ..core.utils import log
 from .model import RUNNING_STATE_VALUES, Job, JobState, now
@@ -65,6 +67,9 @@ def _settings_as_env(s: Settings) -> dict[str, str]:
         "QATF_LLM_TIMEOUT": str(int(s.llm_timeout)),
         "QATF_MOTION_URL": s.motion_url or "",
         "QATF_MOTION_ROOT": str(s.motion_root) if s.motion_root else "",
+        "QATF_PUBLIC_ORIGIN": s.public_origin,
+        "QATF_YOUTUBE_CLIENT_ID": s.youtube_client_id,
+        "QATF_YOUTUBE_CLIENT_SECRET": s.youtube_client_secret,
         "QATF_HOST": s.host,
         "QATF_PORT": str(s.port),
     }
@@ -240,8 +245,23 @@ class JobStore:
         self._persist(job)
         return job
 
+    @contextmanager
+    def output_access(self, job_id: str, *, replacing: bool = False):
+        """Serialize reservations with the transition to queued and deletion.
+
+        Never hold the lock during network I/O. The durable uploading row
+        protects the files after the reservation commits.
+        """
+        with self._lock:
+            if replacing and db.connect(self.db_path).execute(
+                "SELECT 1 FROM publications WHERE job_id=? AND state='uploading'",
+                (job_id,),
+            ).fetchone():
+                raise PublishingConflict("wait for the upload to finish")
+            yield
+
     def delete(self, job_id: str) -> None:
-        with db.transaction(self.db_path) as con:
+        with self.output_access(job_id, replacing=True), db.transaction(self.db_path) as con:
             con.execute("DELETE FROM jobs WHERE id=?", (job_id,))
             con.execute("DELETE FROM cancels WHERE job_id=?", (job_id,))
         shutil.rmtree(self.root / job_id, ignore_errors=True)
@@ -288,9 +308,12 @@ class JobStore:
         from .worker import run_pipeline
         self._enqueue(run_pipeline, job_id)
 
-    def submit_render(self, job_id: str) -> None:
+    def submit_render(self, job_id: str, options: dict | None = None) -> None:
         from .worker import run_render
-        self._enqueue(run_render, job_id)
+        with self.output_access(job_id, replacing=True):
+            if options is not None:
+                self.update(job_id, options=options)
+            self._enqueue(run_render, job_id)
 
     def _enqueue(self, fn: Callable[[JobStore, str], None], job_id: str) -> None:
         self.clear_cancel(job_id)

@@ -1,6 +1,36 @@
 // Hand-written mirror of qatf-backend/qatf/api/schemas.py. If a field changes
 // there, it changes here — grep for the field name in both places.
 
+export interface YouTubeConnection {
+  configured: boolean;
+  redirect_uri: string;
+  channel: { channel_id: string; title: string } | null;
+}
+
+export interface PublishRequest {
+  platform: "youtube";
+  channel_id: string;
+  name: string;
+  render_id: string;
+  title: string;
+  description: string;
+  privacy: "private" | "public" | "unlisted";
+  publish_at: string | null;
+  made_for_kids: boolean;
+  contains_synthetic_media: boolean;
+  retry_unknown: boolean;
+}
+
+export interface PublicationReceipt {
+  platform: "youtube";
+  name: string;
+  state: "uploading" | "uploaded" | "review" | "unknown" | "failed";
+  privacy: string;
+  publish_at: string | null;
+  remote_id: string | null;
+  error: string | null;
+}
+
 export type JobState =
   | "queued" | "fetching" | "extracting" | "transcribing" | "selecting"
   | "planned" | "rendering" | "done" | "failed" | "cancelled";
@@ -325,6 +355,7 @@ export interface SpellingReport {
 }
 
 export interface JobResponse {
+  render_id: string;
   id: string;
   state: JobState;
   message: string;

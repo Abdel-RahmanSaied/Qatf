@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 interface Props {
-  /** Small mono line above the title — where the reader is. */
+  /** Breadcrumbs for nested pages. */
   eyebrow?: ReactNode;
   title: ReactNode;
   /** One sentence under the title: what this screen is for. */

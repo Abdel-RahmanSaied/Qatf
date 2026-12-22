@@ -1,3 +1,24 @@
+FROM python:3.12-slim AS codex
+ARG TARGETARCH
+RUN python - <<'PY'
+import base64, hashlib, shutil, tarfile, tempfile, urllib.request
+import os
+arch, digest = {
+    "amd64": ("x64", "4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA=="),
+    "arm64": ("arm64", "lC8ru79BqsM45MgS5GD7oRYKucRp7KrKrSPkk9WMecOZPJ2M9HQc/RAHn7kujvevS5UDQG1d+eBAExAvL9jTzg=="),
+}[os.environ["TARGETARCH"]]
+url = f"https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-{arch}.tgz"
+with tempfile.TemporaryFile() as package, urllib.request.urlopen(url, timeout=120) as response:
+    shutil.copyfileobj(response, package)
+    package.seek(0)
+    if hashlib.file_digest(package, "sha512").digest() != base64.b64decode(digest):
+        raise ValueError("Codex package checksum mismatch")
+    package.seek(0)
+    with tarfile.open(fileobj=package) as archive, open("/codex", "wb") as out:
+        binary = next(m for m in archive if m.isfile() and m.name.endswith("/bin/codex"))
+        shutil.copyfileobj(archive.extractfile(binary), out)
+PY
+
 # ffmpeg is a hard runtime dependency of stages 1 and 5, so it goes in the image
 # rather than being assumed on PATH.
 FROM python:3.12-slim
@@ -61,6 +82,8 @@ ENV QATF_DATA_DIR=/data \
 RUN useradd --create-home --uid 10001 qatf \
  && mkdir -p /data /media /home/qatf/.cache/huggingface \
  && chown -R qatf:qatf /data /media /app /home/qatf
+COPY --from=codex --chmod=755 /codex /usr/local/bin/codex
+RUN install -d -m 700 -o qatf -g qatf /home/qatf/.codex
 USER qatf
 
 VOLUME ["/data", "/media"]

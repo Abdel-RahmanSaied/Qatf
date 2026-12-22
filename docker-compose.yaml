@@ -19,6 +19,9 @@ services:
       QATF_DATA_DIR: /data
       QATF_MEDIA_ROOT: /media
       QATF_WORKERS: "1"
+      QATF_PUBLIC_ORIGIN: "${QATF_PUBLIC_ORIGIN:-http://localhost:3000}"
+      QATF_YOUTUBE_CLIENT_ID: "${QATF_YOUTUBE_CLIENT_ID:-}"
+      QATF_YOUTUBE_CLIENT_SECRET: "${QATF_YOUTUBE_CLIENT_SECRET:-}"
       # --- stage 3 provider -------------------------------------------
       QATF_LLM_PROVIDER: "${QATF_LLM_PROVIDER:-anthropic}"
       QATF_LLM_MODEL: "${QATF_LLM_MODEL:-}"
@@ -46,6 +49,7 @@ services:
       - ./media:/media:ro
       # The speech model, about 3 GB. Without this it dies with the container.
       - whisper:/home/qatf/.cache/huggingface
+      - codex-home:/home/qatf/.codex
     # GPU for faster-whisper. Drop this block on a host with no NVIDIA GPU —
     # compose refuses to start a service whose device reservation it cannot
     # satisfy. `device: auto` then falls back to CPU on its own.
@@ -124,6 +128,7 @@ services:
     #       devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]
 
 volumes:
+  codex-home:
   whisper:
   ollama:
   hf:

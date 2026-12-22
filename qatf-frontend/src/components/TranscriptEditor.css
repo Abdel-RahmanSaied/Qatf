@@ -7,7 +7,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .5rem;
+  gap: .45rem 1.25rem;
   margin-bottom: 1rem;
 }
 
@@ -15,11 +15,7 @@
   display: inline-flex;
   align-items: baseline;
   gap: .35rem;
-  padding: .3rem .7rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--ink-raised);
-  font-size: .78rem;
+  font-size: .85rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -47,15 +43,36 @@
 /* The manuscript: a raised page at a readable measure, since reading is what
    this screen is for. */
 .words {
-  max-width: 900px;
-  padding: 1.75rem clamp(1rem, 3vw, 2.5rem);
+  padding-inline: clamp(1rem, 3vw, 2.5rem);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--ink-raised);
-  box-shadow: var(--edge);
   font-family: var(--font-ar);
   line-height: 2.25;
   font-size: 1.08rem;
+}
+
+.transcript-passage {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: 0 1rem;
+  align-items: baseline;
+  padding-block: 1.2rem;
+}
+.transcript-passage + .transcript-passage { border-top: 1px solid var(--line); }
+.transcript-passage p { margin: 0; overflow-wrap: anywhere; }
+.passage-time {
+  justify-self: start;
+  font-family: var(--font-mono);
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+@media (max-width: 560px) {
+  .transcript-idle .sticky-bar-status,
+  .transcript-idle .btn-primary:disabled { display: none; }
+  .transcript-idle .sticky-bar-actions .btn { width: 100%; }
+  .transcript-passage { grid-template-columns: minmax(0, 1fr); padding-block: .85rem; }
 }
 
 .word {

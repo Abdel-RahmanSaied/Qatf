@@ -12,6 +12,7 @@ import { formatBytes, formatSeconds } from "../lib/format";
 import { lengthIssue } from "../lib/rules";
 import { ClipDownload } from "./ClipDownload";
 import { Icon } from "./Icon";
+import { PublishButton } from "./Publishing";
 import { TimeField } from "./TimeField";
 import "./ClipCard.css";
 
@@ -107,6 +108,7 @@ export function ClipCard({
                   <span dir="ltr">{formatBytes(file.size_bytes)}</span>
                   <ClipDownload output={file} />
                 </div>
+                <PublishButton file={file} title={clip.title} />
               </div>
             )}
           </div>

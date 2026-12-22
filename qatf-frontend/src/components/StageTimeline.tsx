@@ -47,7 +47,7 @@ export function StageTimeline(
             aria-current={index === current ? "step" : undefined}
           >
             <span className="timeline-dot" aria-hidden="true">
-              {index < current && !skipped(stage) && <Icon name="check" size={10} />}
+              {index < current && !skipped(stage) && <Icon name="check" size={14} />}
             </span>
             <span className="timeline-label">
               {(kind === "promo" ? t.promo.stage[stage] : undefined)

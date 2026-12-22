@@ -12,6 +12,7 @@ already in flight.
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -546,6 +547,7 @@ def render_promo_job(store: JobStore, job_id: str, *,
 
     note = promo_format_note(resolution, opts.get("ten_bit", False))
     store.update(job_id, outputs=[out.name], output_sizes={out.name: out.stat().st_size},
+                 render_id=uuid.uuid4().hex,
                  finish_used="promo", finish_note=note,
                  render_progress=render_reading(whole, 1, length))
     store.checkpoint(job_id)
@@ -621,6 +623,7 @@ def render_plan(store: JobStore, job_id: str,
         store.update(job_id, caption_style_used=style_used)
 
     store.update(job_id, state=JobState.rendering.value, outputs=[],
+                 render_id=uuid.uuid4().hex,
                  output_sizes={}, finish_used="", finish_note="",
                  message=f"[5/5] rendering {len(clips)} clips",
                  # A real zero, not None: this job IS rendering, and has

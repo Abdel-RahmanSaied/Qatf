@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -88,6 +88,11 @@ class Settings:
     #: directory the motion service may read media from, resolved
     motion_root: Path | None = None
 
+    # Browser origin and OAuth client. Never editable through /settings.
+    public_origin: str = "http://localhost:3000"
+    youtube_client_id: str = ""
+    youtube_client_secret: str = field(default="", repr=False)
+
     # There is deliberately no `model` property here. Resolving "which model
     # will actually be called" needs the preset table, and `core` may not
     # import `llm` — the arrows run `... -> llm -> core`. That property used
@@ -115,6 +120,9 @@ class Settings:
             llm_max_tokens=_int(env, "QATF_LLM_MAX_TOKENS", 16000),
             llm_timeout=float(_int(env, "QATF_LLM_TIMEOUT", 600)),
             motion_url=env.get("QATF_MOTION_URL") or None,
+            public_origin=(env.get("QATF_PUBLIC_ORIGIN") or "http://localhost:3000").rstrip("/"),
+            youtube_client_id=env.get("QATF_YOUTUBE_CLIENT_ID", "").strip(),
+            youtube_client_secret=env.get("QATF_YOUTUBE_CLIENT_SECRET", "").strip(),
             motion_root=(Path(env["QATF_MOTION_ROOT"]).resolve()
                          if env.get("QATF_MOTION_ROOT") else None),
             host=env.get("QATF_HOST", "127.0.0.1"),

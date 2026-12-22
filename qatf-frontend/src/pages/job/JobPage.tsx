@@ -13,6 +13,7 @@ import { PlanEditor } from "../../components/PlanEditor";
 import { PromoBlockers } from "../../components/PromoBlockers";
 import { PromoEditor } from "../../components/PromoEditor";
 import { PromoVideo } from "../../components/PromoVideo";
+import { Publishing } from "../../components/Publishing";
 import { RenderPanel } from "../../components/RenderPanel";
 import { RenderProgress } from "../../components/RenderProgress";
 import { RangeNotice } from "../../components/RangeNotice";
@@ -34,7 +35,7 @@ import "./JobPage.css";
 function Crumb() {
   const { t } = useI18n();
   return (
-    <nav className="crumbs" aria-label="Breadcrumb">
+    <nav className="crumbs" aria-label={t.app.breadcrumbs}>
       <Link to="/" className="crumb-link">
         <Icon name="arrowLeft" size={14} />
         {t.app.navVideos}
@@ -254,7 +255,11 @@ export default function JobPage() {
         </div>
       )}
 
-      {made && <PromoVideo output={made} />}
+      {made && (
+        <Publishing job={job}>
+          <PromoVideo output={made} title={job.options.episode_title || job.source_title || name} />
+        </Publishing>
+      )}
 
       {/* The hand-off. The job is waiting on the reader, so this says so and
           puts the one action that moves it forward right next to the words. */}
@@ -366,13 +371,15 @@ export default function JobPage() {
         {promo ? (
           <PromoEditor key={job.id} job={job} plan={promo} onSaved={reload} onDraft={setPromoDraft} />
         ) : (
-          <PlanEditor
-            key={`${job.id}-${job.clips.length === 0 ? "empty" : "seeded"}`}
-            jobId={job.id}
-            job={job}
-            onSaved={reload}
-            onUnsaved={setUnsaved}
-          />
+          <Publishing job={job}>
+            <PlanEditor
+              key={`${job.id}-${job.clips.length === 0 ? "empty" : "seeded"}`}
+              jobId={job.id}
+              job={job}
+              onSaved={reload}
+              onUnsaved={setUnsaved}
+            />
+          </Publishing>
         )}
       </div>
 
@@ -386,7 +393,7 @@ export default function JobPage() {
 
       <div className="detail-grid">
         {job.word_count > 0 && (
-          <div className="card card-feature">
+          <div className="card">
             <div className="card-head">
               <h2 className="card-title">{tj.textTitle}</h2>
               <p className="card-sub">{tj.textSub(job.word_count, language ?? t.common.notYet)}</p>

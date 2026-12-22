@@ -12,18 +12,20 @@
   position: sticky;
   top: 0;
   height: 100dvh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  padding: 1.75rem 1.25rem 1.25rem;
+  gap: 1.5rem;
+  padding: 2rem 1.1rem 1.25rem;
   border-inline-end: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(27,21,16,.85), rgba(18,14,10,.6));
+  background: var(--ink-sunken);
 }
 
 .brand {
   display: flex;
   align-items: baseline;
-  gap: .6rem;
+  gap: .75rem;
+  margin: 0 .55rem .5rem;
   text-decoration: none;
   color: inherit;
   line-height: 1;
@@ -38,23 +40,12 @@
   line-height: 1;
   /* the one flourish: let the ruqaa sit properly on the baseline */
   padding-bottom: .1em;
-  text-shadow: 0 0 28px rgba(232,163,61,.28);
 }
 
 .brand-latin {
   font-family: var(--font-mono);
-  font-size: .7rem;
+  font-size: .85rem;
   font-weight: 500;
-  letter-spacing: .24em;
-  color: var(--muted);
-}
-
-.brand-tag {
-  margin: -.6rem 0 0;
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 1.02rem;
-  line-height: 1.3;
   color: var(--muted);
 }
 
@@ -71,44 +62,33 @@
   display: flex;
   align-items: center;
   gap: .7rem;
-  min-height: 40px;
+  min-height: 44px;
   padding: .5rem .75rem;
   border-radius: var(--radius-sm);
-  font-size: .9rem;
+  font-size: .94rem;
   font-weight: 500;
   color: var(--muted);
   text-decoration: none;
   transition: color var(--fast) ease, background-color var(--fast) ease;
 }
 .nav-link:hover { color: var(--parchment); background: var(--ink-raised); text-decoration: none; }
-.nav-link.active { color: var(--parchment); background: var(--ink-raised-2); }
-/* The active marker is a saffron tick on the leading edge — position, not
-   colour alone, says where you are. */
-.nav-link.active::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: -1.25rem;
-  top: 25%;
-  bottom: 25%;
-  width: 3px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-  border-start-end-radius: 3px;
-  border-end-end-radius: 3px;
-  background: var(--saffron);
-}
+.nav-link.active { background: var(--ink-raised-2); color: var(--parchment); font-weight: 600; }
 .nav-link.active .icon { color: var(--saffron); }
 
-.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: .6rem; }
+.sidebar-foot {
+  margin-top: auto;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
 
 .server-status {
   display: flex;
   align-items: center;
   gap: .65rem;
-  padding: .7rem .8rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--ink-sunken);
+  padding-inline: .6rem;
 }
 
 .server-status-dot {
@@ -118,17 +98,16 @@
   flex: none;
   background: var(--dim);
 }
-.server-status.is-ok .server-status-dot   { background: var(--sabr); box-shadow: 0 0 0 3px rgba(130,163,126,.18); }
-.server-status.is-warn .server-status-dot { background: var(--saffron); box-shadow: 0 0 0 3px rgba(232,163,61,.18); }
+.server-status.is-ok .server-status-dot   { background: var(--sabr); }
+.server-status.is-warn .server-status-dot { background: var(--saffron); }
 .server-status.is-down .server-status-dot {
   background: var(--clay);
-  animation: pulse-clay 1.8s ease-in-out infinite;
 }
 
-.server-status-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.server-status-text { display: flex; flex-direction: column; gap: .25rem; min-width: 0; line-height: 1.3; }
 .server-status-label { font-size: .8rem; font-weight: 500; color: var(--parchment); }
 .server-status-meta {
-  font-size: .7rem;
+  font-size: .76rem;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -143,16 +122,16 @@
   gap: .2rem;
   padding: .25rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius);
   background: var(--ink-sunken);
 }
 .lang-switch-icon { color: var(--muted); margin-inline: .35rem .15rem; }
 .lang-option {
   flex: 1 1 auto;
-  min-height: 30px;
+  min-height: 34px;
   padding: .2rem .7rem;
   border: 0;
-  border-radius: 999px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font-family: inherit;
@@ -163,7 +142,7 @@
 }
 .lang-option[lang="ar"] { font-family: var(--font-ar); }
 .lang-option:hover { color: var(--parchment); }
-.lang-option.active { background: var(--ink-raised-2); color: var(--saffron); }
+.lang-option.active { background: var(--ink-raised-2); color: var(--parchment); }
 
 /* The main column. Focus lands here on navigation; it draws no ring, because
    it is a landing point, not a control. */
@@ -176,57 +155,41 @@
 .page {
   max-width: 1120px;
   margin: 0 auto;
-  animation: page-in var(--base) var(--ease-out);
-}
-
-@keyframes page-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to   { opacity: 1; transform: none; }
 }
 
 @media (max-width: 1023px) {
   html { scroll-padding-top: 5rem; }
 
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
 
   .sidebar {
     z-index: 20;
     height: auto;
+    overflow: visible;
     flex-direction: row;
-    flex-wrap: wrap;
     align-items: center;
     gap: .5rem 1rem;
     padding: .7rem clamp(1rem, 4vw, 3.5rem);
     border-inline-end: 0;
     border-bottom: 1px solid var(--line);
-    background: rgba(18,14,10,.88);
-    backdrop-filter: blur(12px);
   }
 
   .brand-ar { font-size: 1.85rem; }
-  .brand-tag { display: none; }
+  .brand { margin: 0; }
 
   .nav { flex-direction: row; order: 2; }
-  .nav-link { min-height: 36px; padding: .4rem .7rem; }
-  .nav-link.active::before { inset-inline: 20%; top: auto; bottom: -.72rem; width: auto; height: 2px; border-radius: 2px 2px 0 0; }
+  .nav-link { min-height: 40px; padding: .4rem .65rem; gap: .5rem; font-size: .88rem; }
 
-  .sidebar-foot { order: 3; margin: 0; margin-inline-start: auto; flex-direction: row; align-items: center; }
+  .sidebar-foot { order: 3; margin: 0; padding: 0; border: 0; margin-inline-start: auto; flex-direction: row; align-items: center; }
   .sidebar-cta { order: 4; width: auto; }
 
-  .server-status { padding: .4rem .6rem; border-radius: 999px; }
+  .server-status { padding: 0; }
   .server-status-meta { display: none; }
 
   .main { padding-top: 1.75rem; }
 }
 
-@media (max-width: 640px) {
-  .sidebar { gap: .5rem; }
-  .brand { order: 0; }
-  .sidebar-foot { order: 1; }
-  .sidebar-cta { order: 2; margin-inline-start: 0; }
-  .nav { order: 3; width: 100%; }
-  .nav-link { flex: 1 1 0; justify-content: center; }
-  .nav-link.active::before { bottom: -.55rem; }
+@media (max-width: 890px) {
   /* the dot alone still says it; the words go to assistive tech only */
   .server-status-label {
     position: absolute;
@@ -236,6 +199,30 @@
     clip: rect(0 0 0 0);
     white-space: nowrap;
   }
-  .server-status { padding: .55rem; }
   .lang-switch-icon { display: none; }
+}
+@media (max-width: 740px) {
+  html { scroll-padding-top: 8rem; }
+  .sidebar { gap: .55rem; flex-wrap: wrap; padding-block: .55rem; }
+  .brand { gap: .4rem; }
+  .sidebar-foot { order: 1; gap: .55rem; }
+  .sidebar-cta { order: 2; margin-inline-start: 0; }
+  .sidebar .sidebar-cta { padding-inline: .8rem; }
+  .nav { order: 3; width: 100%; }
+  .nav-link { flex: 1 1 0; justify-content: center; }
+  .main { padding-top: 1.25rem; }
+}
+@media (max-width: 440px) {
+  .brand-latin { display: none; }
+  .lang-option { padding-inline: .45rem; }
+  .sidebar .sidebar-cta { padding-inline: .6rem; gap: .25rem; }
+}
+@media (max-width: 360px) {
+  .sidebar { padding-inline: .6rem; gap: .4rem; }
+  .sidebar .sidebar-cta { padding-inline: .4rem; font-size: .8rem; }
+  .lang-option { padding-inline: .3rem; font-size: .78rem; }
+}
+@media (max-height: 480px) and (max-width: 1023px) {
+  .sidebar { position: static; }
+  html { scroll-padding-top: 1rem; }
 }

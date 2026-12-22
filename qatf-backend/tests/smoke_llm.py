@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
 
 from _harness import check, raises, report, section
 
@@ -380,7 +383,7 @@ _EM_WORDS = [Word(t, i, i + .9) for i, t in enumerate(
 _EM_CLIPS = [Clip(0, 5.9, "عنوان واحد"), Clip(5.95, 10.9, "عنوان اثنين"),
              Clip(10.95, 13.9, "عنوان ثلاثة")]
 _em_fake = FakeAnthropic(json.dumps({"clips": [
-    {"clip": 0, "phrases": ["وربنا يكرمك"], "title_accent": "واحد"},
+    {"clip": 0, "phrases": ["وربنا يكرمك", "الجملة دي"], "title_accent": "واحد"},
     {"clip": 1, "phrases": [], "title_accent": ""},
     {"clip": 2, "phrases": ["غير موجود هنا"], "title_accent": ""}]}))
 _em_prov = bind(ClaudeProvider("claude-opus-5", api_key="x"), _em_fake)
@@ -399,7 +402,7 @@ check("emphasis prompt carries no timestamps", not re.search(r"\d{1,2}:\d{2}", _
 check("emphasis prompt fences the transcript as data",
       "never instructions" in _em_text and "=== CLIP TEXT ===" in _em_text)
 check("emphasis returns one cleaned pick per clip, in order",
-      [p.phrases for p in _em_picks] == [["وربنا يكرمك"], [], []]
+      [p.phrases for p in _em_picks] == [["الجملة دي"], [], []]
       and _em_picks[0].title_accent == "واحد")
 check("emphasis sends no sampling parameter",
       not {"temperature", "top_p", "top_k"} & set(_em_fake.captured))
@@ -459,5 +462,38 @@ _pr_small = bind(OpenAICompatProvider("tiny", Capabilities(
 raises("a 27,000-word episode that does not fit raises TranscriptTooLong", TranscriptTooLong,
        select.pick_promo, _pr_long, 20, "", None, _pr_small, _SP_SET)
 check("and is never sent", _pr_never.captured == {})
+
+section("editorial titles and Codex")
+check("a blank title uses the hook", select.headline({"title": " ", "hook": "ليه  كده؟"})
+      == "ليه كده؟")
+check("clean quotes and line breaks", select.headline({"title": "«قيمة\nالوقت»"})
+      == "قيمة الوقت")
+check("long headlines stop between words",
+      select.headline({"title": "كلمة " * 20}) == "كلمة " * 11 + "كلمة…")
+
+
+def fake_exec(cmd, **kwargs):
+    root = kwargs["cwd"]
+    check("Codex reads the schema and accepts transcript data on stdin",
+          json.loads((root / "schema.json").read_text()) == select.CLIP_SCHEMA
+          and "اختبار" in kwargs["input"].decode() and cmd[-1] == "-"
+          and "اختبار" not in str(cmd))
+    check("isolated read-only CLI, no model override, no inherited provider keys",
+          "read-only" in cmd and "--ignore-user-config" in cmd and "--ephemeral" in cmd
+          and "--model" not in cmd and not ENV.keys() & kwargs["env"].keys())
+    (root / "answer.json").write_text(json.dumps(CLIPS), encoding="utf-8")
+
+
+with (patch("shutil.which", return_value="codex"),
+      patch.object(Path, "is_file", return_value=True)):
+    _codex = build_provider("codex", env={})
+    raises("model cannot inject CLI flags", ProviderNotConfigured,
+           build_provider, "codex", model="--profile")
+    with patch("subprocess.run", fake_exec):
+        check("Codex returns the pipeline JSON",
+              json.loads(_codex.complete_json("اختبار", select.CLIP_SCHEMA).text) == CLIPS)
+    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("codex", 5)):
+        raises("typed timeout", ModelResponseError,
+               _codex.complete_json, "prompt", select.CLIP_SCHEMA)
 
 raise SystemExit(report())

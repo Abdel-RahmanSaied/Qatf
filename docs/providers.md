@@ -1,5 +1,31 @@
 # Stage 3 providers
 
+## Codex CLI
+
+With the Compose backend running, sign in once from the project directory.
+
+```sh
+docker compose exec qatf codex login --device-auth
+docker compose exec qatf codex login status
+```
+
+Complete the sign-in on your own device. Keep the one-time code private.
+The backend uses its own `codex-home` volume. A Windows or IDE login stays
+on the host. Run `docker compose exec qatf codex logout` to disconnect.
+
+In Settings, choose **OpenAI Codex**. Leave model and base URL empty and
+save. The default model is the CLI's automatic selection. An explicit
+model must be available on your account. Choose low, medium or high effort.
+For a native installation use Codex CLI 0.179.0 on PATH, file-backed login
+and `QATF_LLM_PROVIDER=codex`. Clear model and base URL overrides first.
+
+New selections send transcript text to Codex and use your account allowance.
+Finished jobs also use it for spelling and emphasis. Existing plans keep
+their titles. The adapter uses an ephemeral read-only session, disables
+shell tools and web search, and asks for JSON matching each stage's schema.
+The timeout is enforced. The output token budget is a prompt instruction.
+Only use this on a trusted network since the Qatf API has no login of its own.
+
 Stage 3 is the step where a language model picks the clips, and its contract is one
 line:
 

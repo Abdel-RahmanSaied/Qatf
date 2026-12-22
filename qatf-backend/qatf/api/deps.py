@@ -228,6 +228,7 @@ def to_response(store: JobStore, job: Job, *, texts: bool = True) -> JobResponse
         transcript_cached=job.transcript_cached,
         clips=clip_models(job.clips, job.options),
         outputs=outputs,
+        render_id=job.render_id,
         fetch_progress=(FetchProgressModel(**job.fetch_progress)
                         if job.fetch_progress else None),
         render_progress=(RenderProgressModel(**job.render_progress)

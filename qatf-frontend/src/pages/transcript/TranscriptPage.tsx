@@ -46,7 +46,7 @@ export default function TranscriptPage() {
       <div className="page">
         <PageHeader
           eyebrow={
-            <nav className="crumbs" aria-label="Breadcrumb">
+            <nav className="crumbs" aria-label={t.app.breadcrumbs}>
               <Link to="/" className="crumb-link">
                 <Icon name="arrowLeft" size={14} />
                 {t.app.navVideos}
@@ -75,10 +75,10 @@ export default function TranscriptPage() {
   const name = videoName(job);
 
   return (
-    <div className="page">
+    <div className="page transcript-page">
       <PageHeader
         eyebrow={
-          <nav className="crumbs" aria-label="Breadcrumb">
+          <nav className="crumbs" aria-label={t.app.breadcrumbs}>
             <Link to="/" className="crumb-link">{t.app.navVideos}</Link>
             <span className="crumb-sep" aria-hidden="true">/</span>
             <Link to={`/jobs/${job.id}`} className="crumb-link crumb-name" dir="auto">{name}</Link>

@@ -28,7 +28,7 @@
   top: 11px;
   inset-inline-end: calc(50% + 15px);
   inset-inline-start: calc(-50% + 15px);
-  height: 2px;
+  height: 1px;
   border-radius: 2px;
   background: var(--line);
 }
@@ -42,7 +42,7 @@
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  border: 2px solid var(--line-strong);
+  border: 1px solid var(--line-strong);
   background: var(--ink-sunken);
   color: var(--ink);
   flex: none;
@@ -56,20 +56,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: .7rem;
-  letter-spacing: .03em;
+  font-size: .8rem;
   color: var(--muted);
 }
 
-.timeline-step.is-done::before { background: var(--sabr); }
-.timeline-step.is-done .timeline-dot { background: var(--sabr); border-color: var(--sabr); }
-.timeline-step.is-done .timeline-label { color: var(--sabr); }
+.timeline-step.is-done::before { background: color-mix(in srgb, var(--sabr) 45%, transparent); }
+.timeline-step.is-done .timeline-dot { color: var(--sabr); background: var(--ink-raised); border-color: var(--sabr); }
+.timeline-step.is-done .timeline-label { color: var(--muted); }
 
 .timeline-step.is-current .timeline-dot {
   border-color: var(--saffron);
   background: var(--ink);
-  box-shadow: 0 0 0 5px rgba(232,163,61,.14);
+  box-shadow: 0 0 0 4px var(--saffron-wash);
 }
 .timeline-step.is-current .timeline-dot::after {
   content: "";
@@ -77,14 +75,8 @@
   height: 8px;
   border-radius: 50%;
   background: var(--saffron);
-  animation: breathe 1.8s ease-in-out infinite;
 }
 .timeline-step.is-current .timeline-label { color: var(--parchment); font-weight: 600; }
-
-@keyframes breathe {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50%      { transform: scale(.6); opacity: .6; }
-}
 
 /* Skipped: a stage that never ran for this job (fetching, on anything but a
    URL source). A HOLLOW, dashed node, so it cannot be mistaken at a glance for
@@ -96,18 +88,18 @@
   border-color: var(--dim);
 }
 .timeline-step.is-skipped .timeline-label {
-  color: var(--dim);
+  color: var(--muted);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
 }
 
-/* Under 640px only the CURRENT stage keeps its word; the rest carry theirs in
-   `title`. Seven labels in a phone's width would all truncate to nothing. */
 @media (max-width: 640px) {
-  .timeline-label { visibility: hidden; }
-  .timeline-step.is-current .timeline-label { visibility: visible; overflow: visible; }
+  .timeline-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip: rect(0 0 0 0);
+  }
   .timeline-dot { width: 20px; height: 20px; }
   .timeline-step::before { top: 9px; inset-inline-end: calc(50% + 12px); inset-inline-start: calc(-50% + 12px); }
 }
-
-:lang(ar) .timeline-label { font-family: var(--font-ar); letter-spacing: 0; font-size: .74rem; }

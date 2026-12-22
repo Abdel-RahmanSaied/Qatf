@@ -12,6 +12,9 @@ import type {
   ThumbnailModel,
   TranscriptResponse,
   WordModel,
+  YouTubeConnection,
+  PublishRequest,
+  PublicationReceipt,
 } from "./types";
 
 const API_BASE = "/api";
@@ -78,6 +81,18 @@ function jsonInit(method: string, payload: unknown): RequestInit {
 export function health(): Promise<Health> {
   return request<Health>("/healthz");
 }
+
+export const youtubeConnection = () => request<YouTubeConnection>("/publishing/youtube");
+export const startYouTube = () =>
+  request<{ url: string }>("/publishing/youtube/connect", { method: "POST" });
+export const finishYouTube = (code: string, state: string) =>
+  request("/publishing/youtube/callback", jsonInit("POST", { code, state }));
+export const disconnectYouTube = () =>
+  request<{ revoked: boolean }>("/publishing/youtube", { method: "DELETE" });
+export const publications = (id: string) =>
+  request<PublicationReceipt[]>(`/publishing/jobs/${encodeURIComponent(id)}`);
+export const publish = (id: string, post: PublishRequest) =>
+  request<PublicationReceipt>(`/publishing/jobs/${encodeURIComponent(id)}`, jsonInit("POST", post));
 
 export async function listJobs(state?: JobState): Promise<JobResponse[]> {
   const query = state ? `?state=${state}` : "";

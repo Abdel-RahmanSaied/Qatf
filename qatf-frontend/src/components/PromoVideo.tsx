@@ -3,10 +3,11 @@ import type { ClipOutput } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
 import { formatBytes } from "../lib/format";
 import { ClipDownload } from "./ClipDownload";
+import { PublishButton } from "./Publishing";
 import "./PromoVideo.css";
 
 /** The promo that was made from the plan below. */
-export function PromoVideo({ output }: { output: ClipOutput }) {
+export function PromoVideo({ output, title }: { output: ClipOutput; title: string }) {
   const { t } = useI18n();
   const p = t.promo;
   return (
@@ -19,6 +20,7 @@ export function PromoVideo({ output }: { output: ClipOutput }) {
           <span dir="ltr">{formatBytes(output.size_bytes)}</span>
           <ClipDownload output={output} />
         </div>
+        <PublishButton file={output} title={title} />
       </div>
     </section>
   );

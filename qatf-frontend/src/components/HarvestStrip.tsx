@@ -41,7 +41,7 @@ export function HarvestStrip({ clips, mini = false }: Props) {
     <div
       className={mini ? "strip is-mini" : "strip"}
       role="img"
-      aria-label={`${label}, between ${formatSeconds(0)} and ${formatSeconds(extent)}`}
+      aria-label={`${label} · ${formatSeconds(0)} – ${formatSeconds(extent)}`}
     >
       <div className="strip-track">
         {clips.map((clip, index) => {

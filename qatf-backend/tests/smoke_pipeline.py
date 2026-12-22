@@ -3516,6 +3516,22 @@ check("the prompt asks for phrases spoken after the opening, where the title is 
 check("and says nothing of seconds or timestamps",
       not any(w in _ep.lower() for w in ("second", "timestamp", "mm:ss")))
 
+_quote_clip = Clip(30, 43, "قيمة الوقت")
+_quote_words = [Word(text, 30 + i, 31 + i) for i, text in enumerate(
+    ["هنا", "عنوان", "مهم", "جدا", "الوقت", "هو", "الحياة", "لا", "تهدر", "وقتك"])]
+_quote_words[3].end = 33.6
+check("a late opening gap excludes the title from the quote candidates",
+      emphasis.quote_words(_quote_clip, _quote_words) == _quote_words[4:])
+_chosen, _skips = emphasis.editorial_pick(
+    _quote_clip, _quote_words,
+    emphasis.Pick(["هنا عنوان", "لا تهدر وقتك", "الوقت هو الحياة"], "الوقت"))
+check("backup lines fill the slots in spoken order and keep the title accent",
+      _chosen == emphasis.Pick(["الوقت هو الحياة", "لا تهدر وقتك"], "الوقت")
+      and len(_skips) == 1)
+check("the automatic pass leaves manual placement and word boundaries untouched",
+      emphasis.find_phrase(_quote_words, "هنا عنوان") == (0, 1)
+      and _quote_words[3].end == 33.6 and _quote_clip.start == 30)
+
 section("finished clips — the manifest")
 from qatf.core.errors import FinishOptionInvalid, MotionRootMismatch  # noqa: E402
 from qatf.core.types import Detection as _Det  # noqa: E402

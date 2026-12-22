@@ -36,19 +36,18 @@
 /* =========================================================== stage timeline === */
 
 .status-panel {
-  padding: 1.4rem 1.4rem 1rem;
+  padding: var(--panel-pad);
   margin-bottom: 1.25rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--ink-raised);
-  box-shadow: var(--edge);
 }
 .status-panel:has(.timeline:only-child) { padding-bottom: 1.4rem; }
 
 .status-message {
   margin: 1.1rem 0 .2rem;
   padding-top: .9rem;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
   font-size: .9rem;
   color: var(--muted);
 }
@@ -64,13 +63,10 @@
   flex-wrap: wrap;
   gap: 1rem 1.5rem;
   margin: 0 0 1.25rem;
-  padding: 1.2rem 1.4rem;
+  padding: var(--panel-pad);
   border: 1px solid var(--saffron-dim);
   border-radius: var(--radius-lg);
-  background:
-    radial-gradient(420px 160px at 0% 0%, rgba(232,163,61,.16), transparent 70%),
-    var(--ink-raised);
-  box-shadow: var(--edge);
+  background: var(--saffron-wash);
 }
 
 .callout-body { min-width: 0; flex: 1 1 20rem; }
@@ -95,8 +91,8 @@
   font-size: .86rem;
 }
 
-dt { color: var(--muted); }
-dd { margin: 0; overflow-wrap: anywhere; }
+.dl dt { color: var(--muted); }
+.dl dd { margin: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 420px) {
   .status-panel { padding: 1rem; }
@@ -120,3 +116,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .tech { margin: .6rem 0 0; font-size: .8rem; color: var(--muted); }
 .tech summary { width: fit-content; cursor: pointer; }
 .tech p { margin: .4rem 0 0; font-size: .76rem; overflow-wrap: anywhere; }
+.callout-title:lang(ar) { font-size: 1.15rem; font-weight: 600; line-height: 1.5; }
+.section-title:lang(ar) { font-size: 1.5rem; line-height: 1.5; }

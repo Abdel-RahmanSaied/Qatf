@@ -8,7 +8,8 @@
   border-radius: var(--radius);
   padding: .75rem 1rem;
   margin: 0 0 1rem;
-  font-size: .86rem;
+  font-size: .88rem;
+  overflow-wrap: anywhere;
   background: var(--ink-raised);
   color: var(--parchment);
 }
@@ -16,11 +17,11 @@
 
 /* A warning is not an action: it keeps a saffron-dim edge for the signal and
    parchment text for the copy, so the accent is not spent on a paragraph. */
-.banner-warn  { border-color: var(--saffron-dim); background: rgba(232,163,61,.06); }
+.banner-warn  { border-color: var(--saffron-dim); background: var(--saffron-wash); }
 .banner-warn > .icon { color: var(--saffron); }
-.banner-error { border-color: rgba(210,100,75,.55); background: rgba(210,100,75,.09); color: #EFA592; }
+.banner-error { border-color: color-mix(in srgb, var(--clay) 40%, transparent); background: var(--clay-wash); color: var(--clay); }
 .banner-error > .icon { color: var(--clay); }
-.banner-info  { border-color: var(--line-strong); background: rgba(124,156,192,.07); color: var(--parchment); }
+.banner-info  { color: var(--muted); }
 .banner-info > .icon { color: var(--sky); }
 
 .banner-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .3rem; }
@@ -44,10 +45,11 @@
   display: flex;
   align-items: flex-start;
   gap: .65rem;
-  padding: .75rem .6rem .75rem .9rem;
+  padding: .75rem .6rem;
+  padding-inline-start: .9rem;
   border-radius: var(--radius);
   border: 1px solid var(--line-strong);
-  background: rgba(35,27,20,.94);
+  background: var(--floating);
   backdrop-filter: blur(12px);
   color: var(--parchment);
   font-size: .86rem;
@@ -55,9 +57,9 @@
   animation: toast-in var(--base) var(--ease-out);
 }
 .toast-icon { display: inline-flex; margin-top: .1rem; }
-.toast-error { border-color: rgba(210,100,75,.6); }
+.toast-error { border-color: var(--clay); }
 .toast-error .toast-icon { color: var(--clay); }
-.toast-ok { border-color: rgba(130,163,126,.6); }
+.toast-ok { border-color: var(--sabr); }
 .toast-ok .toast-icon { color: var(--sabr); }
 .toast-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 

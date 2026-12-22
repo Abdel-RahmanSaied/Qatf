@@ -64,6 +64,9 @@ jobs:
       - name: smoke_api
         run: python tests/smoke_api.py
 
+      - name: smoke_publishing
+        run: python tests/smoke_publishing.py
+
       - name: load_api
         # Concurrency behaviour, and it asserts — it caught two regressions
         # that no sequential test could see.

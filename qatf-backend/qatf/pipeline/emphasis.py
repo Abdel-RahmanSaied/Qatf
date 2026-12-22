@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 from ..core.arabic import token_key
 from ..core.config import get_settings
-from ..core.constants import EMPHASIS_MAX_PHRASES, EMPHASIS_WORDS
+from ..core.constants import EMPHASIS_MAX_PHRASES, EMPHASIS_WORDS, PAUSE_MIN
 from ..core.errors import ModelResponseError
 from ..core.types import Clip, Word
 from ..core.utils import log
@@ -62,11 +62,14 @@ PROMPT = """You are choosing what to emphasise in short video clips. Each clip
 below has a numbered title and the words spoken in it.
 
 For EACH clip return:
-- "phrases": up to {max_phrases} "big lines" — the most quotable phrases a viewer
-  should see on screen. Each is {lo} to {hi} words, copied EXACTLY from that
+- "phrases": suggest up to {candidates} candidates in priority order for
+  {max_phrases} big lines. Prefer a concrete claim, contrast or payoff that
+  makes sense alone. Avoid filler and repeating the title. Spread choices
+  across the clip. Each is {lo} to {hi} words, copied EXACTLY from that
   clip's spoken text, in the order spoken, with no changes to spelling. Never
   paraphrase, translate, or join words from different places. Pick phrases
   spoken after the clip's opening sentence, because its title is on screen then.
+  TEXT excludes the estimated opening. Quote only from TEXT, never TITLE.
 - "title_accent": the one part of the clip's title that deserves colour, copied
   exactly from the title (a contiguous run of its words). Use "" for none.
 
@@ -88,7 +91,8 @@ def build_prompt(items: list[tuple[str, str]]) -> str:
     body = "\n\n".join(
         f"[clip {i}]\nTITLE: {title}\nTEXT: {text}"
         for i, (title, text) in enumerate(items))
-    return PROMPT.format(max_phrases=EMPHASIS_MAX_PHRASES, lo=EMPHASIS_WORDS[0],
+    return PROMPT.format(max_phrases=EMPHASIS_MAX_PHRASES, candidates=2 * EMPHASIS_MAX_PHRASES,
+                         lo=EMPHASIS_WORDS[0],
                          hi=EMPHASIS_WORDS[1], body=body)
 
 
@@ -226,6 +230,37 @@ def clip_words(clip: Clip, words: list[Word]) -> list[Word]:
             if w.start >= clip.start - 0.01 and w.end <= clip.end + 0.01]
 
 
+def quote_words(clip: Clip, words: list[Word]) -> list[Word]:
+    """Estimate schedule.expandAt from word gaps before audio analysis.
+
+    Only the renderer knows the actual silences. This narrows the model's
+    choices, never the captions, a hand edit or the cut.
+    """
+    opening = next((a.end - clip.start for a, b in zip(words, words[1:], strict=False)
+                    if 2 < a.end - clip.start <= 5 and b.start - a.end >= PAUSE_MIN),
+                   min(2.5, clip.duration / 2))
+    return [w for w in words if is_shown(w) and w.start - clip.start >= opening]
+
+
+def editorial_pick(clip: Clip, words: list[Word], pick: Pick) -> tuple[Pick, list[str]]:
+    """Skip opening matches before spending the two slots. The renderer uses
+    the first occurrence, even when the same text is repeated later."""
+    eligible = quote_words(clip, words)
+    candidates = []
+    dropped = []
+    for i, phrase in enumerate(pick.phrases):
+        match = find_phrase(words, phrase)
+        if tokens(phrase) == tokens(clip.title):
+            dropped.append(f"phrase {i} repeats the headline")
+        elif match and (not eligible or words[match[0]].start < eligible[0].start):
+            dropped.append(f"phrase {i} starts under the opening title")
+        else:
+            candidates.append(phrase)
+    cleaned, reasons = clean(Pick(candidates, pick.title_accent), words, clip.title)
+    cleaned.phrases.sort(key=lambda phrase: find_phrase(words, phrase))
+    return cleaned, dropped + reasons
+
+
 def ask(clips: list[Clip], words: list[Word], settings=None) -> list[Pick]:
     """One call for every clip; returns one cleaned `Pick` per clip, in order.
 
@@ -235,7 +270,7 @@ def ask(clips: list[Clip], words: list[Word], settings=None) -> list[Pick]:
         return []
     settings = settings or get_settings()
     per_clip = [clip_words(c, words) for c in clips]
-    items = [(c.title, " ".join(w.text for w in cw if w.text.strip()))
+    items = [(c.title, " ".join(w.text for w in quote_words(c, cw)))
              for c, cw in zip(clips, per_clip, strict=True)]
     provider = build_provider(
         settings.llm_provider, model=settings.llm_model,
@@ -252,7 +287,7 @@ def ask(clips: list[Clip], words: list[Word], settings=None) -> list[Pick]:
     for i, (pick, cw, clip) in enumerate(zip(parse(result.text, len(clips)),
                                              per_clip, clips,
                                              strict=True)):
-        cleaned, why = clean(pick, cw, clip.title)
+        cleaned, why = editorial_pick(clip, cw, pick)
         for reason in why:
             log(f"      clip {i}: dropped emphasis: {reason}")
         picks.append(cleaned)

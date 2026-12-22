@@ -6,7 +6,7 @@
 .field-label {
   display: block;
   margin: 0 0 .35rem;
-  font-size: .8rem;
+  font-size: .85rem;
   font-weight: 500;
   color: var(--muted);
 }
@@ -15,7 +15,7 @@
    the form ("use 52, not 60"), and --dim is ~2.8:1 on a raised surface. */
 .field-help {
   margin-top: .3rem;
-  font-size: .76rem;
+  font-size: .82rem;
   line-height: 1.5;
   color: var(--muted);
 }
@@ -47,7 +47,6 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--ink-raised);
-  box-shadow: var(--edge);
   padding: 1rem 1.2rem .4rem;
   margin: 0 0 .75rem;
   min-width: 0;
@@ -65,12 +64,9 @@
 
 .fieldset-title {
   margin: 0 0 .1rem;
-  font-family: var(--font-mono);
-  font-size: .7rem;
-  font-weight: 500;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  color: var(--muted);
+  font-size: .95rem;
+  font-weight: 600;
+  color: var(--parchment);
 }
 
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1.25rem; }
@@ -123,7 +119,7 @@ input.toggle::before {
   transition: transform var(--base) var(--ease-out), background-color var(--base) ease;
 }
 input.toggle:checked { background: var(--saffron); border-color: var(--saffron); }
-input.toggle:checked::before { transform: translateX(16px); background: #1B1305; }
+input.toggle:checked::before { transform: translateX(16px); background: var(--ink); }
 input.toggle:focus-visible { outline: 2px solid var(--saffron); outline-offset: 2px; }
 
 /* ---- base controls — flat type selectors so any class above still wins ---- */
@@ -147,13 +143,13 @@ select:hover,
 textarea:hover { border-color: var(--muted); }
 input:focus,
 select:focus,
-textarea:focus { border-color: var(--saffron); box-shadow: 0 0 0 3px rgba(232,163,61,.15); outline: none; }
+textarea:focus { border-color: var(--saffron); box-shadow: 0 0 0 3px var(--saffron-wash); outline: none; }
 input:disabled,
 select:disabled,
 textarea:disabled { opacity: .5; cursor: not-allowed; }
 input[aria-invalid="true"] { border-color: var(--clay); }
 input::placeholder,
-textarea::placeholder { color: var(--dim); }
+textarea::placeholder { color: var(--muted); }
 /* A full reset, not just `width`: the rule above puts padding, a border, a
    background and a radius on EVERY input, and Chrome applies all four to a
    checkbox. `color-scheme: dark` on :root renders the native control. */
@@ -201,7 +197,7 @@ th {
 }
 
 tbody tr { transition: background-color var(--fast) ease; }
-tbody tr:hover { background: rgba(243,234,219,.025); }
+tbody tr:hover { background: var(--ink-raised-2); }
 
 /* definition grid for job metadata */
 
@@ -216,7 +212,7 @@ tbody tr:hover { background: rgba(243,234,219,.025); }
 .progress > div {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--saffron-dim), var(--saffron) 60%, var(--saffron-bright));
+  background: var(--saffron);
   transition: width .2s ease;
 }
 
@@ -241,9 +237,10 @@ tbody tr:hover { background: rgba(243,234,219,.025); }
   flex-wrap: wrap;
   gap: .75rem;
   margin-top: 1.5rem;
-  padding: .7rem .8rem .7rem 1.1rem;
-  background: rgba(35,27,20,.86);
-  backdrop-filter: blur(14px) saturate(1.2);
+  padding: .7rem .8rem;
+  padding-inline-start: 1.1rem;
+  background: var(--floating);
+  backdrop-filter: blur(14px);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
@@ -267,8 +264,8 @@ tbody tr:hover { background: rgba(243,234,219,.025); }
   border-radius: 50%;
   background: var(--dim);
 }
-.is-ready > .status-dot { background: var(--sabr); box-shadow: 0 0 0 3px rgba(130,163,126,.2); }
-.is-error > .status-dot { background: var(--clay); box-shadow: 0 0 0 3px rgba(210,100,75,.2); }
+.is-ready > .status-dot { background: var(--sabr); }
+.is-error > .status-dot { background: var(--clay); }
 
 .sticky-bar-actions {
   display: flex;
@@ -278,7 +275,13 @@ tbody tr:hover { background: rgba(243,234,219,.025); }
 }
 
 @media (max-width: 560px) {
-  .sticky-bar { bottom: .5rem; }
+  html { scroll-padding-bottom: 11rem; }
+  .sticky-bar { bottom: .5rem; gap: .5rem; padding: .65rem; }
+  .sticky-bar-status { font-size: .8rem; }
+  .sticky-bar-actions .btn { padding-inline: .65rem; }
   .sticky-bar-actions { width: 100%; }
   .sticky-bar-actions .btn-primary { flex: 1 1 auto; }
+}
+@media (max-height: 480px) {
+  .sticky-bar { position: static; }
 }

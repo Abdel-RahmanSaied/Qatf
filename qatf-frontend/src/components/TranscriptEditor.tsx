@@ -11,6 +11,7 @@ import { useToast } from "./Toasts";
 import { transcriptEditGuard } from "../lib/rules";
 import { keepPending, spellingFixes, wordNote } from "../lib/spelling";
 import { problemText } from "../lib/display";
+import { formatSeconds, transcriptParagraphs } from "../lib/format";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 
@@ -122,6 +123,9 @@ export function TranscriptEditor({ jobId, job }: Props) {
   const fixes = useMemo(
     () => (transcript ? spellingFixes(transcript) : new Map<number, string>()),
     [transcript]);
+  const paragraphs = useMemo(
+    () => transcriptParagraphs(transcript?.words ?? []),
+    [transcript]);
 
   function beginEdit(index: number) {
     if (saving || !transcript) return;
@@ -189,6 +193,68 @@ export function TranscriptEditor({ jobId, job }: Props) {
   const pending = Object.keys(edits).length;
   const dirty = pending > 0;
 
+  const renderWord = (i: number) => {
+    const word = transcript.words[i];
+    const was = fixes.get(i);
+    const note = wordNote(was, edits[i], tx.fixedAuto);
+    return editing === i ? (
+      // Leaving the word commits it, and moving from the field to its
+      // Undo button is not leaving — or the button would vanish from
+      // under the press.
+      <span
+        key={i}
+        className="word-edit"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) commitEdit();
+        }}
+        onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
+      >
+        <input
+          className="word-input"
+          dir={dir}
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); }}
+        />
+        {was !== undefined && (edits[i] ?? word.text) !== was && (
+          // preventDefault on mousedown: Safari does not focus a clicked
+          // button, so the field would blur to nothing and commit first.
+          <button type="button" className="btn btn-sm" dir={t.dir} lang={lang}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => undoFix(i, was)}>
+            <Icon name="undo" size={14} />
+            <span>{tx.undoFix} <bdi>{was}</bdi></span>
+          </button>
+        )}
+      </span>
+    ) : (
+      // A real control, not a click target: correcting a word is this
+      // page's only interaction, so it has to be reachable by keyboard —
+      // and an element that cannot take focus can never show the focus
+      // ring the rest of the app has. Same pattern as the dropzone.
+      <span
+        key={i}
+        className={`word ${i in edits ? "is-edited" : was !== undefined ? "is-spelling" : ""}`}
+        role="button"
+        tabIndex={0}
+        title={(note && `${note} `) + `${word.start.toFixed(2)}–${word.end.toFixed(2)}s`}
+        onClick={() => beginEdit(i)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            beginEdit(i);
+          }
+        }}
+      >
+        {(i in edits ? edits[i] : word.text) + " "}
+        {note && (
+          <span className="visually-hidden" dir={t.dir} lang={lang}>{note} </span>
+        )}
+      </span>
+    );
+  };
+
   return (
     <div>
       <div className="transcript-head">
@@ -219,67 +285,17 @@ export function TranscriptEditor({ jobId, job }: Props) {
         )}
       </p>
 
-      <div className="words" dir={dir} lang={language ?? undefined}>
-        {transcript.words.map((word, i) => {
-          const was = fixes.get(i);
-          const note = wordNote(was, edits[i], tx.fixedAuto);
-          return editing === i ? (
-            // Leaving the word commits it, and moving from the field to its
-            // Undo button is not leaving — or the button would vanish from
-            // under the press.
-            <span
-              key={i}
-              className="word-edit"
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)) commitEdit();
-              }}
-              onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
-            >
-              <input
-                className="word-input"
-                dir={dir}
-                autoFocus
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); }}
-              />
-              {was !== undefined && (edits[i] ?? word.text) !== was && (
-                // preventDefault on mousedown: Safari does not focus a clicked
-                // button, so the field would blur to nothing and commit first.
-                <button type="button" className="btn btn-sm" dir={t.dir} lang={lang}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => undoFix(i, was)}>
-                  <Icon name="undo" size={14} />
-                  <span>{tx.undoFix} <bdi>{was}</bdi></span>
-                </button>
-              )}
+      <div className="words">
+        {paragraphs.map((indices) => (
+          <div className="transcript-passage" key={indices[0]}>
+            <span className="passage-time" dir="ltr">
+              {formatSeconds(transcript.words[indices[0]].start)}
             </span>
-          ) : (
-            // A real control, not a click target: correcting a word is this
-            // page's only interaction, so it has to be reachable by keyboard —
-            // and an element that cannot take focus can never show the focus
-            // ring the rest of the app has. Same pattern as the dropzone.
-            <span
-              key={i}
-              className={`word ${i in edits ? "is-edited" : was !== undefined ? "is-spelling" : ""}`}
-              role="button"
-              tabIndex={0}
-              title={(note && `${note} `) + `${word.start.toFixed(2)}–${word.end.toFixed(2)}s`}
-              onClick={() => beginEdit(i)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  beginEdit(i);
-                }
-              }}
-            >
-              {(i in edits ? edits[i] : word.text) + " "}
-              {note && (
-                <span className="visually-hidden" dir={t.dir} lang={lang}>{note} </span>
-              )}
-            </span>
-          );
-        })}
+            <p dir={dir} lang={language ?? undefined}>
+              {indices.map(renderWord)}
+            </p>
+          </div>
+        ))}
       </div>
 
       {pass && pass.length > 0 && passInfo && (
@@ -317,7 +333,7 @@ export function TranscriptEditor({ jobId, job }: Props) {
         </div>
       )}
 
-      <div className="sticky-bar">
+      <div className={dirty || running ? "sticky-bar" : "sticky-bar transcript-idle"}>
         <div className={`sticky-bar-status ${running ? "is-error" : dirty ? "is-ready" : ""}`}>
           <span className="status-dot" aria-hidden="true" />
           <span>{running ? tx.running : dirty ? tx.pending(pending) : tx.nonePending}</span>

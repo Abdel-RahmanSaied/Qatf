@@ -1,260 +1,200 @@
-/* JobsPage — styles for pages/jobs/JobsPage.tsx only.
-   Tokens and shared building blocks come from styles/base.css. */
+/* The video library. One list, with the same space for each cut map. */
+.library-search {
+  position: relative;
+  width: 19rem;
+  max-width: 100%;
+  min-width: 0;
+}
+.library-search .icon {
+  position: absolute;
+  inset-inline-start: .8rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.library-search input { padding-inline-start: 2.4rem; }
 
-/* ================================================================== chips === */
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.75rem;
+  margin: 0 0 1.6rem;
+}
+.stat { display: flex; align-items: baseline; gap: .55rem; }
+.stat-label { font-size: .88rem; color: var(--muted); }
+.stat-value.tnum {
+  order: -1;
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.2;
+  font-weight: 500;
+  color: var(--parchment);
+}
+.stat.is-hot .stat-value { color: var(--saffron); }
 
+.library-filter { display: none; }
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: .4rem;
-  margin-bottom: 1.25rem;
+  gap: .25rem 1.4rem;
+  margin: 0 0 1rem;
+  border-bottom: 1px solid var(--line);
 }
-
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: .45rem;
-  min-height: 32px;
-  padding: .28rem .8rem;
-  border-radius: 999px;
-  border: 1px solid var(--line);
+  gap: .4rem;
+  min-height: 44px;
+  padding: .4rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-family: inherit;
-  font-size: .82rem;
+  font: inherit;
+  font-size: .88rem;
   font-weight: 500;
   cursor: pointer;
-  transition: color var(--fast) ease, border-color var(--fast) ease, background-color var(--fast) ease;
+  transition: color var(--fast) ease, border-color var(--fast) ease;
 }
 .chip:hover { color: var(--parchment); border-color: var(--line-strong); }
-.chip.active {
-  color: var(--saffron);
-  border-color: var(--saffron-dim);
-  background: var(--saffron-wash);
-}
-
+.chip.active { color: var(--saffron); border-color: currentColor; }
 .chip-count {
   font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: .72rem;
-  padding: 0 .4rem;
-  border-radius: 999px;
+  font-size: .76rem;
+  padding: .1rem .35rem;
+  border-radius: 5px;
   background: var(--ink-raised-2);
-  color: var(--muted);
 }
-.chip.active .chip-count { color: var(--saffron); background: rgba(232,163,61,.14); }
-
-/* ================================================================== stats === */
-
-.stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: .75rem;
-  margin: 0 0 1.5rem;
-}
-
-.stat {
-  position: relative;
-  padding: 1rem 1.1rem .9rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--ink-raised);
-  box-shadow: var(--edge);
-  overflow: hidden;
-}
-
-.stat-label {
-  font-family: var(--font-mono);
-  font-size: .68rem;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.stat-value {
-  margin: .35rem 0 0;
-  font-family: var(--font-display);
-  font-size: 2.4rem;
-  line-height: 1;
-  color: var(--parchment);
-}
-/* `.tnum` must not pull the display numerals back to mono here. */
-.stat-value.tnum { font-family: var(--font-display); font-variant-numeric: tabular-nums lining-nums; }
-
-.stat.is-hot { border-color: var(--saffron-dim); background: linear-gradient(160deg, rgba(232,163,61,.1), transparent 60%), var(--ink-raised); }
-.stat.is-hot .stat-value { color: var(--saffron); }
-
-@media (max-width: 720px) {
-  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat-value { font-size: 2rem; }
-}
-
-/* =============================================================== job list === */
 
 .job-list {
   display: flex;
   flex-direction: column;
-  gap: .75rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-
+ul.job-list {
+  border-radius: var(--radius-lg);
+  background: var(--ink-raised);
+  border: 1px solid var(--line);
+}
 .job-row {
   position: relative;
   display: grid;
-  grid-template-columns: 54px minmax(0, 1fr) auto;
-  gap: 1rem;
+  grid-template-columns: 54px minmax(0, 1fr) clamp(8rem, 14vw, 11rem) auto;
+  gap: 1.1rem;
   align-items: center;
-  padding: .7rem 1rem .7rem .7rem;
-  background: var(--ink-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--edge);
-  transition: border-color var(--fast) ease, background-color var(--fast) ease;
+  padding: 1rem var(--panel-pad);
+  transition: background-color var(--fast) ease;
 }
-.job-row:hover { border-color: var(--line-strong); background: var(--ink-raised-2); }
+.job-row + .job-row { border-top: 1px solid var(--line); }
+.job-row:first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.job-row:last-child { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+.job-row:hover { background: var(--ink-raised-2); }
 .job-row:has(.job-link:focus-visible) { outline: 2px solid var(--saffron); outline-offset: 2px; }
 
 .job-thumb {
   width: 54px;
   aspect-ratio: 9 / 16;
   background: var(--ink-sunken);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   border: 1px solid var(--line);
   color: var(--dim);
 }
-.job-thumb video,
-.job-thumb img {
+.job-thumb video, .job-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
 }
-
-/* colour comes from an inherited `.job-thumb` default, so adding a `.state--*`
-   modifier to this element wins without a compound selector */
-.job-thumb-glyph {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
+.job-thumb-glyph { display: flex; }
 
 .job-main {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: .35rem;
+  display: grid;
+  gap: .32rem;
 }
 
-.job-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-  flex-wrap: wrap;
-}
-
-/* The row's one link, stretched over the whole card by its ::after, so the
-   card opens from a click anywhere. The actions column is lifted above it. */
 .job-link {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: .95rem;
-  font-weight: 500;
+  font-size: 1.02rem;
+  font-weight: 600;
   color: var(--parchment);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.job-link::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-}
-.job-link:hover { color: var(--saffron); text-decoration: none; }
-.job-row:hover .job-link { color: var(--saffron); }
+.job-link::after { content: ""; position: absolute; inset: 0; }
+.job-row:hover .job-link { color: var(--saffron-bright); text-decoration: none; }
 
 .job-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: .2rem .9rem;
-  font-size: .8rem;
-  color: var(--muted);
-}
-.job-meta > span + span::before {
-  content: "·";
-  margin-inline-end: .9rem;
-  margin-inline-start: -.45rem;
-  color: var(--dim);
-}
-
-.job-msg {
+  gap: .1rem 1rem;
   font-size: .82rem;
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.job-msg.is-error { color: var(--clay); }
-
-.job-hint {
+.job-hint, .job-msg {
   font-size: .86rem;
-  color: var(--parchment);
-  opacity: .82;
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* a title in the other language still starts under the name above it */
   text-align: match-parent;
 }
+.job-msg.is-error { color: var(--clay); white-space: normal; }
 
+.job-progress {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: .4rem;
+  min-width: 0;
+}
+.job-progress .strip { width: 100%; }
 .job-actions {
   position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: .4rem;
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
+.job-delete:hover:not(:disabled) { color: var(--clay); background: var(--clay-wash); }
+.job-go { color: var(--muted); pointer-events: none; }
+.job-row:hover .job-go { color: var(--saffron); }
 
-/* Deleting is rare and final, so the button stays quiet until it is aimed at. */
-.job-delete:hover:not(:disabled) { color: var(--clay); border-color: var(--clay); background: rgba(210,100,75,.1); }
-
-.job-go {
-  color: var(--dim);
-  margin-inline-start: .25rem;
-  transition: transform var(--base) var(--ease-out), color var(--fast) ease;
-}
-.job-row:hover .job-go { color: var(--saffron); transform: translateX(3px); }
-
-@media (max-width: 560px) {
+@media (max-width: 760px) {
+  .page-head:has(.library-search) .page-actions, .library-search { width: 100%; }
+  .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin-bottom: 1rem; }
   .job-row {
-    grid-template-columns: 48px minmax(0, 1fr);
-    grid-template-areas:
-      "thumb main"
-      "actions actions";
-    gap: .75rem;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "thumb main main" "thumb progress actions";
+    gap: .6rem .9rem;
+    padding: .95rem;
   }
-  .job-thumb   { grid-area: thumb; width: 48px; }
-  .job-main    { grid-area: main; }
-  .job-actions { grid-area: actions; justify-content: flex-start; }
-  .job-go      { margin-inline-start: auto; }
+  .job-thumb { grid-area: thumb; align-self: start; width: 48px; }
+  .job-main { grid-area: main; }
+  .job-actions { grid-area: actions; justify-content: end; }
+  .job-progress { grid-area: progress; }
+  .job-go { display: none; }
+  .job-meta { gap: .15rem .65rem; }
+  .chips { column-gap: 1rem; }
 }
-
-:lang(ar) .stat-label { font-family: var(--font-ar); letter-spacing: 0; text-transform: none; font-size: .8rem; }
-/* The hover nudge must keep the RTL mirror, or the arrow flips back. */
-[dir="rtl"] .job-row:hover .job-go { transform: scaleX(-1) translateX(3px); }
-
-/* The title is the video's file name now — a person's word, not an id — so it
-   sets in the UI face; the id follows in the meta line for anyone who needs it. */
-.job-link { font-family: var(--font-ui); font-size: 1rem; font-weight: 600; }
+@media (max-width: 450px) {
+  .chips { display: none; }
+  .library-filter {
+    display: grid;
+    align-items: center;
+    gap: .35rem .75rem;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+    margin-bottom: 1rem;
+  }
+  .library-filter select { font-size: .85rem; }
+  .job-row { grid-template-areas: "thumb main main" "progress progress actions"; }
+  .job-progress { gap: .25rem; }
+}
+@media (max-width: 360px) {
+  .job-row { grid-template-areas: "thumb main main" "progress progress progress" "actions actions actions"; }
+  .job-progress { flex-direction: row; align-items: center; gap: .65rem; }
+  .job-progress .state { flex: 1 0 auto; max-width: 70%; }
+}

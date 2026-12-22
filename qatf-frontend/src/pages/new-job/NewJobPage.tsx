@@ -216,7 +216,7 @@ export default function NewJobPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow={tn.eyebrow} title={tn.title} lede={isPromo ? p.lede : tn.lede} />
+      <PageHeader title={tn.title} lede={isPromo ? p.lede : tn.lede} />
       <HealthBanner />
 
       <div className="compose">
@@ -259,7 +259,7 @@ export default function NewJobPage() {
                     <Icon name={s.icon} size={20} />
                   </span>
                   <span className="source-title">{sourceText[s.key].title}</span>
-                  <span className="source-body">{sourceText[s.key].body}</span>
+                  <span className="visually-hidden">{sourceText[s.key].body}</span>
                 </button>
               ))}
             </div>

@@ -1,4 +1,20 @@
-import type { FetchProgressModel, JobState } from "../api/types";
+import type { FetchProgressModel, JobState, WordModel } from "../api/types";
+
+/** Group a long transcript for reading. Retain original indices so suggestions,
+ * manual edits and undo always address the exact same words. */
+export function transcriptParagraphs(words: readonly WordModel[]): number[][] {
+  const paragraphs: number[][] = [];
+  let line: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (!line.length || line.length >= 65 || words[i].start - words[i - 1].end >= 1.5 ||
+        (line.length >= 24 && /[.?!؟…]$/.test(words[i - 1].text))) {
+      line = [];
+      paragraphs.push(line);
+    }
+    line.push(i);
+  }
+  return paragraphs;
+}
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;

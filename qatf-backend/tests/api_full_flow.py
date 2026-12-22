@@ -89,6 +89,17 @@ st, spec = call("GET", "/openapi.json")
 check("GET /openapi.json -> 200", st == 200)
 ops = [(p, m) for p, item in spec["paths"].items() for m in item]
 check("every endpoint registered", len(ops) >= 14, f"{len(ops)} operations")
+check("publishing contract registered", {
+    ("/publishing/youtube", "get"), ("/publishing/youtube", "delete"),
+    ("/publishing/youtube/connect", "post"), ("/publishing/youtube/callback", "post"),
+    ("/publishing/jobs/{job_id}", "get"), ("/publishing/jobs/{job_id}", "post"),
+} <= set(ops))
+# This suite never links a real channel or uploads anything. The write path
+# runs in smoke_publishing.py with a fake Google transport.
+st, linked = call("GET", "/publishing/youtube")
+check("no credentials or channel shared with an anonymous caller",
+      st == 200 and set(linked) == {"channel", "configured", "redirect_uri"}
+      and linked["channel"] is None)
 opts = spec["components"]["schemas"]["JobOptions"]["properties"]
 check("reframe offers track", "track" in json.dumps(opts["reframe"]))
 check("track_tier offered", "track_tier" in opts)
@@ -205,6 +216,8 @@ j = wait(jid, {"done", "failed"})
 check("render completed", j["state"] == "done", str(j.get("error"))[:200])
 outs = j.get("outputs") or []
 check("clip produced", len(outs) >= 1, str(outs))
+check("a fresh render has an id and has not been published",
+      bool(j.get("render_id")) and call("GET", f"/publishing/jobs/{jid}") == (200, []))
 if outs:
     name = outs[0]["name"] if isinstance(outs[0], dict) else outs[0]
     check("size recorded on the record",

@@ -6,14 +6,13 @@
   display: inline-flex;
   align-items: center;
   gap: .45rem;
-  padding: .22rem .65rem .22rem .55rem;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  font-size: .76rem;
+  padding: .22rem .55rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: .8rem;
   font-weight: 500;
   color: var(--muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .state-dot {
@@ -25,48 +24,18 @@
 }
 
 .state--running { color: var(--sky); }
-.state--running .state-dot { animation: pulse 2.4s ease-in-out infinite; }
 .state--planned { color: var(--saffron); }
 .state--done { color: var(--sabr); }
 .state--failed { color: var(--clay); }
 .state--cancelled { color: var(--muted); }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1;  box-shadow: 0 0 0 0 rgba(124,156,192,.5); }
-  50%      { opacity: .6; box-shadow: 0 0 0 4px rgba(124,156,192,0); }
-}
-@keyframes pulse-clay {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(210,100,75,.5); }
-  50%      { box-shadow: 0 0 0 5px rgba(210,100,75,0); }
-}
-
-/* =============================================================== surfaces === */
-/* Three levels, deliberately not one recipe:
-   FLAT   — the primary content of a page sits directly on the ground with no
-            box of its own: `.clip`. Nothing frames the thing the reader came for.
-   RAISED — `--ink-raised` + a `--line` hairline + a 1px top highlight for
-            secondary and meta blocks: `.card`, `.fieldset`, `.group`,
-            `.job-row`, `.stat`, `.words`.
-   DASHED — `.empty` and `.dropzone`, which are invitations rather than content.
-   `--shadow` belongs to elements that genuinely float over content: the sticky
-   bar and the toast stack. It is not a decoration for resting surfaces. */
-
 .card {
   background: var(--ink-raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--edge);
-  padding: 1.25rem 1.4rem;
+  padding: var(--panel-pad);
   margin: 1.25rem 0;
   min-width: 0;
-}
-
-/* The one card on a page that leads somewhere — a saffron hairline on top. */
-.card-feature {
-  background:
-    linear-gradient(180deg, rgba(232,163,61,.06), transparent 40%),
-    var(--ink-raised);
-  border-top-color: var(--saffron-dim);
 }
 
 .card-head {
@@ -89,7 +58,7 @@
 
 .card-sub {
   margin: 0;
-  font-size: .8rem;
+  font-size: .86rem;
   color: var(--muted);
 }
 
@@ -121,7 +90,7 @@
 
 .empty-hero {
   padding: 4rem 1.5rem;
-  background: radial-gradient(360px 200px at 50% 0%, rgba(232,163,61,.08), transparent 70%);
+  background: var(--ink-raised);
 }
 
 .empty-icon {

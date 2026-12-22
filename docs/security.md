@@ -3,8 +3,8 @@
 What this system trusts, where it stops trusting, and what it does not defend
 against.
 
-The short version: **the API has no authentication of its own.** Everything below
-assumes something in front of it decides who may call it. Read
+**The API has no general user authentication.** Publishing requires a separate
+browser grant. Everything below assumes something in front of the API decides who may call it. Read
 [Deploying it](#deploying-it) before exposing a port.
 
 ---
@@ -30,6 +30,20 @@ same treatment.
 ---
 
 ## Boundaries and where they are enforced
+
+For [YouTube publishing](youtube.md), only the operator sets the Google client
+and UI origin. Writes check the exact Origin. OAuth uses state and PKCE with
+a short-lived HttpOnly cookie. The server encrypts the grant with Fernet,
+stores the ciphertext and a key digest in SQLite, and puts the random key in
+an HttpOnly SameSite=Strict cookie scoped to `/api/publishing`. The cookie
+requires Secure on HTTPS. Treat the browser profile as a credential. Cookies
+are shared across ports on the same host, so use a dedicated trusted host.
+Keep OAuth callback query strings out of logs on any additional proxy.
+
+The worker checks the channel again before transfer. It only sends the file
+to an HTTPS YouTube upload session on an allowed Google host. Upload receipts
+are scoped to the channel and job. Job records, files and other server settings
+remain shared. Use a trusted single-operator deployment.
 
 | Boundary | Enforced in | What it stops |
 | --- | --- | --- |

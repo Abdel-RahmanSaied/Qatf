@@ -185,6 +185,7 @@ export function deviceKind(device: string | null | undefined): "gpu" | "cpu" | n
 }
 
 const PROVIDERS = new Map([
+  ["codex", "OpenAI Codex"],
   ["anthropic", "Anthropic"],
   ["openai", "OpenAI"],
   ["openai-legacy", "OpenAI (older models)"],

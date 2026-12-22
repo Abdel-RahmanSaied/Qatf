@@ -33,9 +33,11 @@ from ..core.dotenv import find_and_load
 from ..core.errors import FFmpegNotFound, QatfError
 from ..core.utils import log, prime_ffmpeg_probe
 from ..jobs import JobStore
+from ..jobs.publishing import Publishing
 from ..pipeline.encode import resolve_encoder
 from ..pipeline.motion import prime_probe as prime_motion_probe
 from ..pipeline.textlayout import prime_pill_probe
+from ..pipeline.youtube import YouTube
 from . import routers
 from .deps import describe_errors
 from .schemas import ErrorResponse
@@ -164,6 +166,12 @@ subclass, so anything else escaping the pipeline was not thought through.
 
 TAGS = [
     {
+        "name": "publishing",
+        "description": "Link a channel from the UI, then explicitly upload or schedule "
+                       "a rendered file. Browser cookies are scoped to /api/publishing "
+                       "on the configured UI origin. Rendering alone never publishes.",
+    },
+    {
         "name": "meta",
         "description": "Readiness and capability reporting. Call `/healthz` "
                        "**before** submitting work — it is the only place that "
@@ -216,6 +224,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.store = JobStore(settings.data_dir, max_workers=settings.workers,
                                    settings=settings)
+        app.state.publishing = Publishing(app.state.store)
+        app.state.youtube = YouTube(settings)
         # Probing ffmpeg spawns a process. Do it once here so no request ever
         # pays for it — /healthz is polled far harder than anything else and
         # measured p99 > 1s when it probed inline. See core.utils.
@@ -229,8 +239,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # And the motion service, a network call that can take its whole
         # timeout: primed here, then served stale while refreshing.
         prime_motion_probe(settings.motion_url)
-        yield
-        app.state.store.shutdown()
+        try:
+            yield
+        finally:
+            app.state.publishing.pool.shutdown(wait=True)
+            app.state.store.shutdown()
 
     app = FastAPI(
         title="qatf",

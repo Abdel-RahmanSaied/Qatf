@@ -18,6 +18,7 @@ from ..core.errors import ProviderNotConfigured
 from .base import Capabilities
 from .claude import DEFAULT_MODEL as CLAUDE_DEFAULT
 from .claude import ClaudeProvider
+from .codex import CodexProvider
 from .openai_compat import OllamaProvider, OpenAICompatProvider
 
 
@@ -51,6 +52,11 @@ _GPT4 = Capabilities(
 FALLBACK_MODEL = CLAUDE_DEFAULT
 
 PRESETS: dict[str, Preset] = {
+    "codex": Preset(
+        key="codex", factory=CodexProvider, model="auto",
+        caps=Capabilities(json_schema=True, effort=True), needs_key=False,
+        note="Codex CLI. Run codex login --device-auth in the backend first.",
+    ),
     "anthropic": Preset(
         key="anthropic", factory=ClaudeProvider, model=CLAUDE_DEFAULT,
         caps=Capabilities(json_schema=True, json_object=True, effort=True,

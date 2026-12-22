@@ -89,8 +89,8 @@ span.tnum { font-size: .93em; }
 :lang(ar) .card-title,
 :lang(ar) .empty-title,
 :lang(ar) .stat-value { font-weight: 600; letter-spacing: 0; }
-:lang(ar) .page-title { font-size: clamp(1.9rem, 3.6vw, 2.6rem); line-height: 1.25; }
-:lang(ar) .brand-tag { font-style: normal; font-size: .9rem; }
+:lang(ar) .page-title { font-size: clamp(1.65rem, 3.2vw, 2.15rem); line-height: 1.4; }
+:lang(ar) .card-title { font-size: 1.2rem; line-height: 1.5; }
 
 /* Letter-spacing pulls Arabic letters apart and breaks their joins, and there
    is no uppercase. Every label that is spaced-out mono in English becomes
@@ -104,9 +104,6 @@ span.tnum { font-size: .93em; }
   letter-spacing: 0;
   text-transform: none;
 }
-:lang(ar) .eyebrow { font-size: .8rem; }
-:lang(ar) .state { font-size: .78rem; }
-:lang(ar) th { font-size: .78rem; }
 
 /* Arrows point along the reading direction. */
 [dir="rtl"] .icon-dir { transform: scaleX(-1); }

@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 #: Bumped whenever `_MIGRATIONS` grows. Stored in `PRAGMA user_version`.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 #: Milliseconds a writer waits for a competing writer before raising. Without
 #: it, two threads writing at once surface as `database is locked` rather than
@@ -138,9 +138,32 @@ CREATE TABLE IF NOT EXISTS settings (
 # `imported` row with kind='spelling'.)
 _SCHEMA_V6 = "ALTER TABLE word_edits ADD COLUMN made_by TEXT NOT NULL DEFAULT 'hand';"
 
+# Grants are encrypted with a key kept out of this database. A receipt belongs
+# to one render, even if the next render reuses the exact same MP4 name.
+_SCHEMA_V7 = """
+CREATE TABLE publishing_grants (
+  session_hash TEXT PRIMARY KEY,
+  encrypted    BLOB NOT NULL,
+  expires      INTEGER NOT NULL
+);
+CREATE TABLE publications (
+  job_id      TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  render_id   TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  platform    TEXT NOT NULL,
+  channel_id  TEXT NOT NULL,
+  state       TEXT NOT NULL,
+  privacy     TEXT NOT NULL,
+  publish_at  TEXT,
+  remote_id   TEXT,
+  error       TEXT,
+  PRIMARY KEY (job_id, render_id, name, platform, channel_id)
+);
+"""
+
 #: index -> the SQL that takes the schema from that version to the next.
 _MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5,
-               _SCHEMA_V6]
+               _SCHEMA_V6, _SCHEMA_V7]
 
 _local = threading.local()
 

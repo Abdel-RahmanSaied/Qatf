@@ -3,6 +3,7 @@ import { clearSetting, getSettings, health, updateSettings } from "../../api/cli
 import type { ProviderInfo, SettingItem } from "../../api/types";
 import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
+import { YouTubeSettings } from "../../components/YouTubeSettings";
 import { useI18n } from "../../i18n/I18nProvider";
 import { problemText, providerName } from "../../lib/display";
 import { EFFORTS, choices, groupSettings, numberOk, settingKind, toPatch } from "../../lib/settings";
@@ -74,6 +75,13 @@ export default function SettingsPage() {
   function change(item: SettingItem, next: string) {
     setDraft((d) => {
       const copy = { ...d };
+      if (item.key === "llm_provider" && (next === "codex" || d[item.key] === "codex")) {
+        for (const field of items ?? []) {
+          if (!["llm_model", "llm_base_url"].includes(field.key)) continue;
+          if (next === "codex" && field.value) copy[field.key] = "";
+          else delete copy[field.key];
+        }
+      }
       if (next === (item.value ?? "").toString()) delete copy[item.key];
       else copy[item.key] = next;
       return copy;
@@ -126,6 +134,7 @@ export default function SettingsPage() {
     const bad = changed && kind === "number" && !numberOk(value);
     const help =
       bad ? ts.numberBad
+      : item.key === "llm_provider" && value === "codex" ? ts.codexHint
       : item.key === "llm_provider" && changed ? ts.providerHint
       : item.key === "llm_model" && usualModel ? ts.modelDefault(usualModel)
       : ts.help[item.key];
@@ -200,7 +209,7 @@ export default function SettingsPage() {
     );
   }
 
-  const header = <PageHeader eyebrow={ts.eyebrow} title={ts.title} lede={ts.lede} />;
+  const header = <PageHeader title={ts.title} lede={ts.lede} />;
 
   if (!items) {
     return (
@@ -222,10 +231,7 @@ export default function SettingsPage() {
     <div className="page">
       {header}
 
-      <div className="banner banner-info">
-        <Icon name="info" />
-        <span>{ts.keysNote}</span>
-      </div>
+      <YouTubeSettings />
 
       {error && (
         <div className="banner banner-error" role="alert">
@@ -236,6 +242,7 @@ export default function SettingsPage() {
 
       <section className="card settings" aria-labelledby="settings-ai">
         <h2 className="card-title settings-title" id="settings-ai">{ts.groupAi}</h2>
+        <p className="card-sub">{ts.keysNote}</p>
         {main.map((item) => row(item, false))}
       </section>
 
@@ -244,6 +251,7 @@ export default function SettingsPage() {
           <summary>
             <span className="card-title">{ts.groupMore}</span>
             <span className="settings-more-sub">{ts.moreSub}</span>
+            <Icon name="chevron" size={16} />
           </summary>
           {more.map((item) => row(item, true))}
         </details>

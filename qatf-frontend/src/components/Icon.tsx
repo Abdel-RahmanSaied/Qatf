@@ -5,7 +5,7 @@ import {
   ArrowUp01Icon, AudioWave01Icon, Cancel01Icon, Clock01Icon, Delete02Icon,
   Download04Icon, Edit02Icon, Film01Icon, Folder01Icon, GlobalIcon, Home01Icon,
   Image01Icon, InformationCircleIcon, Link01Icon, PauseIcon, Scissor01Icon,
-  SlidersHorizontalIcon, SparklesIcon, StopCircleIcon, SubtitleIcon, Tick02Icon,
+  Search01Icon, SlidersHorizontalIcon, SparklesIcon, StopCircleIcon, SubtitleIcon, Tick02Icon,
   UndoIcon, Upload01Icon, Video01Icon,
 } from "@hugeicons/core-free-icons";
 
@@ -18,6 +18,7 @@ import {
  * stands alone and means something. */
 const ICONS = {
   plus: Add01Icon,
+  search: Search01Icon,
   home: Home01Icon,
   video: Video01Icon,
   settings: SlidersHorizontalIcon,

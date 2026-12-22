@@ -59,6 +59,8 @@ api = [
     "uvicorn[standard]>=0.30",
     "python-multipart>=0.0.9",
     "pydantic>=2.7",
+    # Encrypt publishing grants at rest. The browser holds the per-session key.
+    "cryptography>=43",
 ]
 # stage 3 providers — install the one you use
 anthropic = ["anthropic>=0.40"]
