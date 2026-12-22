@@ -243,6 +243,17 @@ def _check_length(seconds: float) -> None:
                             "shorten a piece or leave one out")
 
 
+#: The longest each text the service is sent may be. The accents have none: what is
+#: sent of one is a run of its own text, never longer than that.
+_TEXT_LIMITS = {
+    "hook": K.PROMO_HOOK_MAX,
+    "badge": K.PROMO_BADGE_MAX,
+    "cta": K.PROMO_CTA_MAX,
+    "episode_title": K.PROMO_TITLE_MAX,
+    "series": K.PROMO_SERIES_MAX,
+}
+
+
 def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
                      handle: str | None) -> None:
     """Raise `PromoNotReady` when the plan cannot become a promo in full. A piece is
@@ -262,6 +273,10 @@ def check_renderable(plan: PromoPlan, words: list[Word], *, series: str | None,
     if sum(p.beat for p in plan.pieces) > 1:
         raise PromoNotReady("only one piece can be the beat")
     _check_length(promo.total_seconds(plan.pieces) + sum(holds_for(plan.pieces)))
+    for name, limit in _TEXT_LIMITS.items():
+        text = (series or "").strip() if name == "series" else getattr(plan, name)
+        if len(text) > limit:
+            raise PromoNotReady(f"the promo's {name} is longer than {limit} characters")
     if plan.length_label and not _LENGTH_LABEL.fullmatch(plan.length_label):
         raise PromoNotReady("the length label must look like 9:03 or 1:02:03, "
                             "or be left empty")

@@ -12,10 +12,14 @@ another, is kept and says so in `problem`, and a person decides.
 
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import replace
+from pathlib import Path
 
 from ..core.constants import PROMO_LABELS, PROMO_SLACK, QUOTE_WINDOW, SNAP_LEAD
-from ..core.types import Clip, Piece, PromoDraft, Word
+from ..core.errors import PromoNotReady
+from ..core.types import Clip, Piece, PromoDraft, PromoPlan, Word, promo_from_dict
 from ..core.utils import log
 from . import cuts, emphasis
 
@@ -176,3 +180,85 @@ def default_texts(direction: str) -> dict[str, str]:
     """The promo's editable lines, before anybody edits them."""
     labels = PROMO_LABELS["rtl" if direction == "rtl" else "ltr"]
     return {key: labels[key] for key in ("badge", "cta", "cta_accent")}
+
+
+#: Every text a plan file holds. All are asked for: without its badge or its last
+#: line a promo no longer says where the episode is.
+_FILE_TEXTS = ("hook", "hook_accent", "badge", "cta", "cta_accent", "episode_title",
+               "length_label")
+
+
+def _is_text(value) -> bool:
+    """Text that can be written out again: JSON can hold half of a character pair."""
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_time(value) -> bool:
+    if value is None:
+        return True
+    # A bool is an int to Python.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:                   # an int no float can hold
+        return False
+
+
+def _check_file_piece(number: int, piece) -> None:
+    if not isinstance(piece, dict):
+        raise PromoNotReady(f"piece {number} in the plan file is not an object")
+    for key in ("start", "end"):
+        if key not in piece:
+            raise PromoNotReady(f'piece {number} has no "{key}"')
+        if not _is_time(piece[key]):
+            raise PromoNotReady(f'piece {number}: "{key}" must be a number of seconds, '
+                                "0 or more, or null")
+    start, end = piece["start"], piece["end"]
+    if start is not None and end is not None and end <= start:
+        raise PromoNotReady(f"piece {number} ends before it starts")
+    for key in ("quote", "role"):
+        if not _is_text(piece.get(key, "")):
+            raise PromoNotReady(f'piece {number}: "{key}" must be text')
+    if not isinstance(piece.get("beat", False), bool):
+        raise PromoNotReady(f'piece {number}: "beat" must be true or false')
+
+
+def read_plan(path: Path) -> PromoPlan:
+    """A plan file a person may have edited, or `PromoNotReady` saying what is wrong
+    with it, by field and never by value.
+
+    Its times are still guesses: `replan_promo` has to cut them on the words. What
+    can be saved but not drawn is left to `promo_render.check_renderable`."""
+    try:
+        # `-sig`, because editors on Windows can put a byte order mark in front.
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError:
+        raise PromoNotReady("the plan file could not be read") from None
+    except UnicodeDecodeError:
+        raise PromoNotReady("the plan file is not UTF-8 text") from None
+    except json.JSONDecodeError as exc:
+        raise PromoNotReady(f"the plan file is not valid JSON (line {exc.lineno})") from None
+    except (ValueError, RecursionError):    # too many digits, or nested too deep
+        raise PromoNotReady("the plan file is not valid JSON") from None
+    if isinstance(data, list):
+        raise PromoNotReady("the plan file is a plan for clips, not for a promo")
+    if not isinstance(data, dict):
+        raise PromoNotReady("the plan file is not a promo plan")
+    for key in ("pieces", *_FILE_TEXTS):
+        if key not in data:
+            raise PromoNotReady(f'the plan file has no "{key}"')
+    if not isinstance(data["pieces"], list):
+        raise PromoNotReady('"pieces" must be a list in the plan file')
+    for number, piece in enumerate(data["pieces"], 1):
+        _check_file_piece(number, piece)
+    for key in _FILE_TEXTS:
+        if not _is_text(data[key]):
+            raise PromoNotReady(f'"{key}" must be text in the plan file')
+    return promo_from_dict(data)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..core.constants import MAX_THUMBNAIL_BYTES, THUMBNAIL_BOX
 from ..core.errors import CommandFailed, ThumbnailInvalid, UploadTooLarge
-from ..core.utils import run
+from ..core.utils import log, run
 
 #: The one name a stored thumbnail has, next to the job's source video.
 NAME = "thumbnail.jpg"
@@ -106,6 +106,35 @@ def store(data: bytes, source_dir: Path) -> Path:
         raw.unlink(missing_ok=True)
         made.unlink(missing_ok=True)
     return dest
+
+
+def store_file(path: Path, source_dir: Path) -> Path:
+    """`store` for a file on this machine, which is only ever read."""
+    if path.resolve() == (source_dir / NAME).resolve():
+        return source_dir / NAME            # already ours: encoding it again only costs quality
+    try:
+        with path.open("rb") as f:
+            data = f.read(MAX_THUMBNAIL_BYTES + 1)
+    except OSError:
+        raise ThumbnailInvalid("the thumbnail could not be read") from None
+    return store(data, source_dir)
+
+
+def keep_fetched(picture: Path, source_dir: Path) -> None:
+    """Store our own copy of the picture stage 0 fetched, unless a person has already
+    chosen one, and delete the original either way.
+
+    A promo does without a thumbnail, so nothing here is a failure."""
+    try:
+        if path_for(source_dir) is None:
+            store_file(picture, source_dir)
+    except (ThumbnailInvalid, UploadTooLarge, OSError) as exc:
+        log(f"      the video's thumbnail was not used: {type(exc).__name__}: {exc}")
+    finally:
+        try:
+            picture.unlink(missing_ok=True)
+        except OSError as exc:
+            log(f"      the fetched thumbnail was not deleted: {type(exc).__name__}")
 
 
 def path_for(source_dir: Path) -> Path | None:

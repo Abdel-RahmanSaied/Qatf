@@ -13,11 +13,13 @@ from pathlib import Path
 
 from .. import pipeline
 from ..core.config import get_settings
-from ..core.errors import QatfError
-from ..core.types import clips_from_dicts, clips_to_dicts
-from ..core.utils import log, probe_video, ts_human
+from ..core.constants import PROMO_END_SECONDS, PROMO_OUTPUT
+from ..core.errors import PromoNotReady, QatfError
+from ..core.types import Word, clips_from_dicts, clips_to_dicts, promo_to_dict
+from ..core.utils import log, probe_duration, probe_video, ts_human
 from ..llm import provider_from_settings
 from ..llm.presets import resolve_model
+from .parser import build_parser
 
 
 def preflight(args: argparse.Namespace) -> str | None:
@@ -38,7 +40,7 @@ def preflight(args: argparse.Namespace) -> str | None:
             return str(exc)
     elif not Path(args.video).exists():
         return f"no such file: {args.video}"
-    if args.min_len > args.max_len:
+    if not args.promo and args.min_len > args.max_len:
         return f"--min-len ({args.min_len}) is greater than --max-len ({args.max_len})"
     if args.plan and not args.plan.exists():
         return f"no such plan: {args.plan}"
@@ -72,6 +74,8 @@ def preflight(args: argparse.Namespace) -> str | None:
             pipeline.detect.probe_detector(args.track_tier)
         except QatfError as exc:
             return str(exc)
+    if args.promo:
+        return _promo_preflight(args)
     if args.finish == "template" and (problem := _finish_preflight(args)):
         return problem
     if not args.no_captions and (note := pipeline.font_warning(
@@ -95,28 +99,36 @@ def preflight(args: argparse.Namespace) -> str | None:
     return None
 
 
+def _motion_root_problem(args: argparse.Namespace, flag: str) -> str | None:
+    """Why what `flag` asks for could never be drawn, or None.
+
+    The motion service reads and writes files under `QATF_MOTION_ROOT` and nowhere
+    else, so an `-o` outside it would fail at every render, after the transcription.
+    Resolved FIRST and compared SECOND, so a symlink or a `..` cannot get past it.
+    The message names the setting and never a path."""
+    root = get_settings().motion_root
+    if root is None:
+        return (f"{flag} needs QATF_MOTION_ROOT: the folder the motion "
+                "service reads and writes")
+    out = args.out.resolve()
+    if out != root and root not in out.parents:
+        return (f"{flag} needs -o inside QATF_MOTION_ROOT: the motion "
+                "service cannot read or write anywhere else")
+    return None
+
+
 def _finish_preflight(args: argparse.Namespace) -> str | None:
     """The checks a Finished run (`--finish template`) makes before any stage.
 
-    A refusal when the run could never work: the motion service reads and writes
-    files under `QATF_MOTION_ROOT` and nowhere else, so an `-o` outside it would
-    fail at every clip, after the transcription. Resolved FIRST and compared
-    SECOND, so a symlink or a `..` cannot get past it. The message names the
-    setting and never a path.
+    A refusal when the run could never work: see `_motion_root_problem`.
 
     An unreachable service is a WARNING and the run goes on as captions-only —
     the `font_warning` policy: there is a correct, verified alternative. Probed
     live, once, here, and the answer is kept on `args.finish_fallback` for `run`
     to use, so the route is decided in one place and the warning is said once."""
+    if problem := _motion_root_problem(args, "--finish template"):
+        return problem
     settings = get_settings()
-    root = settings.motion_root
-    if root is None:
-        return ("--finish template needs QATF_MOTION_ROOT: the folder the motion "
-                "service reads and writes")
-    out = args.out.resolve()
-    if out != root and root not in out.parents:
-        return ("--finish template needs -o inside QATF_MOTION_ROOT: the motion "
-                "service cannot read or write anywhere else")
     args.finish_fallback = ""
     if not settings.motion_url:
         args.finish_fallback = "QATF_MOTION_URL is not set"
@@ -125,6 +137,57 @@ def _finish_preflight(args: argparse.Namespace) -> str | None:
     if args.finish_fallback:
         log(f"      WARNING {args.finish_fallback}, so the clips will be rendered "
             f"without the finished look")
+    return None
+
+
+#: The options that shape clips and mean nothing to a promo.
+CLIP_OPTIONS = {
+    "clips": "--clips", "min_len": "--min-len", "max_len": "--max-len",
+    "finish": "--finish", "music": "--no-music", "font": "--font",
+    "per_line": "--per-line", "caption_style": "--caption-style",
+    "no_captions": "--no-captions", "ten_bit": "--10bit",
+}
+
+
+def _promo_preflight(args: argparse.Namespace) -> str | None:
+    """The checks a promo makes before any stage. The plan file is read here, and kept
+    on `args.promo_plan` for `run`.
+
+    Unlike a Finished clip a promo has nothing to fall back to, so a service that is
+    not there is a refusal. `--plan-only` draws nothing and does not ask about it."""
+    if problem := _motion_root_problem(args, "--promo"):
+        return problem
+    made = args.out / PROMO_OUTPUT
+    if not pipeline.is_url(args.video) and made.exists() and made.samefile(args.video):
+        return f"the promo would be written over the video itself, {made}: choose another -o"
+    if args.thumbnail and not args.thumbnail.is_file():
+        return f"no such thumbnail: {args.thumbnail}"
+    args.promo_plan = None
+    if args.plan:
+        try:
+            args.promo_plan = pipeline.promo.read_plan(args.plan)
+        except QatfError as exc:
+            return f"{args.plan}: {exc}"
+        if args.episode_title is not None:
+            log("      NOTE --episode-title is not used with --plan: the plan file "
+                "holds the title")
+    defaults = build_parser()
+    # Typed at its default value, an option cannot be told from one left out.
+    if unused := [flag for name, flag in CLIP_OPTIONS.items()
+                  if getattr(args, name) != defaults.get_default(name)]:
+        log(f"      NOTE a promo does not use {', '.join(unused)}")
+    if args.plan_only:
+        return None
+    if not (args.plan or pipeline.is_url(args.video)
+            or args.episode_title or args.series or args.channel_handle):
+        return ("a promo's end card needs something to look for: add --episode-title, "
+                "--series or --channel-handle")
+    url = get_settings().motion_url
+    if not url:
+        return "--promo needs QATF_MOTION_URL: the motion service that draws it"
+    if not pipeline.motion.prime_probe(url):
+        return ("the motion service is not ready, and a promo cannot be made without "
+                "it. Start it, or add --plan-only to choose the pieces now")
     return None
 
 
@@ -139,6 +202,93 @@ def report_spelling(done: dict) -> None:
         + (f" — {done['note']}" if done.get("note") else ""))
 
 
+#: What a piece's `problem` means to the person reading the list.
+PIECE_PROBLEMS = {
+    "unmatched": "UNMATCHED: not found in the transcript, so it has no times",
+    "overlap": "OVERLAP: repeats part of an earlier piece",
+}
+
+
+def report_promo(plan, words: list[Word]) -> None:
+    """Print the plan as the person deciding about it needs it."""
+    log(f"      hook: {plan.hook}")
+    for number, p in enumerate(plan.pieces, 1):
+        placed = p.start is not None and p.end is not None
+        where = (f"{ts_human(p.start)}-{ts_human(p.end)} ({p.end - p.start:4.1f}s)"
+                 if placed else "not placed")
+        text = pipeline.promo.piece_text(p, words) if placed else p.quote
+        log(f"      {number}. {where}  {' '.join(text.split())}"
+            + ("  [BEAT]" if p.beat else "")
+            + (f"  [{PIECE_PROBLEMS.get(p.problem, p.problem)}]" if p.problem else ""))
+    log(f"      {pipeline.promo.total_seconds(plan.pieces):.1f}s of speech, then a "
+        f"{PROMO_END_SECONDS:g}s end card")
+
+
+def run_promo(args: argparse.Namespace, video: Path, work: Path, words: list[Word], *,
+              baseline: list[Word], scope: str, timing_source: str, fetched) -> int:
+    """Stages 3 to 5 of a promo. `baseline` is the words before any correction."""
+    settings = get_settings()
+    plan_path = args.out / "promo-plan.json"
+    if args.promo_plan is not None:
+        log(f"[3/5] reading the promo's plan from {args.plan}")
+        plan = pipeline.replan_promo(args.promo_plan, words, timing_source)
+    else:
+        log(f"[3/5] asking "
+            f"{resolve_model(settings.llm_provider, settings.llm_model)} for a promo")
+        plan = pipeline.plan_promo(
+            words, args.promo_seconds,
+            args.episode_title or (fetched.title if fetched else ""),
+            settings=settings, timing_source=timing_source)
+        seconds = (fetched.duration if fetched else None) or probe_duration(video)
+        if seconds:
+            plan.length_label = pipeline.promo.length_label(seconds)
+    if not plan.pieces:
+        log("the promo has no pieces")
+        return 1
+    log("[4/5] cut the pieces on word boundaries")
+    plan_path.write_text(
+        json.dumps(promo_to_dict(plan), indent=2, ensure_ascii=False), encoding="utf-8")
+
+    if not pipeline.edits.spelling_done(work, scope):
+        log("[4/5] checking the spelling")
+        report_spelling(pipeline.finish.spelling_pass(baseline, work, scope, settings))
+        words = pipeline.edits.apply(
+            copy.deepcopy(baseline), pipeline.edits.load(work, scope))[0]
+    report_promo(plan, words)
+
+    again = f"--promo --plan {plan_path}"
+    if args.plan_only:
+        log(f"\npromo plan written to {plan_path} — review, edit, then rerun with "
+            f"{again}\nThe plan holds the pieces and the texts only: give your other "
+            f"options again, such as --language, --series and --channel-handle")
+        return 0
+
+    thumbnail = pipeline.thumbnail.path_for(work / "source")
+    log("[5/5] rendering the promo"
+        + (f", with the thumbnail in {thumbnail}" if thumbnail else
+           ". It has no thumbnail, so its end card shows a frame of the promo"))
+    src = probe_video(video)
+    # Asked again: the transcription may have taken an hour.
+    pipeline.motion.prime_probe(settings.motion_url)
+    try:
+        made = pipeline.promo_render.render_promo(
+            video, plan, words, args.out, work,
+            root=settings.motion_root, url=settings.motion_url,
+            opts=pipeline.promo_render.PromoOptions(
+                mode=args.reframe, codec=args.codec, preset=args.preset, crf=args.crf,
+                resolution=args.resolution, series=args.series,
+                handle=args.channel_handle, timing_source=timing_source,
+                src=(int(src["width"]), int(src["height"])),
+                track_tier=args.track_tier),
+            thumbnail=thumbnail)
+    except PromoNotReady as exc:
+        log(f"the promo cannot be made: {exc}")
+        log(f"its plan is in {plan_path}: edit it, then rerun with {again}")
+        return 1
+    log(f"\ndone. {made}")
+    return 0
+
+
 def run(args: argparse.Namespace) -> int:
     if (problem := preflight(args)) is not None:
         log(problem)
@@ -148,6 +298,11 @@ def run(args: argparse.Namespace) -> int:
     work = args.out / ".work"
     work.mkdir(exist_ok=True)
 
+    if args.promo and args.thumbnail:
+        # Before the fetch, which keeps a picture that is already there, and before
+        # anything slow, because this can refuse it.
+        pipeline.thumbnail.store_file(args.thumbnail, work / "source")
+
     fetched = None
     video = Path(args.video)
     if pipeline.is_url(args.video):
@@ -156,8 +311,12 @@ def run(args: argparse.Namespace) -> int:
             + (" and its captions" if want_captions else ""))
         fetched = pipeline.fetch.download(
             args.video, work / "source",
-            language=args.language, want_captions=want_captions)
+            language=args.language, want_captions=want_captions,
+            want_thumbnail=args.promo)
         video = fetched.video
+        # It is deleted there, so be sure that it is not the video.
+        if fetched.thumbnail is not None and fetched.thumbnail != video:
+            pipeline.thumbnail.keep_fetched(fetched.thumbnail, work / "source")
         log(f"      {fetched.title!r} ({fetched.duration}s) -> {video.name}")
         if want_captions and fetched.captions is None:
             log("      no usable caption track — transcription will run")
@@ -234,10 +393,10 @@ def run(args: argparse.Namespace) -> int:
         log(f"      NOTE {note}")
 
     template = args.finish == "template"
-    # The text the two Finished passes read: after fixups and repair, BEFORE any
+    # The text the Finished and promo passes read: after fixups and repair, BEFORE any
     # correction. `edits.apply` writes into the words it is given, so this is its
     # own copy, and so is every list `reload_words` hands out.
-    baseline = copy.deepcopy(words) if template else None
+    baseline = copy.deepcopy(words) if template or args.promo else None
     scope = str(args.out.resolve())
 
     # per-word corrections, if someone has written any. Picked up from the work
@@ -252,6 +411,10 @@ def run(args: argparse.Namespace) -> int:
         log(f"      applied {applied} word corrections" +
             (f", {len(stale)} stale (transcript moved — re-check them)"
              if stale else ""))
+
+    if args.promo:
+        return run_promo(args, video, work, words, baseline=baseline, scope=scope,
+                         timing_source=transcript.timing_source, fetched=fetched)
 
     plan_path = args.out / "plan.json"
     # Derived from the transcript, not from a flag, so `--plan` re-snaps with

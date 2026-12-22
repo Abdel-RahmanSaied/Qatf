@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from ..core.constants import (
@@ -15,6 +16,10 @@ from ..core.constants import (
     FINISH_STYLES,
     HANDLE_PATTERN,
     PILL_FONT,
+    PROMO_SECONDS,
+    PROMO_SECONDS_RANGE,
+    PROMO_SERIES_MAX,
+    PROMO_TITLE_MAX,
     TRACK_TIERS,
 )
 from ..pipeline import DEVICES, REFRAME_MODES
@@ -33,6 +38,29 @@ def handle(value: str) -> str:
             "must be @ followed by 1 to 30 letters, digits, dots, dashes or "
             "underscores")
     return value
+
+
+def promo_seconds(value: str) -> int:
+    lo, hi = PROMO_SECONDS_RANGE
+    try:
+        seconds = int(value)
+    except ValueError:
+        seconds = lo - 1
+    if not lo <= seconds <= hi:
+        raise argparse.ArgumentTypeError(f"must be a whole number from {lo} to {hi}")
+    return seconds
+
+
+def one_line(limit: int) -> Callable[[str], str]:
+    """A text of a promo, by the rule the API has: one line, at most `limit` long."""
+    def check(value: str) -> str:
+        value = value.strip()
+        if len(value) > limit:
+            raise argparse.ArgumentTypeError(f"must be at most {limit} characters")
+        if value and value.splitlines() != [value]:
+            raise argparse.ArgumentTypeError("must be one line")
+        return value
+    return check
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -152,11 +180,33 @@ def build_parser() -> argparse.ArgumentParser:
                          "inside that root; an unreachable service falls back to "
                          "captions, with a warning.")
     ap.add_argument("--channel-handle", type=handle, default=None, metavar="@HANDLE",
-                    help="shown on the end card of a Finished clip")
+                    help="shown on the end card of a Finished clip or a promo")
     ap.add_argument("--no-music", dest="music", action="store_false",
                     help="leave the music bed out of a Finished clip")
+    ap.add_argument("--promo", action="store_true",
+                    help="make one vertical trailer of the whole video, promo.mp4, that "
+                         "sends people to it on YouTube, instead of clips. Drawn by the "
+                         "motion service: needs QATF_MOTION_URL and QATF_MOTION_ROOT, "
+                         "and -o inside that root. Its end card needs a title, a show "
+                         "name or a handle to look for.")
+    ap.add_argument("--promo-seconds", type=promo_seconds, default=PROMO_SECONDS,
+                    metavar="N",
+                    help="seconds of speech to aim for in a promo, before its end card "
+                         f"({PROMO_SECONDS_RANGE[0]}-{PROMO_SECONDS_RANGE[1]}, default "
+                         f"{PROMO_SECONDS})")
+    ap.add_argument("--episode-title", type=one_line(PROMO_TITLE_MAX), default=None,
+                    metavar="TEXT",
+                    help="the title on a promo's end card. Default: the one YouTube "
+                         "gives, for a URL")
+    ap.add_argument("--series", type=one_line(PROMO_SERIES_MAX), default=None,
+                    metavar="TEXT", help="the show's name, at the top of a promo")
+    ap.add_argument("--thumbnail", type=Path, default=None, metavar="FILE",
+                    help="the picture on a promo's end card: PNG, JPEG or WebP. Default: "
+                         "the video's own, for a URL, else a frame of the promo")
     ap.add_argument("--plan-only", action="store_true",
-                    help="transcribe + select, write plan.json, skip rendering")
+                    help="transcribe + select, write plan.json (promo-plan.json with "
+                         "--promo), skip rendering")
     ap.add_argument("--plan", type=Path, default=None,
-                    help="render this hand-edited plan.json instead of calling the model")
+                    help="render this hand-edited plan.json (promo-plan.json with "
+                         "--promo) instead of calling the model")
     return ap
