@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from ..core.arabic import token_key
@@ -132,26 +133,34 @@ def parse(raw: str, count: int) -> list[Pick]:
     return out
 
 
-def _tokens(text: str) -> list[str]:
+def tokens(text: str) -> list[str]:
     return [k for k in (token_key(t) for t in text.split()) if k]
 
 
-def find_phrase(words: list[Word], phrase: str) -> tuple[int, int] | None:
-    """First exact contiguous `token_key` match, as indexes into `words`.
+def is_shown(word: Word) -> bool:
+    """Blank words and words ending in a tatweel are not captioned."""
+    return bool(word.text.strip()) and not word.text.rstrip().endswith(TATWEEL)
 
-    Blank words and words ending in a tatweel are not captioned, so they are
-    skipped while matching — a phrase reads across them."""
-    want = _tokens(phrase)
+
+def phrase_matches(words: list[Word], phrase: str) -> Iterator[tuple[int, int]]:
+    """Every exact contiguous `token_key` match, in order, as indexes into `words`.
+
+    Words that are not captioned are skipped while matching — a phrase reads
+    across them. The one matcher for big lines and promo quotes."""
+    want = tokens(phrase)
     if not want:
-        return None
-    cand = [(i, token_key(w.text)) for i, w in enumerate(words)
-            if w.text.strip() and not w.text.rstrip().endswith(TATWEEL)]
+        return
+    cand = [(i, token_key(w.text)) for i, w in enumerate(words) if is_shown(w)]
     cand = [(i, k) for i, k in cand if k]
     n = len(want)
     for s in range(len(cand) - n + 1):
         if all(cand[s + j][1] == want[j] for j in range(n)):
-            return cand[s][0], cand[s + n - 1][0]
-    return None
+            yield cand[s][0], cand[s + n - 1][0]
+
+
+def find_phrase(words: list[Word], phrase: str) -> tuple[int, int] | None:
+    """The first of `phrase_matches`, or None."""
+    return next(phrase_matches(words, phrase), None)
 
 
 def accent_run(title: str, accent: str | None) -> str:
@@ -162,7 +171,7 @@ def accent_run(title: str, accent: str | None) -> str:
     standing alone between them and either end of the title («كافي ؟»), or it would
     be left on a line of its own. The one rule for it: `clean` keeps an accent by
     it, and the manifest carries its answer for the template to split the title at."""
-    want = _tokens(accent or "")
+    want = tokens(accent or "")
     runs = [(m.start(), m.end(), token_key(m.group())) for m in re.finditer(r"\S+", title)]
     have = [i for i, (_, _, key) in enumerate(runs) if key]
     for s in range(len(have) - len(want) + 1 if want else 0):
@@ -184,7 +193,7 @@ def clean(pick: Pick, clip_words: list[Word], title: str) -> tuple[Pick, list[st
     for n, phrase in enumerate(pick.phrases):
         if len(kept) >= EMPHASIS_MAX_PHRASES:
             break
-        toks = _tokens(phrase)
+        toks = tokens(phrase)
         span = find_phrase(clip_words, phrase) if toks else None
         if not lo <= len(toks) <= hi:
             dropped.append(f"phrase {n} is not {lo} to {hi} words")

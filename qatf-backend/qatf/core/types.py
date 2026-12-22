@@ -227,3 +227,85 @@ def track_from_dict(data: dict) -> Track:
         coverage=float(data.get("coverage", 0.0)),
         fallback=bool(data.get("fallback", False)),
     )
+
+
+@dataclass
+class DraftPiece:
+    """One piece of a promo as the model proposed it: words to find, and roughly
+    where. `at` only chooses between repeats of the quote; it is never a cut."""
+
+    at: float
+    quote: str
+    role: str = ""
+    beat: bool = False
+
+
+@dataclass
+class PromoDraft:
+    """What stage 3 returns for a promo, before its quotes are matched."""
+
+    pieces: list[DraftPiece]
+    hook: str = ""
+    hook_accent: str = ""
+
+
+@dataclass
+class Piece:
+    """One stretch of the episode in a promo, in playing order.
+
+    `start` and `end` are None while the piece is unplaced: its quote was not
+    found, and it is kept so a person can see it and fix or delete it."""
+
+    start: float | None
+    end: float | None
+    #: what the model quoted
+    quote: str = ""
+    role: str = ""
+    #: the picture holds for a moment after this piece
+    beat: bool = False
+    #: None, "unmatched" or "overlap"
+    problem: str | None = None
+
+
+@dataclass
+class PromoPlan:
+    pieces: list[Piece]
+    hook: str = ""
+    hook_accent: str = ""
+    badge: str = ""
+    cta: str = ""
+    cta_accent: str = ""
+    episode_title: str = ""
+    length_label: str = ""
+
+
+def promo_to_dict(plan: PromoPlan) -> dict:
+    return asdict(plan)
+
+
+def _time_from(raw) -> float | None:
+    return None if raw is None else float(raw)
+
+
+def promo_from_dict(data: dict) -> PromoPlan:
+    """Rebuild a promo plan from its stored JSON."""
+    return PromoPlan(
+        pieces=[
+            Piece(
+                start=_time_from(p.get("start")),
+                end=_time_from(p.get("end")),
+                quote=str(p.get("quote", "")),
+                role=str(p.get("role", "")),
+                beat=bool(p.get("beat", False)),
+                problem=p.get("problem"),
+            )
+            for p in data.get("pieces", [])
+        ],
+        hook=str(data.get("hook", "")),
+        hook_accent=str(data.get("hook_accent", "")),
+        badge=str(data.get("badge", "")),
+        cta=str(data.get("cta", "")),
+        cta_accent=str(data.get("cta_accent", "")),
+        episode_title=str(data.get("episode_title", "")),
+        length_label=str(data.get("length_label", "")),
+    )

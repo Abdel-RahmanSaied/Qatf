@@ -4952,4 +4952,157 @@ pipeline.plan_clips = _saved["plan_clips"]
 pipeline.fetch.download = _saved["download"]
 pipeline.fetch.ytdlp_module = _saved["ytdlp"]
 
+section("promo: finding a quoted piece")
+import random as _random  # noqa: E402
+
+from qatf.core import constants as _constants  # noqa: E402
+from qatf.core.types import (  # noqa: E402
+    DraftPiece,
+    Piece,
+    PromoDraft,
+    PromoPlan,
+    promo_from_dict,
+    promo_to_dict,
+)
+from qatf.pipeline import promo  # noqa: E402
+
+_near = lambda got, want: all(abs(g - w) < 1e-6 for g, w in zip(got, want, strict=True))  # noqa: E731
+
+ws = [Word(t, i * 0.5, i * 0.5 + 0.4) for i, t in enumerate("a b c d e f a b c g".split())]  # noqa: SIM905
+check("exact quote found", promo.find_quote(ws, "c d e", near=1.0) == (2, 4))
+check("the repeat nearest at_mmss wins", promo.find_quote(ws, "a b", near=3.4) == (6, 7))
+check("and the first one when it is nearer", promo.find_quote(ws, "a b", near=0.4) == (0, 1))
+check("outside the window is no match", promo.find_quote(ws, "a b c", near=200.0) is None)
+check("a blank quote is no match", promo.find_quote(ws, " . ", near=0.0) is None)
+_ar = [Word("ان", 0.0, 0.3), Word("شاء", 0.35, 0.6), Word("الله", 0.65, 0.9)]
+check("spelling variants match by token key",
+      promo.find_quote(_ar, "إن شاء الله", near=0) == (0, 2))
+_stutter = [Word("قال", 0.0, 0.3), Word("كـ", 0.35, 0.4), Word("طبيعتنا", 0.45, 0.9)]
+check("a quote reads across a tatweel fragment",
+      promo.find_quote(_stutter, "قال طبيعتنا", near=0) == (0, 2))
+
+section("promo: edges stay off the neighbouring words")
+_tight = [Word("x", 0.0, 0.40), Word("y", 0.42, 0.80), Word("z", 0.82, 1.20)]
+_s, _e = promo.cut(0.42, 0.80, _tight, tail=0.35)
+check("each edge stops at the middle of the gap", _near((_s, _e), (0.41, 0.81)), f"{_s} {_e}")
+check("cut is idempotent", promo.cut(_s, _e, _tight, tail=0.35) == (_s, _e))
+_sparse = [Word("x", 0.0, 0.4), Word("y", 2.4, 2.8), Word("z", 4.8, 5.2)]
+check("in silence the snap padding survives",
+      _near(promo.cut(2.4, 2.8, _sparse, tail=0.35), (2.25, 3.15)))
+check("the first and last word have no neighbour to stay off",
+      _near(promo.cut(0.0, 5.2, _sparse, tail=0.35), (0.0, 5.55)))
+# snap pads 0.15 s before and 0.35 s after: both neighbours fit inside that whole
+_short = [Word("x", 0.0, 0.5), Word("و", 0.90, 0.96), Word("y", 1.0, 1.5),
+          Word("لا", 1.60, 1.70), Word("z", 3.0, 3.5)]
+_s, _e = promo.cut(1.0, 1.5, _short, tail=0.35)
+check("a neighbour shorter than the padding is not taken in, on either side",
+      _near((_s, _e), (0.98, 1.55)), f"{_s} {_e}")
+check("and stays out when cut again", promo.cut(_s, _e, _short, tail=0.35) == (_s, _e))
+_over = [Word("x", 0.0, 1.3), Word("y", 1.0, 1.5), Word("z", 1.2, 2.0)]
+_s, _e = promo.cut(1.0, 1.5, _over, tail=0.35)
+check("overlapping word times leave the piece its own word, not inverted",
+      _near((_s, _e), (1.0, 1.5)) and promo.cut(_s, _e, _over, tail=0.35) == (_s, _e))
+check("a caption track closes on the word's end",
+      _near(promo.cut(2.4, 2.8, _sparse, tail=0.0), (2.25, 2.8)))
+# 2.5 is y's lead from 2.65 AND inside x: snap alone would leave the cut in x
+_inside = [Word("x", 2.40, 2.60), Word("y", 2.65, 3.0)]
+check("a typed time inside a word moves off it",
+      _near(promo.cut(2.5, 3.0, _inside, tail=0.35), (2.25, 3.35)))
+check("no words leaves the times alone", promo.cut(1.0, 2.0, [], tail=0.35) == (1.0, 2.0))
+
+# Every arrangement a transcript can hold: overlaps, words inside other words,
+# zero-length words, words that touch.
+_rng = _random.Random(7)
+_drift = _inverted = _lost = 0
+for _n in range(3000):
+    _t, _rw = 0.0, []
+    for _k in range(8):
+        _t = max(0.0, _t + _rng.choice([-0.3, -0.1, 0.0, 0.0, 0.02, 0.06, 0.2, 0.6]))
+        _t = max(_t, _rw[-1].start if _rw else 0.0)
+        _d = _rng.choice([0.0, 0.04, 0.1, 0.3, 0.7])
+        _rw.append(Word(f"w{_k}", round(_t, 2), round(_t + _d, 2)))
+        _t += _d
+    _tail = _rng.choice([0.0, 0.35])
+    _a = _rng.uniform(0, 4)
+    _one = promo.cut(_a, _a + _rng.uniform(-0.5, 3), _rw, tail=_tail)
+    _drift += promo.cut(*_one, _rw, tail=_tail) != _one
+    _inverted += _one[1] < _one[0]
+    _i = _rng.randrange(8)
+    _j = _rng.randrange(_i, 8)
+    _q = " ".join(w.text for w in _rw[_i:_j + 1])
+    _pp = promo.place(PromoDraft([DraftPiece(_rw[_i].start, _q)]), _rw, tail=_tail)[0]
+    _drift += promo.cut(_pp.start, _pp.end, _rw, tail=_tail) != (_pp.start, _pp.end)
+    _lost += not (_pp.start <= _rw[_i].start and _pp.end >= _rw[_j].end)
+check("cutting its own output never moves it, on 3000 random transcripts",
+      _drift == 0, f"{_drift}")
+check("and no piece is inverted", _inverted == 0, f"{_inverted}")
+check("and no placed piece loses its first or last word", _lost == 0, f"{_lost}")
+
+section("promo: placing a draft")
+_pieces = promo.place(PromoDraft([DraftPiece(1.0, "c d e", role="hook", beat=True),
+                                  DraftPiece(9.0, "nothing like this")]), ws, tail=0.35)
+check("unmatched piece kept, unplaced and named",
+      _pieces[1] == Piece(None, None, "nothing like this", problem="unmatched"))
+check("placed piece edges are word edges, off the neighbours",
+      _near((_pieces[0].start, _pieces[0].end), (0.95, 2.45)))
+check("role, beat and quote survive placing",
+      (_pieces[0].role, _pieces[0].beat, _pieces[0].quote, _pieces[0].problem)
+      == ("hook", True, "c d e", None))
+_twice = promo.place(PromoDraft([DraftPiece(1.0, "c d e"), DraftPiece(1.0, "c d e")]),
+                     ws, tail=0.35)
+_flagged = promo.flag_overlaps(_twice)
+check("two pieces quoting one line: the later is flagged overlap",
+      [p.problem for p in _flagged] == [None, "overlap"])
+check("flagging returns new pieces", [p.problem for p in _twice] == [None, None])
+check("later means playing order, not time",
+      [p.problem for p in promo.flag_overlaps([Piece(20.0, 25.0), Piece(18.0, 21.0)])]
+      == [None, "overlap"])
+check("a fixed overlap is cleared, an unplaced piece keeps its problem",
+      [p.problem for p in promo.flag_overlaps(
+          [Piece(0.0, 1.0), Piece(2.0, 3.0, problem="overlap"),
+           Piece(None, None, problem="unmatched")])] == [None, None, "unmatched"])
+_side = promo.place(PromoDraft([DraftPiece(0.0, "a b"), DraftPiece(1.0, "c d")]), ws, tail=0.35)
+check("two pieces that touch do not overlap",
+      [p.problem for p in promo.flag_overlaps(_side)] == [None, None])
+
+_threes = [Piece(i * 10.0, i * 10.0 + 5.0) for i in range(3)]
+_fours = [Piece(i * 10.0, i * 10.0 + 5.0) for i in range(4)]
+_fives = [Piece(i * 10.0, i * 10.0 + 5.0) for i in range(5)]
+check("total counts placed pieces only",
+      promo.total_seconds([*_threes, Piece(None, None, problem="unmatched")]) == 15.0)
+check("length flag", [promo.length_flag(p, 20) for p in (_threes, _fours, _fives)]
+      == ["short", None, "long"])
+check("the slack itself is inside", promo.length_flag([Piece(0.0, 23.0)], 20) is None
+      and promo.length_flag([Piece(0.0, 17.0)], 20) is None)
+check("length label", [promo.length_label(s) for s in (543, 543.9, 59.2, 3725)]
+      == ["9:03", "9:03", "0:59", "1:02:05"])
+check("piece text is the shown words, and only the piece's",
+      promo.piece_text(_pieces[0], ws) == "c d e"
+      and promo.piece_text(Piece(0.0, 0.9), _stutter) == "قال طبيعتنا")
+check("an unplaced piece has no text", promo.piece_text(_pieces[1], ws) == "")
+check("default texts follow the direction",
+      promo.default_texts("rtl") == {"badge": "الحلقة كاملة على يوتيوب",
+                                     "cta": "شوف الحلقة كاملة على يوتيوب",
+                                     "cta_accent": "على يوتيوب"}
+      and promo.default_texts("ltr")["cta"] == "Watch the full episode on YouTube")
+check("each default accent is found in its line",
+      all(emphasis.accent_run(t["cta"], t["cta_accent"]) == t["cta_accent"]
+          for t in map(promo.default_texts, ("rtl", "ltr"))))
+_plan = PromoPlan(_pieces, hook="h", hook_accent="ha", badge="b", cta="c", cta_accent="ca",
+                  episode_title="t", length_label="9:03")
+check("promo dict round trip, through JSON",
+      promo_from_dict(json.loads(json.dumps(promo_to_dict(_plan)))) == _plan)
+check("a promo row missing its optional fields still reads",
+      promo_from_dict({"pieces": [{"start": 1, "end": 2}]}) == PromoPlan([Piece(1.0, 2.0)]))
+check("promo errors carry their status",
+      errors.PromoNotReady.status_code == 409 and errors.ThumbnailInvalid.status_code == 415)
+check("the promo's numbers are the spec's",
+      (_constants.PROMO_SECONDS, _constants.PROMO_SECONDS_RANGE, _constants.PROMO_PIECES,
+       _constants.PROMO_SLACK, _constants.QUOTE_WINDOW, _constants.BEAT_HOLD,
+       _constants.LAST_HOLD, _constants.JOIN_FADE, _constants.PROMO_END_SECONDS,
+       _constants.PROMO_ZOOM_MAX, _constants.PROMO_OUTPUT, _constants.MAX_THUMBNAIL_BYTES,
+       _constants.THUMBNAIL_BOX)
+      == (20, (10, 45), (3, 7), 3.0, 30.0, 0.9, 0.4, 0.008, 5.0, 1.4, "promo.mp4",
+          10_485_760, (1280, 720)))
+
 raise SystemExit(report())

@@ -461,3 +461,43 @@ REENCODE_CRF = 14
 #: Without it a wedged Chrome holds the only worker for the whole render
 #: timeout, an hour by default.
 MOTION_IDLE_LIMIT = 300.0
+
+# --- Episode promo -----------------------------------------------------------
+#: Target length of a promo's speech, before its end card, and what may be asked.
+PROMO_SECONDS = 20
+PROMO_SECONDS_RANGE = (10, 45)
+#: How many pieces the model is asked for.
+PROMO_PIECES = (3, 7)
+#: How far from the target a promo may land before it is flagged, in seconds.
+PROMO_SLACK = 3.0
+#: How far from the time the model gave a quoted piece is looked for, in seconds.
+QUOTE_WINDOW = 30.0
+#: The frozen moment after the piece marked `beat`, and after the last piece.
+BEAT_HOLD = 0.9
+LAST_HOLD = 0.4
+#: Audio fade at each side of a join: long enough to hide the click.
+JOIN_FADE = 0.008
+#: Seconds the promo's end card adds after the speech. The template's own
+#: `END_SECONDS` (`qatf-motion/src/promo-schedule.mjs`); change both or neither.
+PROMO_END_SECONDS = 5.0
+#: The closest the promo template zooms in.
+PROMO_ZOOM_MAX = 1.4
+PROMO_OUTPUT = "promo.mp4"
+#: The largest thumbnail accepted, and the box it is scaled down into.
+MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024
+THUMBNAIL_BOX = (1280, 720)
+#: The promo's own texts, by the reading direction of the transcript.
+PROMO_LABELS = {
+    "rtl": {
+        "badge": "الحلقة كاملة على يوتيوب",
+        "cta": "شوف الحلقة كاملة على يوتيوب",
+        "cta_accent": "على يوتيوب",
+        "search": "ابحث على يوتيوب:",
+    },
+    "ltr": {
+        "badge": "Full episode on YouTube",
+        "cta": "Watch the full episode on YouTube",
+        "cta_accent": "on YouTube",
+        "search": "Search YouTube:",
+    },
+}

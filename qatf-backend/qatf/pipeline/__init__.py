@@ -18,6 +18,7 @@
     encode.py    5b. reframe + burn         ffmpeg
     finish.py    5d, 5f. Finished clips     ffmpeg, before and after motion.py
     motion.py    5e. Finished clips         HTTP client of the Remotion service
+    promo.py     find and cut promo pieces  local, deterministic
 
 A job makes one language-model call, stage 3. A Finished job adds at most two:
 the spelling pass of 2f, and 2g. The rest of 2f runs only when a person asks.
@@ -53,6 +54,7 @@ from . import (
     framing,
     health,
     motion,
+    promo,
     select,
     subs,
 )
@@ -89,7 +91,7 @@ from .subs import has_word_timings, to_transcript
 __all__ = [
     "asr", "audio", "captions", "cuts", "detect", "encode", "framing", "select",
     "extract_audio", "audio_path", "DENOISE_FILTER", "fixups", "edits", "health", "emphasis",
-    "enhance", "finish", "motion",
+    "enhance", "finish", "motion", "promo",
     "transcribe", "transcribe_cached", "cache_key", "cache_path", "db_path",
     "read_cache", "write_cache",
     "DEVICES", "resolve_device", "cuda_device_count", "compute_type_for",

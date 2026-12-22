@@ -294,3 +294,20 @@ class MotionStopped(QatfError):
     into whatever the job's cancellation already does."""
 
     status_code = 409
+
+
+# -- episode promo ---------------------------------------------------------
+
+class PromoNotReady(QatfError):
+    """A promo's plan cannot be rendered as it stands.
+
+    The message is one of a fixed set of reasons, never caller text: the
+    pieces and the end card's lines are both."""
+
+    status_code = 409
+
+
+class ThumbnailInvalid(QatfError):
+    """An uploaded thumbnail is not a picture this server can read."""
+
+    status_code = 415
