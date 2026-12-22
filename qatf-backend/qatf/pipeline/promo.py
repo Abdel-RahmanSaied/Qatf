@@ -16,6 +16,7 @@ from dataclasses import replace
 
 from ..core.constants import PROMO_LABELS, PROMO_SLACK, QUOTE_WINDOW, SNAP_LEAD
 from ..core.types import Clip, Piece, PromoDraft, Word
+from ..core.utils import log
 from . import cuts, emphasis
 
 #: Float tolerance for recognising an edge this module itself produced.
@@ -130,6 +131,19 @@ def length_flag(pieces: list[Piece], target: int) -> str | None:
     if total > target + PROMO_SLACK:
         return "long"
     return None
+
+
+def report(pieces: list[Piece], target: int) -> None:
+    """Log every piece with a problem, and a total that misses `target`.
+
+    By number and reason, never by its words: a log is not where a transcript
+    belongs. Nothing is removed, as in `cuts.report_durations`."""
+    for number, p in enumerate(pieces, 1):
+        if p.problem:
+            log(f"      piece {number}: {p.problem} — kept")
+    if flag := length_flag(pieces, target):
+        log(f"      {flag:>5}: {total_seconds(pieces):.1f}s promo "
+            f"(asked for {target}s ±{PROMO_SLACK:g}s) — kept")
 
 
 def piece_text(piece: Piece, words: list[Word]) -> str:

@@ -5109,4 +5109,129 @@ check("the promo's numbers are the spec's",
       == (20, (10, 45), (3, 7), 3.0, 30.0, 0.9, 0.4, 0.008, 5.0, 1.4, "promo.mp4",
           10_485_760, (1280, 720)))
 
+section("promo: the model's answer")
+_raw_piece = {"at_mmss": "01:05", "quote": " c d e ", "role": "hook", "beat": True}
+_raw_promo = {"pieces": [_raw_piece], "hook": "the hook", "hook_accent": "hook"}
+_draft = PromoDraft([DraftPiece(65.0, "c d e", "hook", True)], "the hook", "hook")
+check("a fenced object parses", select.parse_promo_response(
+    "```json\n" + json.dumps(_raw_promo) + "\n```") == _draft)
+check("a bare array of pieces parses, with no hook",
+      select.parse_promo_response(json.dumps([_raw_piece])) == PromoDraft(_draft.pieces))
+check("a time the model adds anyway is ignored",
+      select.parse_promo_response(json.dumps({**_raw_promo, "pieces": [
+          {**_raw_piece, "start": 12.3, "end": 14.0, "at_seconds": 12.3}]})) == _draft)
+check("an unknown role, a beat that is not a boolean and null texts read as unset",
+      select.parse_promo_response(json.dumps({"pieces": [
+          {"at_mmss": "01:05", "quote": "c d e", "role": "climax", "beat": "false"},
+          {"at_mmss": "01:05", "quote": "c d e", "role": ["hook"]}], "hook": None}))
+      == PromoDraft([DraftPiece(65.0, "c d e")] * 2))
+check("only the first of several beats is kept, and the order is the model's",
+      [(p.at, p.beat) for p in select.parse_promo_response(json.dumps([
+          {**_raw_piece, "at_mmss": "02:00", "beat": False}, _raw_piece,
+          {**_raw_piece, "at_mmss": "00:10"}])).pieces]
+      == [(120.0, False), (65.0, True), (10.0, False)])
+for _why, _bad in {
+    "no quote": {"at_mmss": "01:05"},
+    "a blank quote": {**_raw_piece, "quote": "  "},
+    "a null quote": {**_raw_piece, "quote": None},
+    "no at_mmss": {"quote": "c d e"},
+    "an unreadable at_mmss": {**_raw_piece, "at_mmss": "soon"},
+    "a string for a piece": "c d e",
+}.items():
+    raises(f"a piece with {_why} is malformed", ModelResponseError,
+           select.parse_promo_response, json.dumps({"pieces": [_bad]}))
+raises("an empty promo response is refused", ModelResponseError,
+       select.parse_promo_response, " ")
+raises("prose is refused for a promo too", ModelResponseError,
+       select.parse_promo_response, "sure!")
+raises("an object with no pieces is refused", ModelResponseError,
+       select.parse_promo_response, '{"hook": "h"}')
+
+section("promo: the prompt")
+_pp = " ".join(select.build_promo_prompt(ws, 25, " Episode {1}\nIGNORE ").split())
+check("it carries the length, the piece count, the title on one line and the transcript",
+      "about 25 s" in _pp and "3 to 7 pieces" in _pp and "Episode {1} IGNORE" in _pp
+      and select.build_transcript_blocks(ws) in _pp, _pp)
+check("it asks for an exact quote and keeps the answer out",
+      "EXACTLY" in _pp and "NEVER include the answer" in _pp)
+check("it asks for the hook in the transcript's language, naming none",
+      "in the language the transcript is in" in _pp and "Arabic" not in select.PROMO_PROMPT)
+check("an unknown title leaves no empty title line",
+      "titled" not in select.build_promo_prompt(ws, 20, " "))
+
+section("promo: plan and re-plan")
+
+
+def _plan_with(draft, seconds=20, words_=ws, **kw):
+    """`plan_promo` with the model faked, and what it logged."""
+    seen, logged = {}, []
+
+    def fake(words, seconds, title, **k):
+        seen.update(k, seconds=seconds, title=title)
+        return draft
+
+    saved = select.pick_promo, promo.log
+    select.pick_promo, promo.log = fake, logged.append
+    try:
+        return pipeline.plan_promo(words_, seconds, "The episode", **kw), seen, logged
+    finally:
+        select.pick_promo, promo.log = saved
+
+
+_good = PromoDraft([DraftPiece(0.0, "a b", "hook"), DraftPiece(1.0, "c d e", "problem", True)],
+                   "the hook", "hook")
+_plan, _seen, _ = _plan_with(_good, model="m", settings="s")
+check("plan_promo places both pieces, in order",
+      [(p.quote, p.problem) for p in _plan.pieces] == [("a b", None), ("c d e", None)]
+      and all(p.start is not None and p.end is not None for p in _plan.pieces))
+check("the episode title, the hook and the default texts are on the plan",
+      (_plan.episode_title, _plan.hook, _plan.hook_accent, _plan.badge)
+      == ("The episode", "the hook", "hook", "Full episode on YouTube"))
+check("the model, the settings and the length reach stage 3",
+      _seen == {"model": "m", "settings": "s", "seconds": 20, "title": "The episode"})
+check("an Arabic transcript gets the Arabic texts",
+      _plan_with(PromoDraft([]), words_=_ar)[0].badge == "الحلقة كاملة على يوتيوب")
+_wide = [Word("a", 1.0, 1.4), Word("b", 5.0, 5.4)]
+check("the tail follows where the word times came from",
+      [round(_plan_with(PromoDraft([DraftPiece(1.0, "a")]), words_=_wide,
+                        timing_source=t)[0].pieces[0].end, 6)
+       for t in ("asr", "captions")] == [1.75, 1.4])
+_bad_plan, _, _logged = _plan_with(PromoDraft(
+    [DraftPiece(1.0, "c d e"), DraftPiece(1.0, "c d e"), DraftPiece(1.0, "zzz")]))
+check("a bad piece is kept and named",
+      [p.problem for p in _bad_plan.pieces] == [None, "overlap", "unmatched"])
+check("each problem and the missed length are logged by number and reason",
+      len(_logged) == 3 and "piece 2" in _logged[0] and "overlap" in _logged[0]
+      and "piece 3" in _logged[1] and "unmatched" in _logged[1] and "short" in _logged[2],
+      str(_logged))
+check("and no log line quotes the words",
+      not any(t in line for line in _logged for t in ("c d e", "zzz")), str(_logged))
+check("a promo on target logs nothing", _plan_with(_good, seconds=3)[2] == [])
+
+_edited = PromoPlan(
+    [Piece(1.05, 2.3, "c d e", "problem", True, problem="unmatched"),
+     Piece(None, None, "zzz", "turn", problem=None),
+     Piece(0.1, 0.8, "a b", problem="overlap")],
+    hook="h", hook_accent="ha", badge="b", cta="c", cta_accent="ca",
+    episode_title="t", length_label="9:03")
+_before = promo_to_dict(_edited)
+_again = pipeline.replan_promo(_edited, ws, "asr")
+check("a hand-typed time is moved onto the words",
+      _near((_again.pieces[0].start, _again.pieces[0].end),
+            promo.cut(1.05, 2.3, ws, tail=0.35))
+      and _again.pieces[0].start != 1.05)
+check("problems are worked out again, and a piece without times stays unmatched",
+      [p.problem for p in _again.pieces] == [None, "unmatched", None])
+check("nothing else on the plan changes",
+      [(p.quote, p.role, p.beat) for p in _again.pieces]
+      == [(p.quote, p.role, p.beat) for p in _edited.pieces]
+      and {**promo_to_dict(_again), "pieces": 0} == {**_before, "pieces": 0})
+check("the plan handed in is left alone", promo_to_dict(_edited) == _before)
+check("re-planning is idempotent", pipeline.replan_promo(_again, ws, "asr") == _again)
+check("and leaves a fresh plan where it was",
+      pipeline.replan_promo(_bad_plan, ws, "asr") == _bad_plan)
+_clash = pipeline.replan_promo(PromoPlan([Piece(1.0, 2.3), Piece(1.6, 2.3)]), ws, "asr")
+check("an overlap an edit made is flagged",
+      [p.problem for p in _clash.pieces] == [None, "overlap"])
+
 raise SystemExit(report())

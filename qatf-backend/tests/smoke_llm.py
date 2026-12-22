@@ -20,6 +20,7 @@ from qatf.core.errors import (
     ModelResponseError,
     ProviderNotConfigured,
     ThinkingRequired,
+    TranscriptTooLong,
 )
 from qatf.core.types import Word
 from qatf.llm import build_provider, describe, resolve
@@ -413,5 +414,50 @@ try:
 finally:
     emphasis.build_provider = _orig_bp3
 check("emphasis for zero clips returns [] without building a provider", _em_empty == [])
+
+section("promo call — request shape")
+PROMO = {"pieces": [{"at_mmss": "00:10", "quote": "w20 w21", "role": "hook", "beat": True}],
+         "hook": "h", "hook_accent": ""}
+_pr_fake = FakeAnthropic(json.dumps(PROMO))
+_pr_draft = select.pick_promo(words, 20, "My episode", settings=_SP_SET,
+                              provider=bind(ClaudeProvider("claude-opus-5", api_key="x"),
+                                            _pr_fake))
+_pr_text = _pr_fake.captured["messages"][0]["content"]
+check("anthropic gets PROMO_SCHEMA as output_config.format",
+      _pr_fake.captured["output_config"]["format"]["schema"] == select.PROMO_SCHEMA)
+check("the promo call honours the configured token cap",
+      _pr_fake.captured["max_tokens"] == 4000)
+check("the draft comes back parsed",
+      [(p.at, p.quote, p.beat) for p in _pr_draft.pieces] == [(10.0, "w20 w21", True)])
+_pr_json = FakeOpenAI(json.dumps(PROMO))
+select.pick_promo(words, 20, "", settings=_SP_SET,
+                  provider=bind(build_provider("kimi", env=ENV), _pr_json))
+check("a json_object provider gets response_format json_object",
+      _pr_json.captured["response_format"] == {"type": "json_object"})
+check("the prompt points with MM:SS and never asks for seconds",
+      "MM:SS" in _pr_text and "second" not in _pr_text.lower())
+_pr_item = select.PROMO_SCHEMA["properties"]["pieces"]["items"]
+check("the schema has a pointer and no cut time",
+      set(_pr_item["properties"]) == {"at_mmss", "quote", "role", "beat"}
+      and _pr_item["properties"]["role"]["enum"] == ["hook", "turn", "problem", "cliffhanger"])
+check("the schema is strict at both levels",
+      all(o["additionalProperties"] is False and set(o["required"]) == set(o["properties"])
+          for o in (select.PROMO_SCHEMA, _pr_item)))
+raises("a truncated promo is reported as truncation", ModelResponseError,
+       select.pick_promo, words, 20, "", None,
+       bind(ClaudeProvider("claude-opus-5", api_key="x"),
+            FakeAnthropic('{"pieces": [', stop_reason="max_tokens")), _SP_SET)
+raises("a refused promo surfaces as ModelRefused", ModelRefused,
+       select.pick_promo, words, 20, "", None,
+       bind(ClaudeProvider("claude-opus-5", api_key="x"),
+            FakeAnthropic(stop_reason="refusal")), _SP_SET)
+
+_pr_long = [Word(f"w{i}", i * 0.4, i * 0.4 + 0.3) for i in range(27_000)]
+_pr_never = FakeOpenAI(json.dumps(PROMO))
+_pr_small = bind(OpenAICompatProvider("tiny", Capabilities(
+    json_object=True, context_tokens=32_000)), _pr_never)
+raises("a 27,000-word episode that does not fit raises TranscriptTooLong", TranscriptTooLong,
+       select.pick_promo, _pr_long, 20, "", None, _pr_small, _SP_SET)
+check("and is never sent", _pr_never.captured == {})
 
 raise SystemExit(report())

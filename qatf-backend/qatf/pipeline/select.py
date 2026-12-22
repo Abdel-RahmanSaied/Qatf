@@ -1,8 +1,9 @@
-"""Stage 3 — the model proposes clips.
+"""Stage 3 — the model proposes clips, or the pieces of a promo.
 
 The ONLY thing the model is asked for is *which passages*, at MM:SS resolution.
 It is never asked for precise timing, because it has no way to know it and will
-confabulate sub-second values. Stage 4 fixes the boundaries.
+confabulate sub-second values. Stage 4 fixes the boundaries. A promo's pieces are
+shorter than MM:SS can place, so there it quotes the words and `promo.py` finds them.
 
 Executed against a real endpoint: OpenRouter, at the `json_object` tier, on real
 Arabic material. Every other provider in the roster is still documentation-only —
@@ -14,13 +15,17 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
+from typing import TypeVar
 
 from ..core.config import get_settings
-from ..core.constants import BLOCK_SECONDS
+from ..core.constants import BLOCK_SECONDS, PROMO_PIECES
 from ..core.errors import ModelRefused, ModelResponseError, TranscriptTooLong
-from ..core.types import Clip, Word
+from ..core.types import Clip, DraftPiece, PromoDraft, Word
 from ..core.utils import mmss_to_seconds, ts_human
 from ..llm import LLMProvider, build_provider
+
+_T = TypeVar("_T")
 
 PROMPT = """You are selecting standalone short-form clips from a long video transcript.
 
@@ -82,6 +87,82 @@ CLIP_SCHEMA = {
         }
     },
     "required": ["clips"],
+    "additionalProperties": False,
+}
+
+
+PROMO_PROMPT = """You are choosing the pieces of a short trailer for a full video episode.
+
+The trailer makes people want to watch the whole episode. It is not a standalone
+clip, and it must not feel complete. It is cut from lines the speaker says in
+the episode, played one after another.
+{title}
+Each transcript line is prefixed with the span it covers as [MM:SS-MM:SS].
+
+Pick {lo} to {hi} pieces, in the order they should play. When spoken, all of them
+together run about {seconds} s.
+- Each piece is a line or two the speaker actually says, in one unbroken run.
+- Open on a hook, build to the problem, and end on the open question.
+- NEVER include the answer, the solution or the result. The viewer has to open
+  the episode for it.
+- "quote": the piece, copied EXACTLY from the transcript, word for word. Do not
+  fix its spelling, translate it, shorten it, or join words from different
+  places. Leave out the [MM:SS-MM:SS] labels. A quote that is not in the
+  transcript cannot be used.
+- "at_mmss": where the transcript line the quote begins in starts, as MM:SS.
+- "role": what the piece does: "hook", "turn", "problem" or "cliffhanger".
+- "beat": true on exactly one piece, the punch of the trailer, which is usually
+  the problem. false on every other piece.
+
+Also write the header shown over the trailer:
+- "hook": a few words that make a viewer stop, in the language the transcript is
+  in, whatever language that is. These instructions being in English says nothing
+  about the video: never translate the hook. A technical name the speaker says
+  in another language (PHP, Python) may stay as it is.
+- "hook_accent": the part of "hook" to show in colour, copied exactly from it.
+
+Return ONLY JSON, no prose, no markdown fences:
+{{
+  "pieces": [
+    {{
+      "at_mmss": "MM:SS",
+      "quote": "the exact words of the piece",
+      "role": "hook",
+      "beat": false
+    }}
+  ],
+  "hook": "a few words in the transcript's language",
+  "hook_accent": "the part of hook to colour"
+}}
+
+TRANSCRIPT:
+{transcript}"""
+
+PROMO_ROLES = ("hook", "turn", "problem", "cliffhanger")
+
+#: Strict, like `CLIP_SCHEMA`. `at_mmss` only says which repeat of the quote is
+#: meant; there is no field a cut time could arrive in.
+PROMO_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "pieces": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "at_mmss": {"type": "string"},
+                    "quote": {"type": "string"},
+                    "role": {"type": "string", "enum": list(PROMO_ROLES)},
+                    "beat": {"type": "boolean"},
+                },
+                "required": ["at_mmss", "quote", "role", "beat"],
+                "additionalProperties": False,
+            },
+        },
+        "hook": {"type": "string"},
+        "hook_accent": {"type": "string"},
+    },
+    "required": ["pieces", "hook", "hook_accent"],
     "additionalProperties": False,
 }
 
@@ -152,13 +233,9 @@ def build_transcript_blocks(words: list[Word],
         for start, end, text in lines)
 
 
-def parse_response(raw: str) -> list[Clip]:
-    """Turn a provider's raw text into clips.
-
-    Kept separate from the API call so it can be tested without one — and
-    deliberately defensive, because it is the only layer shared by every
-    provider. Schema-constrained providers make it redundant; json_object
-    providers make it necessary; local models make it load-bearing."""
+def _load_array(raw: str, name: str) -> tuple[list, dict]:
+    """The array called `name` in a provider's raw text, and the object around it
+    (empty when the model sent the array alone)."""
     raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
     if not raw:
         raise ModelResponseError("model returned an empty response")
@@ -168,16 +245,17 @@ def parse_response(raw: str) -> list[Clip]:
         raise ModelResponseError(
             f"model did not return valid JSON:\n{raw[:800]}") from exc
 
-    # {"clips": [...]} is the requested shape; a bare array is accepted because
+    # {name: [...]} is the requested shape; a bare array is accepted because
     # json_object-only providers routinely drop the wrapper.
+    wrapper = data if isinstance(data, dict) else {}
     if isinstance(data, dict):
-        for key in ("clips", "results", "items"):
+        for key in (name, "results", "items"):
             if isinstance(data.get(key), list):
                 data = data[key]
                 break
         else:
             raise ModelResponseError(
-                f"expected a 'clips' array, got keys {sorted(data)[:6]}")
+                f"expected a '{name}' array, got keys {sorted(data)[:6]}")
     if not isinstance(data, list):
         # Show `raw`, not just the type. A BARE JSON STRING is valid JSON, so a
         # model that reasons its way to the answer and then narrates it lands
@@ -188,11 +266,21 @@ def parse_response(raw: str) -> list[Clip]:
         # message withheld the one thing that would have explained it. The
         # JSONDecodeError branch has always shown its payload; so does this one.
         raise ModelResponseError(
-            f"expected a JSON array of clips, got a bare "
+            f"expected a JSON array of {name}, got a bare "
             f"{type(data).__name__}:\n{raw[:400]}")
+    return data, wrapper
 
+
+def parse_response(raw: str) -> list[Clip]:
+    """Turn a provider's raw text into clips.
+
+    Kept separate from the API call so it can be tested without one — and
+    deliberately defensive, because it is the only layer shared by every
+    provider. Schema-constrained providers make it redundant; json_object
+    providers make it necessary; local models make it load-bearing."""
+    items, _ = _load_array(raw, "clips")
     clips = []
-    for item in data:
+    for item in items:
         try:
             clips.append(Clip(
                 start=mmss_to_seconds(item["start_mmss"]),
@@ -212,6 +300,46 @@ def build_prompt(words: list[Word], n: int, lo: int, hi: int) -> str:
                          transcript=build_transcript_blocks(words))
 
 
+def _ask(prompt: str, schema: dict, parse: Callable[[str], _T], smaller: str, *,
+         model: str | None, provider: LLMProvider | None, settings) -> _T:
+    """One stage-3 call: check that it fits, send it, and name a refusal or a cut
+    answer for what it is. `smaller` is what to ask for when the answer is cut."""
+    settings = settings or get_settings()
+    if provider is None:
+        provider = build_provider(
+            settings.llm_provider,
+            model=model or settings.llm_model,
+            base_url=settings.llm_base_url,
+            effort=settings.llm_effort,
+            thinking=settings.llm_thinking,
+            timeout=settings.llm_timeout,
+        )
+
+    if not provider.fits(prompt, settings.llm_max_tokens):
+        raise TranscriptTooLong(
+            f"transcript is ~{provider.estimate_tokens(prompt):,} tokens, which "
+            f"will not fit {provider.name}:{provider.model} "
+            f"({provider.caps.context_tokens:,} tokens). Use a longer-context "
+            f"provider, or raise BLOCK_SECONDS to coarsen the transcript."
+        )
+
+    result = provider.complete_json(prompt, schema,
+                                    max_tokens=settings.llm_max_tokens)
+    if result.stop_reason == "refusal":
+        raise ModelRefused(
+            f"{provider.name}:{provider.model} declined this transcript "
+            f"({result.extra.get('refusal')})"
+        )
+    if result.truncated:
+        # a truncated JSON body is unparseable, so say why rather than letting
+        # parse_response report a syntax error at the cut point
+        raise ModelResponseError(
+            f"response hit the {settings.llm_max_tokens} token cap before the "
+            f"JSON closed — raise QATF_LLM_MAX_TOKENS or ask for {smaller}"
+        )
+    return parse(result.text)
+
+
 def pick_clips(words: list[Word], n: int, lo: int, hi: int,
                model: str | None = None,
                provider: LLMProvider | None = None,
@@ -226,38 +354,55 @@ def pick_clips(words: list[Word], n: int, lo: int, hi: int,
     half-truth: the HTTP layer honoured the injected object while stage 3 — the
     only part that opens a network connection and spends a credential — quietly
     read the environment's provider, base_url and timeout instead."""
-    settings = settings or get_settings()
-    if provider is None:
-        provider = build_provider(
-            settings.llm_provider,
-            model=model or settings.llm_model,
-            base_url=settings.llm_base_url,
-            effort=settings.llm_effort,
-            thinking=settings.llm_thinking,
-            timeout=settings.llm_timeout,
-        )
+    return _ask(build_prompt(words, n, lo, hi), CLIP_SCHEMA, parse_response, "fewer clips",
+                model=model, provider=provider, settings=settings)
 
-    prompt = build_prompt(words, n, lo, hi)
-    if not provider.fits(prompt, settings.llm_max_tokens):
-        raise TranscriptTooLong(
-            f"transcript is ~{provider.estimate_tokens(prompt):,} tokens, which "
-            f"will not fit {provider.name}:{provider.model} "
-            f"({provider.caps.context_tokens:,} tokens). Use a longer-context "
-            f"provider, or raise BLOCK_SECONDS to coarsen the transcript."
-        )
 
-    result = provider.complete_json(prompt, CLIP_SCHEMA,
-                                    max_tokens=settings.llm_max_tokens)
-    if result.stop_reason == "refusal":
-        raise ModelRefused(
-            f"{provider.name}:{provider.model} declined this transcript "
-            f"({result.extra.get('refusal')})"
-        )
-    if result.truncated:
-        # a truncated JSON body is unparseable, so say why rather than letting
-        # parse_response report a syntax error at the cut point
-        raise ModelResponseError(
-            f"response hit the {settings.llm_max_tokens} token cap before the "
-            f"JSON closed — raise QATF_LLM_MAX_TOKENS or ask for fewer clips"
-        )
-    return parse_response(result.text)
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def parse_promo_response(raw: str) -> PromoDraft:
+    """Turn a provider's raw text into a promo draft, in the model's order.
+
+    As defensive as `parse_response`, and for the same reason. Only a piece that
+    cannot be looked for is an error: one without a quote, or without a readable
+    `at_mmss`. Any other time a model adds is not read."""
+    items, data = _load_array(raw, "pieces")
+    pieces: list[DraftPiece] = []
+    for item in items:
+        try:
+            at, quote = mmss_to_seconds(item["at_mmss"]), _text(item["quote"])
+            if not quote:
+                raise ValueError("blank quote")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ModelResponseError(f"malformed piece in response: {item!r}") from exc
+        role = item.get("role")
+        pieces.append(DraftPiece(
+            at=at, quote=quote,
+            role=role if role in PROMO_ROLES else "",
+            # `is True`, because the string "false" is truthy; and one beat only.
+            beat=item.get("beat") is True and not any(p.beat for p in pieces),
+        ))
+    return PromoDraft(pieces, hook=_text(data.get("hook")),
+                      hook_accent=_text(data.get("hook_accent")))
+
+
+def build_promo_prompt(words: list[Word], seconds: int, title: str) -> str:
+    title = " ".join(title.split())
+    lo, hi = PROMO_PIECES
+    return PROMO_PROMPT.format(
+        title=f"\nThe episode is titled: {title}\n" if title else "",
+        lo=lo, hi=hi, seconds=seconds, transcript=build_transcript_blocks(words))
+
+
+def pick_promo(words: list[Word], seconds: int, title: str,
+               model: str | None = None,
+               provider: LLMProvider | None = None,
+               settings=None) -> PromoDraft:
+    """Ask the configured provider for a trailer of the episode, as quoted lines.
+
+    `settings` must be threaded through from the caller — see `pick_clips`."""
+    return _ask(build_promo_prompt(words, seconds, title), PROMO_SCHEMA,
+                parse_promo_response, "a shorter promo",
+                model=model, provider=provider, settings=settings)

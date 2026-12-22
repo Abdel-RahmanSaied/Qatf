@@ -9,7 +9,7 @@
     health.py    2d. loop repair + flags    text only, never timestamps
     enhance.py   2f. word corrections       the configured provider, text only
     emphasis.py  2g. pick the big lines     the configured provider, text only
-    select.py    3. pick highlight clips    the configured provider
+    select.py    3. pick clips, or a promo  the configured provider
     cuts.py      4. snap to word bounds     local, deterministic
     detect.py    4b. find faces             OpenCV, cached against the video
     framing.py   4c. solve the crop path    local, deterministic
@@ -37,7 +37,9 @@ pipeline logic of their own.
 
 from __future__ import annotations
 
-from ..core.types import Clip, Detection, Track, Transcript, Word, track_to_dict
+from dataclasses import replace
+
+from ..core.types import Clip, Detection, PromoPlan, Track, Transcript, Word, track_to_dict
 from . import (
     asr,
     audio,
@@ -97,14 +99,14 @@ __all__ = [
     "DEVICES", "resolve_device", "cuda_device_count", "compute_type_for",
     "pick_clips", "build_transcript_blocks", "parse_response",
     "snap", "words_in", "classify_duration", "report_durations", "plan_clips",
-    "tail_for",
+    "plan_promo", "replan_promo", "tail_for",
     "fetch", "subs", "Fetched", "validate_url", "is_url",
     "has_word_timings", "to_transcript",
     "build_ass", "group_words", "font_available", "font_for", "font_warning",
     "resolve_style",
     "detections_for", "solve", "crop_width", "sanitise", "track_clips",
     "render", "render_all", "filtergraph", "clip_stem", "REFRAME_MODES",
-    "Clip", "Detection", "Track", "Transcript", "Word",
+    "Clip", "Detection", "PromoPlan", "Track", "Transcript", "Word",
 ]
 
 
@@ -135,6 +137,38 @@ def plan_clips(words: list[Word], n: int, lo: int, hi: int,
     clips = [cuts.snap(c, words, tail=tail) for c in clips]
     cuts.report_durations(clips, lo, hi)
     return clips
+
+
+def plan_promo(words: list[Word], seconds: int, title: str, *, settings=None,
+               timing_source: str | None = None, model: str | None = None) -> PromoPlan:
+    """Stages 3 and 4 of a promo: the model quotes the pieces, the words place them.
+
+    A piece that cannot be placed, or that overlaps another, stays in the plan
+    with its `problem` named, and is logged. Goes through the modules, and threads
+    `settings` and `timing_source`, for the reasons `plan_clips` gives."""
+    draft = select.pick_promo(words, seconds, title, model=model, settings=settings)
+    pieces = promo.flag_overlaps(promo.place(draft, words, cuts.tail_for(timing_source)))
+    promo.report(pieces, seconds)
+    return PromoPlan(pieces, hook=draft.hook, hook_accent=draft.hook_accent,
+                     episode_title=title, **promo.default_texts(finish.direction(words)))
+
+
+def replan_promo(plan: PromoPlan, words: list[Word],
+                 timing_source: str | None) -> PromoPlan:
+    """Stage 4 again, over a plan a person edited: every time is a guess until it
+    is cut on the words. Idempotent, because a saved plan comes back here.
+
+    Problems are worked out afresh. A piece without times stays unplaced; its
+    quote is not looked for again."""
+    tail = cuts.tail_for(timing_source)
+    pieces = []
+    for p in plan.pieces:
+        if p.start is None or p.end is None:
+            pieces.append(replace(p, problem="unmatched"))
+        else:
+            start, end = promo.cut(p.start, p.end, words, tail)
+            pieces.append(replace(p, start=start, end=end, problem=None))
+    return replace(plan, pieces=promo.flag_overlaps(pieces))
 
 
 def track_clips(video, clips: list[Clip], work, src: tuple[int, int], *,
