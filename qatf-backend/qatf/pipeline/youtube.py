@@ -17,18 +17,28 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from ..core.config import Settings
-from ..core.errors import PublishingFailed, PublishingUnavailable, UploadUnconfirmed
+from ..core.errors import (
+    PublishingConflict,
+    PublishingFailed,
+    PublishingUnavailable,
+    UploadUnconfirmed,
+)
 from ..core.types import ChannelGrant, Publication, UploadResult
 
 _AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN = "https://oauth2.googleapis.com/token"
 _CHANNEL = "https://youtube.googleapis.com/youtube/v3/channels?part=snippet&mine=true"
 _UPLOAD = "https://youtube.googleapis.com/upload/youtube/v3/videos"
-_SCOPES = ("https://www.googleapis.com/auth/youtube.upload",
-           "https://www.googleapis.com/auth/youtube.readonly")
+_VIDEOS = "https://youtube.googleapis.com/youtube/v3/videos"
+# videos.update requires management access. This also covers insert and list.
+_SCOPES = ("https://www.googleapis.com/auth/youtube.force-ssl",)
 _SESSION_HOSTS = {"www.googleapis.com", "youtube.googleapis.com"}
 _RETRY = {500, 502, 503, 504}
-_RECONNECT = "reconnect YouTube in Settings and allow both permissions"
+_RECONNECT = "reconnect YouTube in Settings and allow video management"
+_STALE = "the schedule changed. Sync with YouTube before editing"
+_UNCONFIRMED = "schedule not confirmed. Sync with YouTube or check Studio"
+_RESET_IF_OMITTED = ("embeddable", "license", "publicStatsViewable")
+_KEEP = (*_RESET_IF_OMITTED, "selfDeclaredMadeForKids", "containsSyntheticMedia")
 
 
 def _request(method, url, headers, body=None):
@@ -112,7 +122,7 @@ class YouTube:
             raise PublishingFailed(_RECONNECT)
         channel = self._channel(token["access_token"])
         return ChannelGrant("youtube", channel["id"], channel["snippet"]["title"],
-                            token["refresh_token"])
+                            token["refresh_token"], can_manage=True)
 
     def revoke(self, grant: ChannelGrant) -> bool:
         status, _, _ = _form("https://oauth2.googleapis.com/revoke", token=grant.refresh_token)
@@ -128,11 +138,78 @@ class YouTube:
             raise PublishingFailed("choose a Google account with one active YouTube channel")
         return items[0]
 
-    def upload(self, grant: ChannelGrant, file: Path, post: Publication) -> UploadResult:
+    def _auth(self, grant: ChannelGrant) -> dict[str, str]:
         token = self._token(grant_type="refresh_token", refresh_token=grant.refresh_token)
         access = token["access_token"]
         if self._channel(access)["id"] != grant.channel_id:
             raise PublishingFailed(_RECONNECT)
+        return {"Authorization": "Bearer " + access}
+
+    @staticmethod
+    def _videos(auth: dict, channel_id: str, ids: list[str]) -> dict[str, dict]:
+        query = urlencode({"part": "snippet,status", "id": ",".join(ids),
+                           "fields": "items(id,etag,snippet(channelId),status)"})
+        code, _, data = _request("GET", _VIDEOS + "?" + query, auth)
+        _check(code, data)
+        items = data.get("items")
+        if not isinstance(items, list):
+            raise PublishingFailed(_UNCONFIRMED)
+        return {item["id"]: item for item in items
+                if item.get("id") in ids
+                and item.get("snippet", {}).get("channelId") == channel_id}
+
+    def statuses(self, grant: ChannelGrant, ids: list[str]) -> dict[str, UploadResult]:
+        auth = self._auth(grant)
+        results = {}
+        for start in range(0, len(ids), 50):
+            videos = self._videos(auth, grant.channel_id, ids[start:start + 50])
+            for remote, video in videos.items():
+                result = _status(video)
+                if result:
+                    results[remote] = result
+        return results
+
+    def schedule(self, grant: ChannelGrant, remote: str, expected: datetime | None,
+                 when: datetime | None) -> UploadResult:
+        """Change only an owned, still-private video. Never send a past publishAt."""
+        if not grant.can_manage:
+            raise PublishingConflict(_RECONNECT)
+        auth = self._auth(grant)
+        video = self._videos(auth, grant.channel_id, [remote]).get(remote)
+        current = _status(video) if video else None
+        now = datetime.now(timezone.utc)
+        if (not current or current.privacy != "private" or current.publish_at != expected
+                or (expected and expected <= now)):
+            raise PublishingConflict(_STALE)
+        if when is not None and when <= now:
+            raise PublishingConflict("choose a future publication time")
+        # A status update replaces fields, including the licence and embed
+        # settings. Never send read-only fields or touch the snippet.
+        old = video["status"]
+        if not video.get("etag") or any(k not in old for k in _RESET_IF_OMITTED):
+            raise PublishingFailed(_UNCONFIRMED)
+        status = {k: old[k] for k in _KEEP if k in old}
+        status["privacyStatus"] = "private"
+        if when is not None:
+            status["publishAt"] = when.isoformat()
+        etag = video["etag"].strip('"')
+        code, _, data = _request(
+            "PUT", _VIDEOS + "?part=status",
+            {**auth, "Content-Type": "application/json", "If-Match": f'"{etag}"'},
+            json.dumps({"id": remote, "status": status}).encode())
+        if code == 412:
+            raise PublishingConflict(_STALE)
+        _check(code, data)
+        # A 200 alone does not confirm a cancellation. Re-read even if the
+        # update response omits the time or contains only a partial resource.
+        latest = self._videos(auth, grant.channel_id, [remote]).get(remote)
+        result = _status(latest) if latest else None
+        if not result or result.privacy != "private" or result.publish_at != when:
+            raise PublishingFailed(_UNCONFIRMED)
+        return result
+
+    def upload(self, grant: ChannelGrant, file: Path, post: Publication) -> UploadResult:
+        auth = self._auth(grant)
         status = {"privacyStatus": post.privacy, "selfDeclaredMadeForKids": post.made_for_kids,
                   "containsSyntheticMedia": post.contains_synthetic_media}
         if post.publish_at:
@@ -143,7 +220,6 @@ class YouTube:
         body = {"snippet": {"title": post.title, "description": post.description},
                 "status": status}
         size = file.stat().st_size
-        auth = {"Authorization": "Bearer " + access}
         code, headers, data = _request(
             "POST", _UPLOAD + "?uploadType=resumable&part=snippet,status",
             {**auth, "Content-Type": "application/json", "X-Upload-Content-Type": "video/mp4",
@@ -156,6 +232,24 @@ class YouTube:
             raise PublishingFailed("invalid YouTube upload session")
         with file.open("rb") as stream:
             return _transfer(session, auth, stream, size)
+
+
+def _status(video: dict) -> UploadResult | None:
+    status = video.get("status") or {}
+    privacy = status.get("privacyStatus")
+    if (privacy not in ("private", "public", "unlisted")
+            or status.get("uploadStatus") in ("deleted", "failed", "rejected")):
+        return None
+    when = status.get("publishAt")
+    if when is not None:
+        try:
+            when = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        except (AttributeError, ValueError):
+            return None
+        if when.tzinfo is None or privacy != "private":
+            return None
+        when = when.astimezone(timezone.utc)
+    return UploadResult(video["id"], privacy, when)
 
 
 def _transfer(session, auth, stream, size: int) -> UploadResult:

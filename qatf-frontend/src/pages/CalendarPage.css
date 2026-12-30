@@ -9,5 +9,19 @@
 .month-grid small {font-size:.72rem;overflow-wrap:anywhere}
 .calendar-day {background:var(--ink-raised);border:1px solid var(--line);border-radius:var(--radius-lg);padding:1.1rem;display:grid;gap:.8rem;overflow-wrap:anywhere;max-height:70vh;overflow:auto}
 .calendar-day article {display:grid;gap:.3rem;border-bottom:1px solid var(--line);padding-bottom:1rem}
-.calendar-day a {color:var(--saffron);text-decoration:underline;text-underline-offset:4px}
+.calendar-top {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.7rem}
+.calendar-day a:not(.btn) {color:var(--saffron);text-decoration:underline;text-underline-offset:4px}
+.calendar-meta {display:flex;align-items:baseline;justify-content:space-between;gap:.35rem;flex-wrap:wrap}
+.calendar-meta time {font-variant-numeric:tabular-nums;font-size:1.18rem;font-weight:600}
+.calendar .past-slot {color:var(--muted);font-weight:400}
+.calendar-meta time.past-slot {text-decoration:line-through;font-size:.92rem}
+.month-grid .past-slot {max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.month-grid .needs-review {color:var(--clay)}
+.calendar-day .yt-controls {margin-block:.35rem}
+.calendar-day article > a[target] {color:var(--muted);font-size:.8rem}
 @media(max-width:960px){.calendar-layout{grid-template-columns:1fr}.calendar-day{max-height:none}.month-grid button{min-height:4rem;padding:.3rem}.month-grid strong{font-size:.68rem}.month-grid small{font-size:.61rem}}
+@media(max-width:600px){
+  .calendar-bar h2 {flex-basis:100%;margin-block-end:.2rem}
+  .calendar-bar .btn {flex:1;padding-inline:.5rem}
+  .month-grid button {align-items:center;padding-inline:.12rem;gap:.35rem}
+}

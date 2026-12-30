@@ -65,6 +65,8 @@ export function YouTubeSettings() {
           </button>
         )}
       </div>
+      {status?.configured && !status.channel && <p className="field-help">{p.permission}</p>}
+      {status?.channel && !status.channel.can_manage && <p className="field-help">{p.reconnect}</p>}
       {status && !status.configured && (
         <details className="yt-setup">
           <summary>{p.setup}</summary>

@@ -254,10 +254,11 @@ class JobStore:
         """
         with self._lock:
             if replacing and db.connect(self.db_path).execute(
-                "SELECT 1 FROM publications WHERE job_id=? AND state='uploading'",
+                "SELECT 1 FROM publications WHERE job_id=? "
+                "AND state IN ('uploading','updating')",
                 (job_id,),
             ).fetchone():
-                raise PublishingConflict("wait for the upload to finish")
+                raise PublishingConflict("wait for publishing to finish")
             yield
 
     def delete(self, job_id: str) -> None:

@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from ...core.errors import (
@@ -38,6 +38,7 @@ _FLOW = "qatf_youtube_flow"
 class Channel(BaseModel):
     channel_id: str
     title: str
+    can_manage: bool
 
 
 class Connection(BaseModel):
@@ -89,10 +90,50 @@ class PublishRequest(BaseModel):
         return self
 
 
+class BatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    clips: list[PublishRequest] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def check_batch(self) -> BatchRequest:
+        if (len({(c.channel_id, c.render_id) for c in self.clips}) != 1
+                or any(c.publish_at is None or c.retry_unknown for c in self.clips)):
+            raise ValueError("schedule one render on one channel without uncertain retries")
+        if (len({c.name for c in self.clips}) != len(self.clips)
+                or len({c.publish_at for c in self.clips}) != len(self.clips)):
+            raise ValueError("choose distinct files and publication times")
+        return self
+
+
+class SyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    channel_id: str = Field(min_length=1, max_length=128)
+
+
+class SyncResult(BaseModel):
+    review: int
+
+
+class ScheduleChange(SyncRequest):
+    remote_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")
+    expected_publish_at: AwareDatetime | None
+    publish_at: AwareDatetime | None
+
+    @model_validator(mode="after")
+    def check_time(self) -> ScheduleChange:
+        if self.publish_at == self.expected_publish_at:
+            raise ValueError("choose a different publication time")
+        if self.publish_at:
+            self.publish_at = self.publish_at.astimezone(timezone.utc)
+            if self.publish_at <= datetime.now(timezone.utc):
+                raise ValueError("choose a future publication time")
+        return self
+
+
 class Receipt(BaseModel):
     platform: str
     name: str
-    state: Literal["uploading", "uploaded", "review", "unknown", "failed"]
+    state: Literal["uploading", "updating", "uploaded", "review", "unknown", "failed"]
     privacy: str
     publish_at: datetime | None
     remote_id: str | None
@@ -139,7 +180,8 @@ def connection(request: Request, service: Publishing = Depends(_service),
     """
     grant = service.grant(_session(request))
     return Connection(configured=youtube.configured, redirect_uri=youtube.redirect_uri,
-                      channel=Channel(channel_id=grant.channel_id, title=grant.title)
+                      channel=Channel(channel_id=grant.channel_id, title=grant.title,
+                                      can_manage=grant.can_manage)
                       if grant else None)
 
 
@@ -176,7 +218,7 @@ def callback(body: Callback, request: Request, response: Response,
     grant = youtube.connect(body.code, verifier)
     _cookie(response, youtube, _FLOW, "", 0)
     _cookie(response, youtube, _GRANT, service.save(grant), SESSION_SECONDS)
-    return Channel(channel_id=grant.channel_id, title=grant.title)
+    return Channel(channel_id=grant.channel_id, title=grant.title, can_manage=grant.can_manage)
 
 
 @router.delete("/youtube", operation_id="disconnectYoutube", summary="Disconnect YouTube",
@@ -195,6 +237,8 @@ def disconnect(request: Request, response: Response, service: Publishing = Depen
 
 class CalendarEntry(Receipt):
     job_id: str
+    title: str
+    calendar_at: datetime
 
 
 @router.get("/calendar", operation_id="publicationCalendar",
@@ -202,10 +246,37 @@ class CalendarEntry(Receipt):
             responses=PUBLISH_DISABLED)
 def calendar(request: Request, service: Publishing = Depends(_service)) -> list[CalendarEntry]:
     """Scheduling receipts across jobs including earlier renders, scoped to this session.
-    Returns an empty list when disconnected. Changes made later on YouTube are not synced.
+    Returns an empty list when disconnected. calendar_at retains the last slot
+    after release or cancellation. Use POST /publishing/youtube/sync to refresh.
     """
     grant = service.grant(_session(request))
     return [CalendarEntry(**row) for row in service.calendar(grant)] if grant else []
+
+
+@router.post("/youtube/sync", operation_id="syncYoutube", summary="Refresh YouTube receipts",
+             responses=merge(PUBLISH_ORIGIN, PUBLISH_DISABLED, PUBLISH_PROVIDER,
+                             PUBLISH_CONFLICT))
+def sync(body: SyncRequest, request: Request, service: Publishing = Depends(_service),
+         youtube: YouTube = Depends(_write)) -> SyncResult:
+    """Refresh visibility and schedules of known uploads for this channel, across renders.
+    Returns the count of unavailable videos that require review. Never uploads a file.
+    """
+    return SyncResult(review=service.sync(_session(request), body.channel_id, youtube.statuses))
+
+
+@router.patch("/youtube/schedule", operation_id="changeYoutubeSchedule",
+              summary="Set, move or cancel a private video's release", status_code=204,
+              responses=merge(PUBLISH_ORIGIN, PUBLISH_DISABLED, PUBLISH_PROVIDER,
+                              PUBLISH_CONFLICT))
+def schedule(body: ScheduleChange, request: Request, service: Publishing = Depends(_service),
+             youtube: YouTube = Depends(_write)) -> Response:
+    """Send the receipt's expected_publish_at and a new future publish_at with UTC offset.
+    Explicit null cancels a scheduled release and keeps the video private. Only confirmed
+    private uploads on the linked channel qualify. Sync before retrying a failed change.
+    """
+    service.change(_session(request), body.channel_id, body.remote_id,
+                   body.expected_publish_at, body.publish_at, youtube.schedule)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/jobs/{job_id}", operation_id="listPublications", summary="Read upload receipts",
@@ -213,7 +284,7 @@ def calendar(request: Request, service: Publishing = Depends(_service)) -> list[
 def receipts(job_id: str, request: Request, service: Publishing = Depends(_service)
              ) -> list[Receipt]:
     """Poll while uploading. Only the linked channel's current render is shown.
-    Receipts report what YouTube confirmed on upload, not subsequent changes in Studio.
+    Receipts reflect the latest upload, schedule change or explicit YouTube sync.
     A disconnected browser sees an empty list.
     """
     job = service.store.get(job_id)
@@ -238,17 +309,43 @@ def publish(job_id: str, body: PublishRequest, request: Request,
     Poll GET on this path. A second upload of the same render to this channel
     conflicts unless it failed or you checked an unknown outcome and set retry_unknown.
     """
+    return _submit(job_id, [body], request, service, youtube)[0]
+
+
+@router.post("/jobs/{job_id}/schedule", operation_id="scheduleClips",
+             summary="Queue a batch of scheduled YouTube uploads", status_code=202,
+             responses=merge(NOT_FOUND, PUBLISH_CONFLICT, PUBLISH_ORIGIN, PUBLISH_DISABLED))
+def batch(job_id: str, body: BatchRequest, request: Request,
+          service: Publishing = Depends(_service), youtube: YouTube = Depends(_write)
+          ) -> list[Receipt]:
+    """Validate and reserve all selected clips from one render together. Each needs
+    a distinct future release and its own metadata. Transfers then run independently.
+    Poll the job's receipts for individual results. Uncertain retries must be reviewed
+    and submitted separately.
+    """
+    return _submit(job_id, body.clips, request, service, youtube)
+
+
+def _submit(job_id: str, clips: list[PublishRequest], request: Request,
+            service: Publishing, youtube: YouTube) -> list[Receipt]:
     store = service.store
     job = store.get(job_id)
-    if not job or body.name not in job.outputs or not body.name.endswith(".mp4"):
-        raise SourceNotFound("no such rendered clip")
-    path = safe_output_path(job, store.root, body.name)
-    if (path != job.out_dir(store.root).absolute() / body.name
-            or path.name != body.name or not path.is_relative_to(store.root.resolve())):
-        raise SourceNotFound("no such rendered clip")
-    post = Publication(body.title, body.description, body.privacy, body.publish_at,
-                       body.made_for_kids, body.contains_synthetic_media)
-    service.submit(job_id, body.render_id, path, _session(request), body.platform,
-                   body.channel_id, post, youtube.upload, body.retry_unknown)
-    return Receipt(platform=body.platform, name=body.name, state="uploading",
-                   privacy=body.privacy, publish_at=body.publish_at, remote_id=None, error=None)
+    files = []
+    for body in clips:
+        if not job or body.name not in job.outputs or not body.name.endswith(".mp4"):
+            raise SourceNotFound("no such rendered clip")
+        try:
+            path = safe_output_path(job, store.root, body.name)
+        except HTTPException as exc:
+            raise SourceNotFound("no such rendered clip") from exc
+        if (path != job.out_dir(store.root).absolute() / body.name
+                or path.name != body.name or not path.is_relative_to(store.root.resolve())):
+            raise SourceNotFound("no such rendered clip")
+        files.append((path, Publication(body.title, body.description, body.privacy,
+                                        body.publish_at, body.made_for_kids,
+                                        body.contains_synthetic_media)))
+    first = clips[0]
+    service.submit(job_id, first.render_id, files, _session(request), first.channel_id,
+                   youtube.upload, first.retry_unknown)
+    return [Receipt(platform=c.platform, name=c.name, state="uploading", privacy=c.privacy,
+                    publish_at=c.publish_at, remote_id=None, error=None) for c in clips]

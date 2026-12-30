@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError, clearSetting, detailFrom, downloadClip, getJob, getPromo, getSettings, listJobs,
-  putPromo, renderJob, thumbnailUrl, updateSettings, uploadJob, uploadThumbnail,
+  changeSchedule, putPromo, renderJob, scheduleClips, syncYouTube, thumbnailUrl, updateSettings, uploadJob, uploadThumbnail,
 } from "./client";
 import { DEFAULT_OPTIONS } from "./types";
 import type { ClipOutput } from "./types";
@@ -41,6 +41,30 @@ describe("detailFrom", () => {
 });
 
 describe("request layer", () => {
+  it("sends an explicit cancellation with the last confirmed time and handles a 204", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const when = "2031-01-01T15:00:00Z";
+    await changeSchedule("channel", "video", when, null);
+    expect(fetchMock).toHaveBeenCalledWith("/api/publishing/youtube/schedule", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({
+        channel_id: "channel", remote_id: "video", expected_publish_at: when, publish_at: null,
+      }),
+    }));
+  });
+
+  it("keeps sync and batch uploads on the cookie-scoped publishing paths", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, { review: 1 }))
+      .mockResolvedValueOnce(jsonResponse(202, []));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await syncYouTube("channel")).toEqual({ review: 1 });
+    await scheduleClips("job/id", []);
+    expect(fetchMock).toHaveBeenCalledWith("/api/publishing/youtube/sync",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ channel_id: "channel" }) }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/publishing/jobs/job%2Fid/schedule",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ clips: [] }) }));
+  });
+
   it("unwraps { jobs } from GET /jobs and prefixes /api", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { jobs: [] }));
     vi.stubGlobal("fetch", fetchMock);

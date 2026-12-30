@@ -284,8 +284,9 @@ for right-to-left. Search the library by video name, clip title or promo hook.
 The transcript editor groups words into timed paragraphs for easier review.
 
 **[Publish to YouTube](docs/youtube.md)** from a finished job. Link a channel
-in Settings, then choose a rendered clip or promo, review its details and upload
-or schedule it. Publishing requires a separate Google OAuth client. Importing
+in Settings, then upload a clip or promo or schedule a batch of clips.
+Use the calendar to move or cancel a release and sync visibility with YouTube.
+Publishing requires a separate Google OAuth client. Importing
 videos from YouTube and rendering clips work without it.
 
 | | |

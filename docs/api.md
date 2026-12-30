@@ -24,11 +24,6 @@ actual crop, transitions, audio mix and end card are produced on render.
   a leading #) and `brand_logo` (base64 of 48 × 48 raw RGBA pixels).
   The web app keeps named kits in browser storage, including template,
   channel handle and the music toggle. A job receives a snapshot.
-- `GET /publishing/calendar` lists receipts with a scheduled date for the
-  linked channel, including earlier renders of retained jobs. The calendar
-  shows local time. Choose a day, then a video and its Publish button to
-  prefill the schedule. Verify the time before confirming the upload.
-  Later changes made on YouTube are outside this history.
 
 ```bash
 cd qatf-backend
@@ -75,10 +70,31 @@ The pipeline takes minutes, so **nothing is synchronous**. Every start returns
 | `DELETE` | `/publishing/youtube` | `disconnectYoutube` | forget local grant and request revocation |
 | `POST` | `/publishing/jobs/{id}` | `publishClip` | submit one rendered MP4, returns 202 |
 | `GET` | `/publishing/jobs/{id}` | `listPublications` | poll this channel's receipts for the current render |
+| `POST` | `/publishing/jobs/{id}/schedule` | `scheduleClips` | reserve a batch from a single render, returns 202 |
+| `GET` | `/publishing/calendar` | `publicationCalendar` | schedule history across retained jobs and renders |
+| `POST` | `/publishing/youtube/sync` | `syncYoutube` | refresh known uploads for the supplied `channel_id` |
+| `PATCH` | `/publishing/youtube/schedule` | `changeYoutubeSchedule` | change or cancel a release, returns 204 after confirmation |
 
 Publishing uses the UI proxy at `/api/publishing`. Keep the browser cookies and
 send the configured Origin on writes. The Google redirect lands on the UI at
 `/youtube/callback`. See [YouTube setup and scheduling](youtube.md).
+
+Send `{"clips": [...]}` with up to 100 single-upload requests. Each needs a
+different MP4 and a distinct future `publish_at` with an offset, and all must
+start private. A reservation failure rolls back the entire batch. Accepted
+uploads finish independently. Review uncertain uploads individually in Studio.
+
+The calendar retains `calendar_at` as the last slot even after publication
+or cancellation clears `publish_at`. Only an `uploaded` receipt with a future
+`publish_at` represents a confirmed upcoming release. Sync explicitly with
+`{"channel_id": "..."}` for Studio changes. The returned `review` count covers
+unavailable or rejected videos. Sync never imports unrelated channel videos.
+
+To change a release, send the receipt's `remote_id`, the linked `channel_id`,
+`expected_publish_at` (the current value, possibly null), and a new
+`publish_at`. Explicit null cancels the release while keeping the video private.
+Reconnect if `channel.can_manage` is false. A change in progress has state
+`updating`. After a conflict or a missing confirmation, sync before retrying.
 
 Operation ids are hand-named so a generated client gets `client.createJob(...)`
 rather than `client.create_from_path_jobs_post(...)`. The smoke suite asserts

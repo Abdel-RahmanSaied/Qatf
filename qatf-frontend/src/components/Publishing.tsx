@@ -5,9 +5,10 @@ import { clipUrl, publications, publish, youtubeConnection } from "../api/client
 import type { ClipOutput, JobResponse, PublicationReceipt, YouTubeConnection } from "../api/types";
 import { useI18n } from "../i18n/I18nProvider";
 import { problemText } from "../lib/display";
-import { validMetadata, visibilityFields } from "../lib/publishing";
+import { candidates, initialSlot, validMetadata, visibilityFields } from "../lib/publishing";
 import type { Visibility } from "../lib/publishing";
 import { Icon } from "./Icon";
+import { BatchSchedule, ScheduleActions, SyncButton } from "./YouTubeSchedule";
 import "./Publishing.css";
 
 type Channel = NonNullable<YouTubeConnection["channel"]>;
@@ -17,6 +18,7 @@ const Context = createContext<{
   receipts: PublicationReceipt[];
   channel: Channel;
   open: (selection: Selection) => void;
+  reload: () => void;
 } | null>(null);
 
 /** One poll per job, independent of the render loop (already stopped at done). */
@@ -27,12 +29,19 @@ export function Publishing({ job, children }: { job: JobResponse; children: Reac
   const [selection, setSelection] = useState<Selection | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [batch, setBatch] = useState(false);
+  const day = useLocation().state?.scheduleDay;
+  const reload = () => setRefresh(n => n + 1);
+  const p = t.publishing;
   const ready = job.state === "done" && job.outputs.length > 0;
+  const channel = ready && connection?.configured ? connection.channel : null;
+  const clips = channel && !job.promo ? candidates(job, items) : [];
 
   useEffect(() => {
     let active = true;
     let timer: number;
     setSelection(null);
+    setBatch(false);
     setFailed(false);
     setConnection(null);
     setItems([]);
@@ -45,7 +54,7 @@ export function Publishing({ job, children }: { job: JobResponse; children: Reac
         setItems(rows);
         setConnection(info);
         setFailed(false);
-        if (rows.some((row) => row.state === "uploading")) {
+        if (rows.some((row) => row.state === "uploading" || row.state === "updating")) {
           timer = window.setTimeout(load, 2000);
         }
       } catch {
@@ -57,8 +66,8 @@ export function Publishing({ job, children }: { job: JobResponse; children: Reac
   }, [job.id, job.render_id, ready, refresh]);
 
   return (
-    <Context.Provider value={ready && connection?.configured && connection.channel ? {
-      receipts: items, channel: connection.channel, open: setSelection,
+    <Context.Provider value={channel ? {
+      receipts: items, channel, open: setSelection, reload,
     } : null}>
       {ready && connection && (!connection.configured || !connection.channel) && (
         <div className="yt-invite">
@@ -68,6 +77,16 @@ export function Publishing({ job, children }: { job: JobResponse; children: Reac
           </Link>
         </div>
       )}
+      {channel && <div className="yt-invite">
+        <span className="yt-connected"><Icon name="check" size={16} /><bdi>{channel.title}</bdi></span>
+        {!channel.can_manage && <Link to="/settings#youtube">{p.reconnect}</Link>}
+        <Link to="/calendar" className="btn btn-sm btn-ghost">{p.calendar}</Link>
+        {items.some(row => row.remote_id) && <SyncButton channel={channel} refresh={reload} />}
+        {clips.length > 1 && <button type="button" className="btn btn-primary btn-sm"
+          onClick={() => setBatch(true)}><Icon name="clock" size={16} />{p.batch}</button>}
+      </div>}
+      {batch && channel && <BatchSchedule job={job} clips={clips} day={day} channel={channel}
+        close={() => setBatch(false)} refresh={reload} />}
       {failed &&
         <button className="btn btn-sm" onClick={() => setRefresh((n) => n + 1)}>
           {t.publishing.retryLoad}
@@ -85,17 +104,18 @@ export function PublishButton({ file, title }: { file: ClipOutput; title: string
   const { t, lang } = useI18n();
   const p = t.publishing;
   if (!context) return null;
-  const { receipts, channel, open } = context;
+  const { receipts, channel, open, reload } = context;
   const row = receipts.find((r) => r.name === file.name && r.platform === "youtube");
   if (row?.state === "uploading")
     return <span className="yt-status" role="status"><Icon name="upload" size={16} />{p.uploading}</span>;
+  if (row?.state === "updating") return <span className="yt-status" role="status">{p.updating}</span>;
   if (row?.remote_id) {
     const scheduled = row.state === "uploaded" ? row.publish_at : null;
     return (
       <div className="yt-result" role="status">
         <a href={`https://youtu.be/${encodeURIComponent(row.remote_id)}`} target="_blank" rel="noreferrer">
           <Icon name={scheduled ? "clock" : "check"} size={16} />{" "}
-          {scheduled ? p.scheduled : p.uploaded} · {p.choose}
+          {scheduled ? (Date.parse(scheduled) <= Date.now() ? p.past : p.scheduled) : p.uploaded} · {p.choose}
         </a>
         {scheduled && <time dateTime={scheduled}>
           {new Date(scheduled).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })}
@@ -103,6 +123,7 @@ export function PublishButton({ file, title }: { file: ClipOutput; title: string
         {!scheduled && row.state === "uploaded" &&
           (row.privacy === "private" || row.privacy === "public" || row.privacy === "unlisted") &&
           <span>{p[row.privacy]}</span>}
+        <ScheduleActions key={row.publish_at} channel={channel} row={row} refresh={reload} />
         {row.state === "review" &&
           <a className="yt-error" target="_blank" rel="noreferrer"
             href={`https://studio.youtube.com/video/${encodeURIComponent(row.remote_id)}/edit`}>{p.review}</a>}
@@ -210,7 +231,7 @@ function UploadDialog({ selection, job, close, sent }: {
             </label>
             {visibility === "schedule" && <label className="yt-time">
               <span className="field-label">{p.date}</span>
-              <input type="datetime-local" defaultValue={date ? date + "T18:00" : ""} name="publish_at" required dir="ltr" />
+              <input type="datetime-local" defaultValue={date ? initialSlot(date) : ""} name="publish_at" required dir="ltr" />
               <span className="field-help">{p.zone(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span>
             </label>}
             <label>

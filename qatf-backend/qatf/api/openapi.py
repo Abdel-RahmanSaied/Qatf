@@ -63,15 +63,15 @@ OUTSIDE_ROOT = {403: _error("path escaped QATF_MEDIA_ROOT",
 SOURCE_MISSING = {404: _error("no such file under the media root",
                               "no such file: talks/keynote.mov")}
 
-OUTPUT_BUSY = {409: _error("an upload is in progress", "wait for the upload to finish")}
+OUTPUT_BUSY = {409: _error("publishing is in progress", "wait for publishing to finish")}
 PUBLISH_CONFLICT = {409: _error(
-    "missing or changed channel, stale output, or duplicate upload",
+    "missing or changed channel, stale schedule or output, or duplicate upload",
     "this output has already been submitted")}
 PUBLISH_ORIGIN = {403: _error("unexpected browser origin or invalid OAuth state",
                               "open the configured site to publish")}
 PUBLISH_DISABLED = {503: _error("publishing is not configured",
                                 "configure the YouTube OAuth client first")}
-PUBLISH_PROVIDER = {502: _error("provider authorization failed",
+PUBLISH_PROVIDER = {502: _error("provider authorization, status or confirmation failed",
                                 "could not connect to YouTube")}
 
 #: A caller-supplied URL failed the scheme/host allowlist. The URL twin of

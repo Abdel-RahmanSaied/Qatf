@@ -86,7 +86,47 @@
 .yt-footer { border-top: 1px solid var(--line); }
 .yt-footer p { flex: 1 1 15rem; font-size: .78rem; color: var(--muted); }
 .yt-footer .yt-error { flex-basis: 100%; }
+.yt-schedule {
+  border: 0;
+  margin: 0;
+  padding: 1.2rem 1.35rem;
+  font-size: .92rem;
+  overflow-wrap: anywhere;
+}
+.yt-controls, .yt-selection {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  flex-wrap: wrap;
+}
+.yt-controls { margin-block-start: .55rem; }
+.yt-selection { justify-content: space-between; }
+.yt-slots {
+  border-block: 1px solid var(--line);
+  max-height: 34dvh;
+  overflow: auto;
+  padding-inline: .25rem;
+  min-width: 0;
+}
+.yt-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15rem;
+  gap: .45rem .85rem;
+  padding-block: .75rem;
+  padding-inline: .8rem .2rem;
+  border-inline-start: 2px solid var(--line);
+}
+.yt-slot:has(:checked) { border-inline-start-color: var(--saffron); }
+.yt-slot + .yt-slot { border-block-start: 1px solid var(--line); }
+.yt-slot label { display: flex; align-items: center; gap: .6rem; grid-column: 1/-1; cursor: pointer; }
+.yt-slot label input { width: 1rem; height: 1rem; flex: none; }
+.yt-slot input[type="datetime-local"] { color: var(--saffron-bright); }
+.yt-schedule label, .yt-schedule .grid-2 { min-width: 0; }
+.yt-schedule .grid-2 { row-gap: .7rem; }
 @media (max-width: 600px) {
+  .yt-slot { grid-template-columns: minmax(0, 1fr); }
+  .yt-schedule { padding: 1rem; }
+  .yt-slots { max-height: 43dvh; }
   .yt-dialog-head, .yt-body, .yt-footer { padding: 1rem; }
   .yt-body { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .yt-preview { display: flex; align-items: center; gap: .8rem; }

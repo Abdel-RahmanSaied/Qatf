@@ -167,8 +167,9 @@ subclass, so anything else escaping the pipeline was not thought through.
 TAGS = [
     {
         "name": "publishing",
-        "description": "Link a channel from the UI, then explicitly upload or schedule "
-                       "a rendered file. Browser cookies are scoped to /api/publishing "
+        "description": "Link a channel from the UI to upload a clip, schedule a batch, "
+                       "change or cancel releases, and sync YouTube visibility. "
+                       "Browser cookies are scoped to /api/publishing "
                        "on the configured UI origin. Rendering alone never publishes.",
     },
     {

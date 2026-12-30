@@ -19,6 +19,7 @@ from qatf.api import create_app
 from qatf.api.schemas import JobOptions
 from qatf.core import db
 from qatf.core.config import Settings
+from qatf.core.types import ChannelGrant
 from qatf.pipeline import youtube
 
 ROOT = Path(tempfile.mkdtemp(prefix="qatf-publish-"))
@@ -34,6 +35,13 @@ started, release = threading.Event(), threading.Event()
 behavior = "wait"
 channel = "first"
 sent = []
+videos = {}
+updates = []
+lookups = []
+SYNC = YT + "/sync"
+CHANGE = YT + "/schedule"
+CALENDAR = "/api/publishing/calendar"
+ACCOUNT = {"channel_id": "first"}
 
 
 def fake(method, url, headers, body=None):
@@ -52,6 +60,23 @@ def fake(method, url, headers, body=None):
     assert headers["Authorization"] == "Bearer test"
     if url == youtube._CHANNEL:
         return 200, {}, {"items": [{"id": channel, "snippet": {"title": "قطف"}}]}
+    if url.startswith(youtube._VIDEOS + "?"):
+        if method == "GET":
+            ids = parse_qs(urlsplit(url).query)["id"][0].split(",")
+            lookups.append(ids)
+            return 200, {}, {"items": [videos[i] for i in ids if i in videos]}
+        assert method == "PUT" and headers["If-Match"] == '"v1"'
+        assert url.endswith("?part=status")
+        change = json.loads(body)
+        updates.append(change)
+        if behavior == "precondition":
+            return 412, {}, {}
+        if behavior == "block":
+            started.set()
+            assert release.wait(10)
+        if behavior != "ignore":
+            videos[change["id"]]["status"] = change["status"]
+        return 200, {}, change
     if url.startswith(youtube._UPLOAD + "?"):
         data = json.loads(body)
         calls.append(data)
@@ -59,7 +84,13 @@ def fake(method, url, headers, body=None):
             return 200, {"Location": "https://example.org/upload/youtube/v3/videos"}, {}
         if behavior == "refuse":
             return 403, {}, {"error": {"message": REFRESH}}
+        if behavior == "batch":
+            return 200, {"Location": SESSION + "&slot=" + data["snippet"]["title"]}, {}
         return 200, {"Location": SESSION}, {}
+    if behavior == "batch" and url.startswith(SESSION + "&slot="):
+        slot = url.split("=")[-1]
+        post = next(c for c in calls if c["snippet"]["title"] == slot)
+        return 201, {}, {"id": slot, "status": post["status"]}
     assert url == SESSION and method == "PUT"
     if behavior == "wait":
         started.set()
@@ -115,7 +146,8 @@ with client_for(app) as client:
     auth = {"code": "secret", "state": params["state"][0]}
     linked = client.post(callback, json=auth)
     check("connect and discard temporary cookie",
-          linked.json() == {"channel_id": "first", "title": "قطف"}
+          linked.json() == {"channel_id": "first", "title": "قطف", "can_manage": True}
+          and params["scope"] == ["https://www.googleapis.com/auth/youtube.force-ssl"]
           and client.post(callback, json=auth).status_code == 403)
     check("no Google tokens or client secret returned or in the stored grant",
           all(s not in linked.text + str(client.cookies) + client.get(YT).text
@@ -186,6 +218,130 @@ with client_for(app) as client:
     check("completed uploads cannot be posted twice", client.post(route,
           json={**post, "retry_unknown": True}).status_code == 409)
 
+    section("publishing — live schedules, changes in Studio and cancellation")
+    remote = receipt["remote_id"]
+    settings = {"license": "creativeCommon", "embeddable": True, "publicStatsViewable": False,
+                "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True}
+    videos[remote] = {"id": remote, "snippet": {"channelId": "first"}, "etag": "v1",
+                      "status": {**settings, "privacyStatus": "private",
+                                 "publishAt": receipt["publish_at"],
+                                 "uploadStatus": "processed"}}
+    later = (future + timedelta(days=1)).isoformat()
+    change = {**ACCOUNT, "remote_id": remote, "expected_publish_at": receipt["publish_at"],
+              "publish_at": later}
+    for invalid, code in [({"remote_id": "other"}, 409), ({"channel_id": "other"}, 409),
+                          ({"publish_at": "2031-05-01T10:00"}, 422),
+                          ({"publish_at": "2001-01-01T00:00:00Z"}, 422),
+                          ({"privacy": "public"}, 422)]:
+        check("reject unsafe schedule edit", client.patch(
+            CHANGE, json={**change, **invalid}).status_code == code and not lookups)
+    check("require origin for edits and sync", all(
+        client.request(method, url, json=data, headers={"Origin": "https://other.org"})
+        .status_code == 403 for method, url, data in
+        [("PATCH", CHANGE, change), ("POST", SYNC, ACCOUNT)]) and not lookups)
+    client.cookies.clear()
+    check("a disconnected browser cannot sync or edit another channel",
+          client.patch(CHANGE, json=change).status_code == 409
+          and client.post(SYNC, json=ACCOUNT).status_code == 409 and not lookups)
+    service = app.state.publishing
+    legacy_grant = ChannelGrant("youtube", "first", "قطف", REFRESH)
+    older = service.save(legacy_grant)
+    client.cookies.set("qatf_youtube", older, path="/api/publishing")
+    check("a legacy grant must reconnect to change a schedule",
+          not client.get(YT).json()["channel"]["can_manage"]
+          and client.patch(CHANGE, json=change).status_code == 409 and not lookups)
+    client.cookies.clear()
+    client.cookies.set("qatf_youtube", key, path="/api/publishing")
+    service.forget(older)
+    ids = [str(i) for i in range(101)]
+    app.state.youtube.statuses(legacy_grant, ids)
+    check("status reads respect the per-request video limit",
+          lookups == [ids[:50], ids[50:100], ids[100:]])
+    started.clear()
+    release.clear()
+    behavior = "block"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        editing = pool.submit(client.patch, CHANGE, json=change)
+        assert started.wait(5)
+        check("an edit protects the receipt without blocking local reads",
+              client.get(route).json()[0]["state"] == "updating"
+              and client.delete(job_path).status_code == client.delete(YT).status_code == 409)
+        second = pool.submit(client.patch, CHANGE, json=change)
+        release.set()
+        check("two simultaneous changes apply once",
+              editing.result().status_code == 204 and second.result().status_code == 409
+              and len(updates) == 1)
+    moved = client.get(CALENDAR).json()[0]
+    check("move changes only the schedule and preserves visibility, licence and audience",
+          datetime.fromisoformat(moved["publish_at"].replace("Z", "+00:00"))
+          == datetime.fromisoformat(later)
+          and moved["calendar_at"] == moved["publish_at"] and moved["title"] == post["title"]
+          and updates[0] == {"id": remote, "status": {**settings, "privacyStatus": "private",
+              "publishAt": datetime.fromisoformat(later).astimezone(timezone.utc).isoformat()}})
+    cancel = {**change, "expected_publish_at": later, "publish_at": None}
+    for behavior, status in [("precondition", 409), ("ignore", 502)]:
+        check(f"{behavior} requires review",
+              client.patch(CHANGE, json=cancel).status_code == status
+              and client.get(route).json()[0]["state"] == "review"
+              and client.post(SYNC, json=ACCOUNT).json() == {"review": 0})
+    behavior = "normal"
+    check("cancel keeps a private upload, confirm by reading back",
+          client.patch(CHANGE, json=cancel).status_code == 204
+          and updates[-1]["status"] == {**settings, "privacyStatus": "private"}
+          and client.get(route).json()[0]["publish_at"] is None
+          and client.get(CALENDAR).json()[0]["calendar_at"] == moved["calendar_at"])
+    check("reschedule the same private upload without reupload",
+          client.patch(CHANGE, json={**change, "expected_publish_at": None}).status_code == 204
+          and len(calls) == 1)
+    count = len(updates)
+    videos[remote]["status"]["publishAt"] = receipt["publish_at"]
+    check("a new Studio time cannot be overwritten by a stale browser",
+          client.patch(CHANGE, json=cancel).status_code == 409 and len(updates) == count
+          and client.post(SYNC, json=ACCOUNT).status_code == 200
+          and client.get(route).json()[0]["publish_at"] == receipt["publish_at"])
+    videos[remote]["snippet"]["channelId"] = "other"
+    check("do not trust a different owner or drop a missing schedule",
+          client.post(SYNC, json=ACCOUNT).json() == {"review": 1}
+          and client.get(CALENDAR).json()[0]["state"] == "review")
+    videos[remote]["snippet"]["channelId"] = "first"
+    videos[remote]["status"] = {**settings, "privacyStatus": "public"}
+    check("a video already made public cannot be made private by cancelling",
+          client.post(SYNC, json=ACCOUNT).json() == {"review": 0}
+          and client.get(CALENDAR).json()[0]["privacy"] == "public"
+          and client.patch(CHANGE, json=change).status_code == 409 and len(updates) == count)
+
+    section("publishing — batch validation and reservation")
+    batch = route + "/schedule"
+    second_name = "02-video.mp4"
+    (job.out_dir(ROOT) / second_name).write_bytes(b"clip")
+    store.update(job.id, outputs=[name, second_name])
+    one = {**post, "title": "one"}
+    two = {**post, "title": "two", "name": second_name, "publish_at": later}
+    check("a missing batch file is refused before any reservation",
+          client.post(batch, json={"clips": [two, {**one, "name": "missing.mp4"}]})
+          .status_code == 404 and len(client.get(route).json()) == 1)
+    for bad in [{"name": name}, {"publish_at": post["publish_at"]}, {"publish_at": None},
+                {"retry_unknown": True}, {"channel_id": "second"}, {"render_id": "stale"}]:
+        check("reject invalid batch before uploading",
+              client.post(batch, json={"clips": [one, {**two, **bad}]}).status_code == 422)
+    check("a conflict on the last clip rolls back the first reservation",
+          client.post(batch, json={"clips": [two, one]}).status_code == 409
+          and len(client.get(route).json()) == len(calls) == 1)
+    behavior = "batch"
+    store.update(job.id, render_id="batch")
+    payload = {"clips": [{**c, "render_id": "batch"} for c in (one, two)]}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = list(pool.map(lambda _: client.post(batch, json=payload).status_code, range(2)))
+    for _ in range(100):
+        rows = client.get(route).json()
+        if all(r["state"] == "uploaded" for r in rows):
+            break
+        time.sleep(.02)
+    check("a batch reserves once with individual times and receipts",
+          sorted(codes) == [202, 409] and len(calls) == 3
+          and {r["remote_id"] for r in rows} == {"one", "two"}
+          and len({r["publish_at"] for r in rows}) == 2)
+
     section("publishing — recovery, ambiguous outcomes and provider failures")
     for behavior, expected in [("redirect", "failed"), ("refuse", "failed"),
                                ("review", "review"), ("resume", "uploaded")]:
@@ -208,9 +364,13 @@ with client_for(app) as client:
           settled()["state"] == "failed" and len(calls) == count)
     with db.transaction(store.db_path) as con:
         con.execute("UPDATE publications SET state='uploading' WHERE render_id='changed'")
+        con.execute("UPDATE publications SET state='updating' WHERE remote_id='one'")
 
 with client_for(create_app(SETTINGS)) as client:
     client.cookies.set("qatf_youtube", key, path="/api/publishing")
+    check("an interrupted schedule change keeps the video ID for review after restart",
+          any(r["remote_id"] == "one" and r["state"] == "review"
+              for r in client.get(CALENDAR).json()))
     check("grant survives restart, an interrupted transfer is never replayed",
           client.get(YT).json()["channel"]["title"] == "قطف"
           and settled()["state"] == "unknown"

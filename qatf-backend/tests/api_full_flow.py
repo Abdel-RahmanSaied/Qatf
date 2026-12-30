@@ -93,6 +93,8 @@ check("publishing contract registered", {
     ("/publishing/youtube", "get"), ("/publishing/youtube", "delete"),
     ("/publishing/youtube/connect", "post"), ("/publishing/youtube/callback", "post"),
     ("/publishing/jobs/{job_id}", "get"), ("/publishing/jobs/{job_id}", "post"),
+    ("/publishing/calendar", "get"), ("/publishing/jobs/{job_id}/schedule", "post"),
+    ("/publishing/youtube/sync", "post"), ("/publishing/youtube/schedule", "patch"),
 } <= set(ops))
 # This suite never links a real channel or uploads anything. The write path
 # runs in smoke_publishing.py with a fake Google transport.

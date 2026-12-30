@@ -52,6 +52,15 @@ to an HTTPS YouTube upload session on an allowed Google host. Upload receipts
 are scoped to the channel and job. Job records, files and other server settings
 remain shared. Use a trusted single-operator deployment.
 
+New connections request Google's [YouTube management scope](https://developers.google.com/youtube/v3/docs/videos/update)
+(`youtube.force-ssl`). This grant includes powers beyond the scheduling UI.
+Qatf exposes no YouTube video deletion route. Existing upload-only grants
+must reconnect before editing a schedule. An edit requires a stored receipt
+for the linked channel, matching private visibility and release time on
+YouTube, and a conditional status update. The server verifies the result
+with a second read. An interrupted edit requires review and is never replayed.
+The local receipt stores the submitted title and last calendar slot.
+
 | Boundary | Enforced in | What it stops |
 | --- | --- | --- |
 | media root | [`api/deps.py`](../qatf-backend/qatf/api/deps.py) `resolve_source` | `POST /jobs {"path": "../../etc/passwd"}` |

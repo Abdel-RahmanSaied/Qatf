@@ -75,7 +75,7 @@ finally:
 migrated = db.connect(v1_path)
 check("an existing v1 database migrates forward to the current version",
       migrated.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-      and db.SCHEMA_VERSION == 7, str(db.SCHEMA_VERSION))
+      and db.SCHEMA_VERSION == 8, str(db.SCHEMA_VERSION))
 check("the v2 table exists after migrating an old file",
       migrated.execute(
           "SELECT name FROM sqlite_master WHERE type='table' AND name='imported'"
@@ -115,7 +115,7 @@ finally:
 migrated2 = db.connect(v2_path)
 check("an existing v2 database migrates forward to the current version",
       migrated2.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-      and db.SCHEMA_VERSION == 7, str(db.SCHEMA_VERSION))
+      and db.SCHEMA_VERSION == 8, str(db.SCHEMA_VERSION))
 check("the v3 column exists on the v2 table after migrating",
       any(r[1] == "mtime" for r in
           migrated2.execute("PRAGMA table_info(imported)")))
@@ -157,7 +157,7 @@ finally:
 migrated3 = db.connect(v3_path)
 check("an existing v3 database migrates forward to the current version",
       migrated3.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
-      and db.SCHEMA_VERSION == 7, str(db.SCHEMA_VERSION))
+      and db.SCHEMA_VERSION == 8, str(db.SCHEMA_VERSION))
 check("the v4 column exists on the v3 transcripts table after migrating",
       any(r[1] == "timing_source" for r in
           migrated3.execute("PRAGMA table_info(transcripts)")))
@@ -294,6 +294,20 @@ def _old(path: Path, version: int) -> None:
     raw.execute(f"PRAGMA user_version = {version}")
     raw.commit()
     raw.close()
+
+
+legacy = TMP / "v7.db"
+_old(legacy, 7)
+with sqlite3.connect(legacy) as raw:
+    raw.execute("INSERT INTO publications VALUES "
+                "('j','r','clip','youtube','c','uploaded','private',"
+                "'2031-05-01T18:00:00+00:00','remote',NULL)")
+raw.close()
+check("existing scheduled videos keep their slot and remote ID after migration",
+      tuple(db.connect(legacy).execute(
+          "SELECT calendar_at,publish_at,remote_id,title FROM publications").fetchone())
+      == ("2031-05-01T18:00:00+00:00", "2031-05-01T18:00:00+00:00", "remote", ""))
+db.close(legacy)
 
 
 def _race(path: Path, threads: int = 2) -> list[str]:

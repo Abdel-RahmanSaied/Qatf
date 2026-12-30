@@ -82,8 +82,17 @@ export function health(): Promise<Health> {
   return request<Health>("/healthz");
 }
 
-export type CalendarEntry = PublicationReceipt & { job_id: string; publish_at: string };
+export type CalendarEntry = PublicationReceipt & { job_id: string; calendar_at: string; title: string };
 export const publicationCalendar = () => request<CalendarEntry[]>("/publishing/calendar");
+export const syncYouTube = (channel_id: string) =>
+  request<{ review: number }>("/publishing/youtube/sync", jsonInit("POST", { channel_id }));
+export const changeSchedule = (
+  channel_id: string, remote_id: string, expected_publish_at: string | null, publish_at: string | null,
+) => request<void>("/publishing/youtube/schedule",
+  jsonInit("PATCH", { channel_id, remote_id, expected_publish_at, publish_at }));
+export const scheduleClips = (id: string, clips: PublishRequest[]) =>
+  request<PublicationReceipt[]>(`/publishing/jobs/${encodeURIComponent(id)}/schedule`,
+    jsonInit("POST", { clips }));
 export const youtubeConnection = () => request<YouTubeConnection>("/publishing/youtube");
 export const startYouTube = () =>
   request<{ url: string }>("/publishing/youtube/connect", { method: "POST" });

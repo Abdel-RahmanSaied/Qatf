@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 #: Bumped whenever `_MIGRATIONS` grows. Stored in `PRAGMA user_version`.
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 #: Milliseconds a writer waits for a competing writer before raising. Without
 #: it, two threads writing at once surface as `database is locked` rather than
@@ -161,9 +161,17 @@ CREATE TABLE publications (
 );
 """
 
+# YouTube clears publishAt after release or cancellation. Keep the last
+# requested/confirmed slot for the calendar without claiming it is still live.
+_SCHEMA_V8 = """
+ALTER TABLE publications ADD COLUMN calendar_at TEXT;
+ALTER TABLE publications ADD COLUMN title TEXT NOT NULL DEFAULT '';
+UPDATE publications SET calendar_at=publish_at;
+"""
+
 #: index -> the SQL that takes the schema from that version to the next.
 _MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5,
-               _SCHEMA_V6, _SCHEMA_V7]
+               _SCHEMA_V6, _SCHEMA_V7, _SCHEMA_V8]
 
 _local = threading.local()
 

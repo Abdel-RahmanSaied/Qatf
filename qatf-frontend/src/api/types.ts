@@ -4,7 +4,7 @@
 export interface YouTubeConnection {
   configured: boolean;
   redirect_uri: string;
-  channel: { channel_id: string; title: string } | null;
+  channel: { channel_id: string; title: string; can_manage: boolean } | null;
 }
 
 export interface PublishRequest {
@@ -24,7 +24,7 @@ export interface PublishRequest {
 export interface PublicationReceipt {
   platform: "youtube";
   name: string;
-  state: "uploading" | "uploaded" | "review" | "unknown" | "failed";
+  state: "uploading" | "updating" | "uploaded" | "review" | "unknown" | "failed";
   privacy: string;
   publish_at: string | null;
   remote_id: string | null;

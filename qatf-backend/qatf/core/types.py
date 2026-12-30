@@ -20,6 +20,8 @@ class ChannelGrant:
     channel_id: str
     title: str
     refresh_token: str = field(repr=False)
+    # Grants saved before schedule management can still upload and read.
+    can_manage: bool = False
 
 
 @dataclass(frozen=True)
